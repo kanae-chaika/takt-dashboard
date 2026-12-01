@@ -36,7 +36,7 @@
 - **並列の子（sub）**: 並列ステップの子。イベントに provider / model が無いので、usage_events のログがあればそこから、無ければ run 開始時点の routing から引く（`ladder` / `pool` / `assignments` / `personas` のように設定から決まらないものは null）
 - 読んでいるイベント種別: `step_start` / `step_complete` / `phase_start` / `phase_complete` / `phase_judge_stage`
 - `logs/` には `type` の無い jsonl（`*-usage-events.jsonl` など）も書かれる。イベントとして読むのは `type` が文字列の記録だけ。`*-usage-events.jsonl`（takt の `logging.usage_events` が有効なときだけ書かれる）は、並列の子の実際の provider / model として別に読む
-- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0** で確認したもの（実際の run のログで確認。0.77.0 は完了した run だけ）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
+- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0**・**0.78.0** で確認したもの（実際の run のログで確認。0.77.0・0.78.0 は完了した run だけ。0.78.0 の失敗・provider の切替は mock provider の run で確認）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
 
 ## 設計方針（変えない）
 
@@ -71,7 +71,7 @@ npm run lint                 # ESLint（検査のみ）
 - テストは実環境の `~/.takt` / `~/.config/takt-dashboard` を読まないよう、`HOME`（Windows では `os.homedir()` が見る `USERPROFILE` も）と cwd を一時ディレクトリにし、`TAKT_CONFIG_DIR` を外して起動する（起動・停止は `test/helpers.js` の `startDashboard` / `stopDashboard` を使う。`--port 0` で起動し、起動メッセージから実際のポートを読む）
 - テストで run を作るときは `<root>/.takt/runs/<slug>/` に `meta.json` を置く（必須はこれだけ）。`logs/*.jsonl`・`reports/*.md` はそのテストで使う場合だけ作る
 - 手元に無い状況（失敗・レート上限による provider の切替・設定の書き方の違い）の本物のログは、takt の mock provider で作れる。LLM を呼ばず、ログは takt のエンジンが書く
-  - 一時ディレクトリを `HOME`（Windows では `USERPROFILE` も）にし、`TAKT_CONFIG_DIR` をその下の `.takt` にして、そこの `runtime.yaml` の profile の provider を `mock` にする（実環境の `~/.takt` を読ませず、書き換えない）
+  - 一時ディレクトリを `HOME`（Windows では `USERPROFILE` も）にし、`TAKT_CONFIG_DIR` をその下の `.takt` にして、そこの `runtime.yaml` の profile の provider を `mock` にする（実環境の `~/.takt` を読ませず、書き換えない）。takt 0.78.0 では `runtime.yaml` の先頭に `version: 1` が無いと読み込みエラーになる
     - takt は `TAKT_CONFIG_DIR` があれば `~/.takt` の代わりにそこを読む（takt 0.74.0 の `dist/infra/config/paths.js` の `getGlobalConfigDir`）。ダッシュボードは `~/.takt` を読むので、両方を同じ場所にそろえる
     - 環境変数 `TAKT_PROVIDER` / `TAKT_MODEL` は外しておく。設定されていると `runtime.yaml` の割り当てより優先され、step ごとの割り当てもすべてその値になる（takt 0.74.0 の mock の run で確認）
   - 一時の git リポジトリで `takt -w <workflow> -t <タスク> --pipeline --skip-git -q` を実行する。並列の子の確認には組み込みの `compound-eye`（子 `eye1` / `eye2`）が使える
