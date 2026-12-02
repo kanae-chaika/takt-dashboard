@@ -34,6 +34,8 @@ const TASKS = {
   // http(s) でない pr_url があれば、pr_number や summary の「PR #N」があっても PR の行は出さない
   scriptNumber: { repo: REPO, fields: { pr_number: 21, pr_url: '"javascript:alert(1)//github.com/a/b/pull/1"', created_at: '2026-09-03T00:00:00.000Z' } },
   scriptSummary: { repo: REPO, fields: { summary: '"PR #19 をレビュー"', pr_url: '"javascript:alert(1)//github.com/a/b/pull/1"', created_at: '2026-09-04T00:00:00.000Z' } },
+  // 同じ tasks.yaml に github.com の pr_url があっても、自分の pr_url が別のホストなら、そのリポジトリを Issue のリンクに使わない
+  mixed: { repo: REPO, fields: { issue: 8, pr_url: 'https://gitlab.example.com/group/proj/-/merge_requests/12', created_at: '2026-09-05T00:00:00.000Z' } },
   bareReview: { repo: BARE, fields: { issue: 5, summary: '"PR #19 をレビュー"', created_at: '2026-11-03T00:00:00.000Z' } },
   gitlab: { repo: OTHER, fields: { issue: 8, pr_url: 'https://gitlab.example.com/group/proj/-/merge_requests/12', created_at: '2026-11-03T00:00:00.000Z' } },
   otherRunning: { repo: OTHER, fields: { issue: 9, created_at: '2026-11-04T00:00:00.000Z' } },
@@ -111,6 +113,10 @@ test('http(s) でない pr_url はリンクにしない', async () => {
 test('http(s) でない pr_url のタスクは、pr_number や summary の「PR #N」があっても PR を返さない', async () => {
   assert.deepEqual(await linksOf('scriptNumber'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
   assert.deepEqual(await linksOf('scriptSummary'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
+});
+
+test('自分の pr_url が github.com 以外のタスクは、他のタスクの github.com のリポジトリを使わない', async () => {
+  assert.deepEqual(await linksOf('mixed'), { repoUrl: null, pr: { number: 12, url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }, issueUrl: null });
 });
 
 test('どのタスクにも pr_url が無いリポジトリは、番号だけを返し、リンクは返さない', async () => {

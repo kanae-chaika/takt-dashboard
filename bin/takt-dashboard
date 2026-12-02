@@ -779,7 +779,8 @@ function prLinkOf(prUrl) {
 function taskLinks(task, tasks) {
   const own = task ? prLinkOf(task.pr_url) : null;
   let repoUrl = own?.repoUrl ?? null;
-  if (!repoUrl) {
+  // 自分の pr_url が github.com 以外のときは、他のタスクから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
+  if (!own) {
     let latest = '';
     for (const t of tasks) {
       const url = prLinkOf(t.pr_url)?.repoUrl;
