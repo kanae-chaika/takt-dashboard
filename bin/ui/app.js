@@ -91,6 +91,8 @@ const MD_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/, MD_HEAD = /^ {0,3}(#{1,6})[ \t]+(.
 const MD_ITEM = /^( *)([-*+]|\d{1,9}[.)])(?: +(.*))?$/, MD_DELIM = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
 const mdIndent = (l) => l.length - l.trimStart().length;
 const mdLink = (url, inner) => '<a href="' + escA(url) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+// リポジトリ・Issue・PR のリンク。URL が分からないとき（tasks.yaml に pr_url が 1 件も無いなど）は文字のまま出す
+const extLink = (url, text) => url ? mdLink(url, esc(text)) : esc(text);
 // 太字・斜体・取り消し線。esc() 済みの文字列に掛ける。_斜体_ は読まない（snake_case の識別子が斜体になるため。実際のレポートでも使われていない）
 const mdEmph = (h) => h.replace(/\*\*(?=\S)(.*?\S)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*(?=[^\s*])([^*]*?[^\s*])\*(?!\*)/g, '$1<em>$2</em>').replace(/~~(?=\S)([^~]*?\S)~~/g, '<del>$1</del>');
 function mdInline(src){
@@ -374,12 +376,16 @@ let selectedRun = new URLSearchParams(location.search).get('run') || '';
 let shownRun = '';
 // ?run= の run が見つからなかったとき true。最新の run に戻した後も、ユーザーが run を選び直すまで #upd に出し続ける
 let isRunMissing = false;
-// ?demo=1: スクリーンショット用。タスク名・リポジトリ名・ブランチ・Issue 番号を仮の値にし、エージェント出力とキューは出さない
+// ?demo=1: スクリーンショット用。タスク名・リポジトリ名・ブランチ・Issue と PR の番号・リンク先を仮の値にし、エージェント出力とキューは出さない
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
+const DEMO_REPO_URL = 'https://github.com/example/my-repo';
 function demoize(st){
   if (st.active) {
     st.repo = 'my-repo'; st.active.meta.runSlug = 'sample-task';
-    if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: 'takt/123-sample-task', issue: 123, raw: '' });
+    st.repoUrl = st.repoUrl ? DEMO_REPO_URL : null;
+    if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: 'takt/123-sample-task', issue: 123, raw: '',
+      issueUrl: st.currentTask.issueUrl ? DEMO_REPO_URL + '/issues/123' : null,
+      pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null });
   }
   (st.runs || []).forEach((r, i) => { r.label = (r.label && r.label.startsWith('UI: ') ? 'UI: ' : '') + 'サンプルタスク ' + (i + 1); });
   st.lastOutput = null; st.tasksPath = null;
@@ -462,8 +468,9 @@ async function tick(){
     <section class="c2 toprow" style="height:${TL_H}px">
       <h2>タスク</h2>
       <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : m.runSlug.replace(/^\d{8}-\d{6}-/,''))}</div>
-      <div class="row"><span class="k">リポジトリ</span><span>${esc(st.repo)}</span></div>
-      ${st.currentTask && st.currentTask.issue ? '<div class="row"><span class="k">Issue</span><span>#'+esc(String(st.currentTask.issue))+'</span></div>' : ''}
+      <div class="row"><span class="k">リポジトリ</span><span>${extLink(st.repoUrl, st.repo)}</span></div>
+      ${st.currentTask && st.currentTask.issue ? '<div class="row"><span class="k">Issue</span><span>'+extLink(st.currentTask.issueUrl, '#'+st.currentTask.issue)+'</span></div>' : ''}
+      ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.branch ? '<div class="row"><span class="k">ブランチ</span><span>'+esc(st.currentTask.branch)+'</span></div>' : ''}
       <div style="margin:8px 0"><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</div>
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>

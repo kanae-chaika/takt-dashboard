@@ -32,6 +32,9 @@ takt-dashboard                   # 3. 起動
 - **provider / model**: 並列の子はイベントに provider が無いので、takt の usage_events のログがあればそこから、無ければ run 開始時点の `~/.takt/runtime.yaml`（または `config.yaml`）から引く（詳しくは「過去の run の provider / model を正しく出すために」）。run ごとに結果を保存するので、後から yaml を変えても過去の表示は変わらない。
   - takt 本体と同じく `targets.steps` → `targets.tags` → `defaults` の順で引く。step の tag は workflow yaml の step の `tags:` から取り、これも run ごとに保存する。
 - **レポート**: run の `reports/*.md` をステップに紐づけて一覧。クリックで本文を表示。本文は Markdown のプレビューで開き、「プレビュー」「元のテキスト」のボタンで元のテキストと切り替えられる。
+- **リポジトリ・Issue・PR のリンク**: 「タスク」の「リポジトリ」「Issue」「PR」をリンクにする。「PR」の行は、takt が PR を作った run と、PR をレビューした run（タスクに `pr_number` がある、またはタスク文に `PR #19` のような番号がある）に出る。
+  - リンク先は、takt が `tasks.yaml` に書く `pr_url`（PR を作ったタスクにだけある）から決める。`.git/config` は読まない。
+  - そのリポジトリの `tasks.yaml` に `pr_url` が 1件も無い間は、番号を文字のまま出す。Issue・レビューした PR・リポジトリのリンクを組み立てるのは `github.com` の PR のときだけ。
 - 複数リポジトリ・worktree の run をまとめて一覧。2 秒ごとに自動更新。
 
 ## 使い方
