@@ -307,11 +307,11 @@ async function openReport(rel){
   fillViewer(t, '', r && r.ok); // プレビューにするのは取得できたレポートだけ（エラー文は元のテキストのまま）
   showViewer();
 }
-// #app の中でフォーカスできる要素（開く要素と、上段の高さを変えるバー）の種類と、それを見分ける属性
-const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id']];
+// #app の中でフォーカスできる要素（開く要素、上段の高さを変えるバー、タスク欄のリポジトリ・Issue・PR のリンク）の種類と、それを見分ける属性
+const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id'], ['.row a', 'href']];
 // data-ji / data-ei は TL の添字。再描画で前に行が入る（並列の子のフェーズ行は子の直後にまとめる等）と添字がずれるので、行そのものを表す値で見分ける
 function focusKey(el, attr){
-  const v = el.getAttribute(attr); if (attr !== 'data-ji' && attr !== 'data-ei') return v; // data-rel・id は値そのもので見分けられる
+  const v = el.getAttribute(attr); if (attr !== 'data-ji' && attr !== 'data-ei') return v; // data-rel・id・href は値そのもので見分けられる
   const r = TL[Number(v)]; return r ? [r.kind, r.key ?? r.step, r.phase ?? '', r.ts ?? ''].join('|') : null;
 }
 // 2 秒ごとの再描画で #app が作り直されると元の要素は DOM から外れるので、種類・行・表示箇所・「その中の何番目か」を覚えて探し直す

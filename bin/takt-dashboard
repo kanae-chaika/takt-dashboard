@@ -789,9 +789,10 @@ function taskLinks(task, tasks) {
   if (!task) return { repoUrl, pr: null, issueUrl: null };
   const num = (v) => /^\d+$/.test(v ?? '') ? Number(v) : null;
   let pr = own ? { number: own.number, url: own.url } : null;
-  if (!pr) {
+  if (!pr && !task.pr_url) {
     // レビューした PR: takt の PR 用の経路で積んだタスクは pr_number を持つ。「PR #19 をレビュー」のような文章で積んだタスクは
-    // 番号が summary にしか無い（PR を調べるのは step の中のエージェントで、tasks.yaml には残らない）
+    // 番号が summary にしか無い（PR を調べるのは step の中のエージェントで、tasks.yaml には残らない）。
+    // pr_url があるのに http(s) の URL として読めないときは、番号から作らない（そのタスクの PR は pr_url が正で、別の PR を指しうるため）
     const n = num(task.pr_number) ?? num(task.summary.match(/\bPR ?#(\d+)/i)?.[1]);
     if (n !== null) pr = { number: n, url: repoUrl ? repoUrl + '/pull/' + n : null };
   }
