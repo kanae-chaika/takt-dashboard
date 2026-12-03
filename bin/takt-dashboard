@@ -775,7 +775,8 @@ function prLinkOf(prUrl) {
 }
 // タスクの PR・Issue・リポジトリのリンク。リポジトリの URL は .git/config を読まず、同じ tasks.yaml のタスクの pr_url から取る
 // （そのタスク自身のもの。無ければ、作成が一番新しいタスクのもの。リポジトリの改名・移管の後は新しい URL を使う）。
-// tasks.yaml のどのタスクにも pr_url が無ければ URL は null で、画面は番号を文字のまま出す
+// tasks.yaml のどのタスクにも pr_url が無ければ URL は null で、画面は番号を文字のまま出す。
+// Issue は issue: の番号を先頭に、summary の「Issue #N」の番号を重複を除いて後ろに並べる（1つのタスクで複数の Issue を実装することがあるため）
 function taskLinks(task, tasks) {
   const own = task ? prLinkOf(task.pr_url) : null;
   let repoUrl = own?.repoUrl ?? null;
@@ -787,7 +788,7 @@ function taskLinks(task, tasks) {
       if (url && (!repoUrl || t.created_at >= latest)) { repoUrl = url; latest = t.created_at; }
     }
   }
-  if (!task) return { repoUrl, pr: null, issueUrl: null };
+  if (!task) return { repoUrl, pr: null, issues: [] };
   const num = (v) => /^\d+$/.test(v ?? '') ? Number(v) : null;
   let pr = own ? { number: own.number, url: own.url } : null;
   if (!pr && !task.pr_url) {
@@ -797,8 +798,13 @@ function taskLinks(task, tasks) {
     const n = num(task.pr_number) ?? num(task.summary.match(/\bPR ?#(\d+)/i)?.[1]);
     if (n !== null) pr = { number: n, url: repoUrl ? repoUrl + '/pull/' + n : null };
   }
-  const issue = num(task.issue);
-  return { repoUrl, pr, issueUrl: repoUrl && issue !== null ? repoUrl + '/issues/' + issue : null };
+  const issues = [];
+  const addIssue = (n) => { if (!issues.some((i) => String(i.number) === String(n))) issues.push({ number: n, url: repoUrl && typeof n === 'number' ? repoUrl + '/issues/' + n : null }); };
+  // issue: が数字でないときは、番号を文字のまま出す（リンクにはしない）
+  if (task.issue) addIssue(num(task.issue) ?? task.issue);
+  // 「Issue #N」の形だけを拾う。「#N」だけの番号は拾わない（PR の番号や無関係な数字を Issue として出さないため）
+  for (const m of task.summary.matchAll(/\bIssue ?#(\d+)/gi)) addIssue(Number(m[1]));
+  return { repoUrl, pr, issues };
 }
 
 // ---------- state ----------
@@ -848,7 +854,7 @@ function state(sel, showAll = false) {
   let currentTask = null;
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
   // owner_pid は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
-  if (task) { const { owner_pid, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issueUrl: links.issueUrl }; }
+  if (task) { const { owner_pid, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root) },

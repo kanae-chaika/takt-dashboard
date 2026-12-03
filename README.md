@@ -35,6 +35,7 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
   - Like takt itself, it looks up `targets.steps` → `targets.tags` → `defaults`, in that order. A step's tags come from the step's `tags:` in the workflow yaml, and are also saved per run.
 - **Reports**: the run's `reports/*.md` are listed with the step they belong to. Click one to read it. Reports open as a Markdown preview; the "プレビュー" (preview) / "元のテキスト" (original text) buttons switch between the preview and the raw text.
 - **Links to the repository, Issue and PR**: "リポジトリ" (repository), "Issue" and "PR" in the "タスク" (task) panel are links. The "PR" row appears for a run where takt created a PR, and for a run that reviewed a PR (the task has `pr_number`, or the task text contains a number such as `PR #19`).
+  - The "Issue" row shows the task's `issue:` number first, followed by numbers written as `Issue #50` in the task text (duplicates are removed). A bare number such as `#50` is not treated as an Issue.
   - The link targets come from the `pr_url` that takt writes to `tasks.yaml` (only on tasks where it created a PR). `.git/config` is not read.
   - Until the repository's `tasks.yaml` has at least one `pr_url`, numbers are shown as plain text. Links to Issues, reviewed PRs and the repository are built only when the PR is on `github.com`.
 - Runs from several repositories and worktrees are listed together. The page refreshes every 2 seconds.

@@ -240,12 +240,12 @@ class FakeDocument {
 const cssEscape = (s) => String(s).replace(/^(\d)|[^\w-]/g, (m, d) => d !== undefined ? '\\' + d.charCodeAt(0).toString(16) + ' ' : '\\' + m);
 
 // / の HTML を読み込んだ 1 枚のページ。<script> を vm で実行し、/api/state と /api/report は起動中のサーバーに取りに行く
-function loadPage(localStorage = { getItem: () => null, setItem() {}, removeItem() {} }) { // localStorage は、保存済みの値がある状態を作るテストだけ差し替える
+function loadPage(localStorage = { getItem: () => null, setItem() {}, removeItem() {} }, search = '') { // localStorage は、保存済みの値がある状態を作るテストだけ差し替える。search は ?demo=1 で開くテストだけ渡す
   const bodyHtml = HTML.match(/<body>([\s\S]*?)<script>/)[1];
   const document = new FakeDocument(bodyHtml);
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
-    location: { search: '', pathname: '/' }, history: { replaceState() {} },
+    location: { search, pathname: '/' }, history: { replaceState() {} },
     localStorage,
     fetch: (u) => fetch(server.base + u),
     // 2 秒ごとの tick はテストが rerender() で明示的に呼ぶ
@@ -573,8 +573,8 @@ test('タスク欄のリポジトリ・Issue・PR のリンクにフォーカス
   // この run の fixture には tasks.yaml が無いので、/api/state の応答にリンクを足して描かせる。呼ぶたびに updatedAt を変えて応答を変える
   const REPO_URL = 'https://github.com/example/my-repo';
   const real = JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
-  const currentTask = { name: 'task-a11y', summary: 'リンクのあるタスク', issue: '28', issueUrl: REPO_URL + '/issues/28', pr: { number: 30, url: REPO_URL + '/pull/30' }, branch: '', raw: '' };
-  const cases = { リポジトリ: REPO_URL, Issue: REPO_URL + '/issues/28', PR: REPO_URL + '/pull/30' };
+  const currentTask = { name: 'task-a11y', summary: 'Issue #29 も見る', issue: '28', issues: [{ number: 28, url: REPO_URL + '/issues/28' }, { number: 29, url: REPO_URL + '/issues/29' }], pr: { number: 30, url: REPO_URL + '/pull/30' }, branch: '', raw: '' };
+  const cases = { リポジトリ: REPO_URL, Issue: REPO_URL + '/issues/28', 'Issue（2本目）': REPO_URL + '/issues/29', PR: REPO_URL + '/pull/30' };
   for (const [name, href] of Object.entries(cases)) {
     await t.test(name, async () => {
       const page = await renderedPage();
@@ -597,6 +597,69 @@ test('タスク欄のリポジトリ・Issue・PR のリンクにフォーカス
       assertSameElement(d.activeElement, expected, '再描画後のフォーカス');
     });
   }
+});
+
+// ---------- タスク欄の「Issue」の行 ----------
+
+const ISSUE_REPO_URL = 'https://github.com/example/my-repo';
+// /api/state の応答の currentTask を差し替えて描いたページ（この run の fixture には tasks.yaml が無いため）
+async function pageWithTask(currentTask, { repoUrl = ISSUE_REPO_URL, search = '' } = {}) {
+  const real = JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
+  const page = loadPage(undefined, search);
+  await waitFor(() => page.document.querySelector('#tl table'), '最初の描画');
+  stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...real, repoUrl, currentTask: { name: 'task-a11y', summary: 'タスク', branch: '', raw: '', pr: null, ...currentTask } })) }));
+  await page.ctx.tick();
+  return page;
+}
+// 「Issue」の行の中身（行が無ければ null）。FakeDocument は文字のノードを持たないので、#app の HTML から読む
+function issueRow(page) {
+  const html = page.document.getElementById('app').innerHTML;
+  const rows = [...html.matchAll(/<div class="row"><span class="k">Issue<\/span><span>([\s\S]*?)<\/span><\/div>/g)];
+  assert.ok(rows.length <= 1, '「Issue」の行は 1 つだけ（番号ごとに行を分けない）');
+  if (!rows.length) return null;
+  const inner = rows[0][1];
+  return {
+    links: [...inner.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map((m) => ({ href: unescapeHtml(m[1]), text: unescapeHtml(m[2]) })),
+    text: unescapeHtml(inner.replace(/<[^>]*>/g, '')),
+  };
+}
+
+test('Issue の番号が複数あるときは、「Issue」の 1 行に、それぞれのリンクを並べる', async () => {
+  const page = await pageWithTask({ issue: '50', issues: [{ number: 50, url: ISSUE_REPO_URL + '/issues/50' }, { number: 51, url: ISSUE_REPO_URL + '/issues/51' }] });
+  const row = issueRow(page);
+  assert.ok(row, '「Issue」の行がある');
+  assert.deepEqual(row.links, [{ href: ISSUE_REPO_URL + '/issues/50', text: '#50' }, { href: ISSUE_REPO_URL + '/issues/51', text: '#51' }]);
+  assert.match(row.text, /#50\s+#51/);
+});
+
+test('issue: が無くても、summary から拾った Issue の番号があれば「Issue」の行を出す', async () => {
+  const page = await pageWithTask({ summary: 'Issue #51 を実装', issues: [{ number: 51, url: ISSUE_REPO_URL + '/issues/51' }] });
+  assert.deepEqual(issueRow(page)?.links, [{ href: ISSUE_REPO_URL + '/issues/51', text: '#51' }]);
+});
+
+test('Issue の番号が無いタスクは、「Issue」の行を出さない', async () => {
+  const page = await pageWithTask({ issues: [] });
+  assert.equal(issueRow(page), null);
+});
+
+test('リポジトリの URL が分からないときは、どの Issue の番号も文字のまま出す', async () => {
+  const page = await pageWithTask({ issue: '5', issues: [{ number: 5, url: null }, { number: 6, url: null }] }, { repoUrl: null });
+  const row = issueRow(page);
+  assert.ok(row, '「Issue」の行がある');
+  assert.deepEqual(row.links, []);
+  assert.match(row.text, /#5\s+#6/);
+});
+
+test('?demo=1 では、Issue の番号とリンク先を、件数とリンクの有無を保ったまま仮の値にする（summary から拾った番号も）', async () => {
+  const REAL_URL = 'https://github.com/real-owner/real-repo';
+  const page = await pageWithTask({ issue: '50', summary: 'Issue #51 を実装', issues: [{ number: 50, url: REAL_URL + '/issues/50' }, { number: 51, url: REAL_URL + '/issues/51' }, { number: 52, url: null }] }, { repoUrl: REAL_URL, search: '?demo=1' });
+  const row = issueRow(page);
+  assert.ok(row, '「Issue」の行がある');
+  assert.deepEqual(row.links, [{ href: ISSUE_REPO_URL + '/issues/123', text: '#123' }, { href: ISSUE_REPO_URL + '/issues/125', text: '#125' }]);
+  assert.match(row.text, /#123\s+#125\s+#126/);
+  const html = page.document.getElementById('app').innerHTML;
+  assert.ok(!html.includes('real-owner'), '実際のリポジトリの URL を出さない');
+  for (const n of ['#50', '#51', '#52']) assert.ok(!html.includes(n), '実際の番号 ' + n + ' を出さない');
 });
 
 test('再描画で前に行が増えて data-ji の添字がずれても、フォーカスは同じ判定・エラーに戻る', async (t) => {
