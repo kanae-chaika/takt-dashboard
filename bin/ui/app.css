@@ -71,6 +71,10 @@
   #vmode button:first-child { border-radius:6px 0 0 6px; }
   #vmode button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
   #vmode button[aria-pressed="true"] { color:var(--fg); background:rgba(124,196,232,.16); border-color:var(--acc); position:relative; }
+  /* 判定のモーダルの下の並び（#vsteps）。「判定」とその step のレポートの名前を並べ、いま出しているもの（aria-current）に切替と同じ色を付ける */
+  #viewer #vsteps:not([hidden]) { display:flex; flex:none; flex-wrap:wrap; gap:6px; padding:8px 16px; border-top:1px solid var(--line); }
+  #vsteps button { font-size:12px; color:var(--dim); }
+  #vsteps button[aria-current="true"] { color:var(--fg); background:rgba(124,196,232,.16); border-color:var(--acc); }
   #viewer .md { flex:1; min-height:0; overflow:auto; padding:16px 22px 20px; border-radius:0 0 10px 10px; font-size:13.5px; line-height:1.7; overflow-wrap:anywhere; }
   /* 上の h1 / h2 / table / td / pre は画面の部品用の指定なので、プレビューの中では文書用に上書きする */
   .md > :first-child { margin-top:0; }

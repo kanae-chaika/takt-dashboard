@@ -2,7 +2,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt
 const escA = (s) => esc(s).replace(/"/g,'&quot;');
 document.addEventListener('click', (e) => {
   const t = e.target.closest && e.target.closest('button.rep[data-rel]'); if (t) { noteOpener(t); openReport(t.dataset.rel); }
-  const j = e.target.closest && e.target.closest('button.judge[data-ji]'); if (j) { noteOpener(j); openJudge(TL[Number(j.dataset.ji)]); }
+  const j = e.target.closest && e.target.closest('button.judge[data-ji]'); if (j) { noteOpener(j); const i = Number(j.dataset.ji); openJudge(TL[i], stepReports(TL, i)); }
   const er = e.target.closest && e.target.closest('button.judge[data-ei]'); if (er) { noteOpener(er); openError(TL[Number(er.dataset.ei)]); }
 });
 let TL = []; // 描画中のタイムライン行（判定の詳細をクリックで開くために保持）
@@ -31,7 +31,12 @@ function judgeLink(r, i){
   const cls = judgeClass(label);
   return '<button type="button" class="judge '+cls+'" data-ji="'+i+'" title="'+escA(label)+'（クリックで判定理由を表示）">'+esc(label)+'</button>';
 }
-function openJudge(r){
+// 判定を開き、下の並び（#vsteps）にその step のレポートを出す。reps はその試行の行に付いたレポート（stepReports）
+function openJudge(r, reps){
+  setViewerStep({ judge: r, reps });
+  showJudge(r);
+}
+function showJudge(r){
   const j = r.judge;
   const lines = ['一致した rule: ' + (j.label ?? '(記録なし)'), ''];
   for (const s of j.stages) {
@@ -45,6 +50,37 @@ function openJudge(r){
   setViewerTitle(r.step + ' の判定（iter ' + it + (attempt ? '・' + attempt + ' 回目' : '') + '）');
   fillViewer(lines.join('\n'), '14px'); // 判定の理由は短い文章なのでレポートより大きく
   showViewer();
+  markViewerStep(-1);
+}
+// ---------- 判定のモーダルの下の並び（判定とその step のレポートを切り替える） ----------
+// viewerStep は開いている step（判定の行とレポートの一覧）。開いた時点の行と一覧を持つ（TL の添字で持つと、2 秒ごとの再描画で行が入れ替わり、添字がずれるため）。
+// 判定のモーダル・経路のカードから開いたときだけ持ち、タイムラインのレポートのリンク・未分類のレポート・エラーでは null（並びを出さない）
+let viewerStep = null;
+// 外から開くたびに 1 回だけ描く。中で切り替えるときは描き直さない（押したボタンが DOM から外れ、フォーカスが body に落ちるため）。
+// ボタンに button.rep[data-rel] / button.judge[data-ji] を使わないのは、document のクリック処理が拾って開いた要素（戻り先）を上書きするため。data-vi は reps の添字で、-1 が判定
+function setViewerStep(step){
+  viewerStep = step;
+  const box = document.getElementById('vsteps');
+  box.hidden = !(step && step.reps.length);
+  box.innerHTML = box.hidden ? '' : (step.judge ? '<button type="button" data-vi="-1">判定</button>' : '') + step.reps.map((rel, k) => '<button type="button" data-vi="'+k+'" title="'+escA(rel)+'">'+esc(rel.split('/').pop())+'</button>').join('');
+}
+// いま出しているもの（-1 は判定、0 以上は reps の添字）に aria-current を付ける
+function markViewerStep(vi){
+  for (const b of document.querySelectorAll('#vsteps button[data-vi]')) { if (Number(b.dataset.vi) === vi) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }
+}
+// その試行の行に付いたレポート。サーバーはレポートを、試行の終了行があればそこに、無ければ開始行に付けるので、
+// 開始行から同じ key の次の開始行（通常の step のリトライ）の手前までにある同じ key の行を集める。並列の子は key で、ほかの子の行と分ける
+function stepReports(tl, i){
+  const key = tl[i].key; if (!key) return [];
+  const isStart = (r) => r.kind==='step' || r.kind==='sub';
+  const found = tl.findLastIndex((r, k) => k <= i && r.key === key && isStart(r));
+  const from = found < 0 ? i : found, out = []; // 開始行が無い（ログが途中から始まる等）ときは、開いた行から集める
+  for (let k = from; k < tl.length; k++) {
+    const r = tl[k]; if (r.key !== key) continue;
+    if (k > from && isStart(r)) break;
+    out.push(...(r.reports || []));
+  }
+  return out;
 }
 // ---------- タイムラインの高さ（下端のバーをドラッグ。localStorage に保存） ----------
 // 上段（実行中のタスク + タイムライン）は一体で、下のバーをドラッグすると両方の高さが変わる。経路はそれに合わせて上下する
@@ -196,17 +232,21 @@ function pathModel(tl, meta){
   const nodes = []; let open = null;
   const st = (status) => status==='done' ? 'done' : status==='rate_limited' ? 'warn' : status ? 'err' : (meta.status==='running' ? 'run' : meta.status==='interrupted' ? 'intr' : 'err');
   tl.forEach((r, i) => {
-    if (r.kind==='step') { open = { kind:'step', key:r.key, name:r.step, workflow:r.workflow, iter:r.iteration, pm:r, ts:r.ts, status:null, label:null, ji:-1, children:[] }; nodes.push(open); }
-    else if (r.kind==='sub') { if (open) { open.kind = 'parallel'; open.children.push({ key:r.key, name:r.step, pm:r, ts:r.ts, status:null, label:null, ji:-1 }); } }
+    if (r.kind==='step') { open = { kind:'step', key:r.key, name:r.step, workflow:r.workflow, iter:r.iteration, pm:r, ts:r.ts, status:null, label:null, ji:-1, si:i, children:[] }; nodes.push(open); }
+    else if (r.kind==='sub') { if (open) { open.kind = 'parallel'; open.children.push({ key:r.key, name:r.step, pm:r, ts:r.ts, status:null, label:null, ji:-1, si:i }); } }
     else if (r.kind==='phase') { const c = open && open.children.find((x) => x.key===r.key); if (c) { c.tsEnd = r.ts; if (r.status==='rate_limited') c.status='rate_limited'; else if (r.status==='error') c.status='error'; if (r.phase==='judge' && r.status==='done') { c.status='done'; c.label=r.judge?.label ?? null; c.ji = r.judge ? i : -1; } } }
     else if (r.kind==='done') { const n = [...nodes].reverse().find((x) => x.key===r.key && x.status===null); if (n) { n.status=r.status; n.tsEnd=r.ts; n.label=r.judge?.label ?? null; n.ji = r.judge ? i : -1; if (n===open) open = null; } }
     else if (r.kind==='end') { nodes.push({ kind:'end', name: r.status==='interrupted' ? '中断' : r.status, status: r.status, reason:r.reason, ts:r.ts, ji: r.judge ? i : -1, children:[] }); }
   });
-  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); for (const c of n.children) c.cls = st(c.status); }
+  // ri: 判定が無くレポートがあるノードの開始行の添字（判定の代わりにレポートを開く）。無ければ -1
+  const ri = (x) => x.ji < 0 && x.si !== undefined && stepReports(tl, x.si).length ? x.si : -1;
+  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.cls = st(c.status); c.ri = ri(c); } }
   return nodes;
 }
 function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' last'）。端のポートを出さないために使う
-  const j = n.ji>=0 ? ' has-j" role="button" tabindex="0" data-ji="'+n.ji : ''; // 判定を開けるノードだけキーボードで操作できるようにする
+  // 判定かレポートを開けるノードだけキーボードで操作できるようにする。data-si は開始行の添字（失敗のノードには開始行が無い）
+  const si = n.si !== undefined ? '" data-si="'+n.si : '';
+  const j = n.ji>=0 ? ' has-j" role="button" tabindex="0" data-ji="'+n.ji+si : n.ri>=0 ? ' has-r" role="button" tabindex="0'+si : '';
   const t = ' title="'+escA((n.ts?jst(n.ts):'')+(n.tsEnd?' → '+jst(n.tsEnd):''))+'"';
   const jc = n.label && judgeClass(n.label) ? ' ' + judgeClass(n.label) : '';
   const label = n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
@@ -252,15 +292,22 @@ function drawEdges(){
   svg.innerHTML = d;
 }
 window.addEventListener('resize', drawEdges);
-function openNode(n){ noteOpener(n); openJudge(TL[Number(n.dataset.ji)]); }
-document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('.node.has-j'); if (n) openNode(n); });
+// 判定のあるノードは判定を、判定が無くレポートだけあるノードは最初のレポートを開く（どちらも下の並びでその step のレポートに切り替えられる）
+function openNode(n){
+  noteOpener(n);
+  if (n.matches('.has-j')) { const i = Number(n.dataset.ji); openJudge(TL[i], stepReports(TL, i)); return; }
+  const reps = stepReports(TL, Number(n.dataset.si));
+  openReport(reps[0], { judge: null, reps });
+}
+document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('.node.has-j, .node.has-r'); if (n) openNode(n); });
 // role="button" の <div> は Enter / Space で click にならないので自分で開く。Space の既定動作（ページのスクロール）は止める。
 // ノード自身がフォーカスされているときだけ反応する（モーダルの中などで押したキーを拾わないように）
-document.addEventListener('keydown', (e) => { const n = e.target; if ((e.key === 'Enter' || e.key === ' ') && n.matches && n.matches('.node.has-j')) { e.preventDefault(); openNode(n); } });
+document.addEventListener('keydown', (e) => { const n = e.target; if ((e.key === 'Enter' || e.key === ' ') && n.matches && n.matches('.node.has-j, .node.has-r')) { e.preventDefault(); openNode(n); } });
 function openError(r){
   const lines = [];
   for (const e of r.errors) { lines.push(jst(e.ts) + '  ' + e.phase + ' → ' + e.status); lines.push(e.text); lines.push(''); }
   setViewerTitle(r.step + ' のエラー');
+  setViewerStep(null);
   fillViewer(lines.join('\n'), '13px');
   showViewer();
 }
@@ -296,7 +343,8 @@ function rowHtml(r, i){
 function reportTitle(rel){
   return rel.split('/').filter((s) => s !== 'subworkflows').map((s) => { const m = /^iteration-(\d+)--step-(.+?)--workflow-/.exec(s); return m ? m[2] + (m[1] === '1' ? '' : '#' + m[1]) : s; }).join(' › ');
 }
-async function openReport(rel){
+// step: 判定のモーダル・経路のカードから開いたときの viewerStep（下の並びを出す）。タイムラインのレポートのリンク・未分類のレポートは null（並びを出さない）
+async function openReport(rel, step = null){
   const gen = viewerGen;
   let r = null; // 取得できなければ null（サーバー停止・ネットワーク断）
   try { const res = await fetch('/api/report?p='+encodeURIComponent(rel)+(shownRun ? '&run='+encodeURIComponent(shownRun) : '')); r = { ok: res.ok, status: res.status, text: await res.text() }; } catch {}
@@ -304,14 +352,19 @@ async function openReport(rel){
   // サーバーはレポート・run が無いと 404（本文 not found）、処理の失敗で 500（本文 internal error）を返す。その本文をレポートとして見せない
   const t = !r ? 'レポートを取得できません' : r.status === 404 ? 'レポートが見つかりません' : !r.ok ? 'レポートを取得できません' : r.text;
   setViewerTitle(reportTitle(rel), rel);
+  if (step !== viewerStep) setViewerStep(step); // 並びの中で切り替えたときは描き直さない
   fillViewer(t, '', r && r.ok); // プレビューにするのは取得できたレポートだけ（エラー文は元のテキストのまま）
   showViewer();
+  fitViewerWidth();
+  if (step) markViewerStep(step.reps.indexOf(rel));
 }
 // #app の中でフォーカスできる要素（開く要素、上段の高さを変えるバー、タスク欄のリポジトリ・Issue・PR のリンク）の種類と、それを見分ける属性
-const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id'], ['.row a', 'href']];
-// data-ji / data-ei は TL の添字。再描画で前に行が入る（並列の子のフェーズ行は子の直後にまとめる等）と添字がずれるので、行そのものを表す値で見分ける
+// 経路のカードは、開始行（data-si）があればそれで見分ける。開いている間に「レポートだけ」（has-r）から「判定あり」（has-j）に変わる
+// （並列の子は report フェーズの後に judge が終わる）ので、状態で変わる判定行やクラスでは同じカードを探し直せないため。開始行の無い失敗のカードだけ判定行で見分ける
+const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node', 'data-si'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id'], ['.row a', 'href']];
+// data-ji / data-ei / data-si は TL の添字。再描画で前に行が入る（並列の子のフェーズ行は子の直後にまとめる等）と添字がずれるので、行そのものを表す値で見分ける
 function focusKey(el, attr){
-  const v = el.getAttribute(attr); if (attr !== 'data-ji' && attr !== 'data-ei') return v; // data-rel・id・href は値そのもので見分けられる
+  const v = el.getAttribute(attr); if (attr !== 'data-ji' && attr !== 'data-ei' && attr !== 'data-si') return v; // data-rel・id・href は値そのもので見分けられる
   const r = TL[Number(v)]; return r ? [r.kind, r.key ?? r.step, r.phase ?? '', r.ts ?? ''].join('|') : null;
 }
 // 2 秒ごとの再描画で #app が作り直されると元の要素は DOM から外れるので、種類・行・表示箇所・「その中の何番目か」を覚えて探し直す
@@ -338,10 +391,13 @@ let viewerOpener = null, viewerGen = 0;
 // 判定・エラー・レポートの取得失敗は Markdown ではないので元のテキストだけ（isReport が偽）。そのときは切替ボタンも出さない
 // isReportRaw はユーザーが選んだ表示。モーダルを閉じても、別のレポートを開いても保つ（プレビューが崩れるレポートを続けて元のテキストで読めるように）
 let isReportRaw = false, hasPreview = false;
+// isWidthFitted: 開いているレポートの表に合わせてモーダルの幅を決め終えたか。別の内容を fillViewer で入れるたびに戻す（同じレポートの間は「元のテキスト」に切り替えても幅を保つ）
+let isWidthFitted = false;
 // hover は title 属性に出す文字（レポートの省略していないパス）。判定・エラーでは消す
 function setViewerTitle(text, hover = ''){ const t = document.getElementById('vtitle'); t.textContent = text; t.title = hover; }
 function fillViewer(text, fontSize, isReport){
   const body = document.getElementById('vbody'), md = document.getElementById('vmd');
+  document.querySelector('#viewer .box').style.width = ''; isWidthFitted = false; // 判定・エラー・別のレポートは既定の幅（app.css の min(1000px,100%)）から決め直す
   body.textContent = text; body.scrollTop = 0; body.style.fontSize = fontSize;
   let html = null;
   if (isReport) try { html = renderMarkdown(text); } catch {} // 変換に失敗しても、元のテキストでは読めるようにする
@@ -354,7 +410,24 @@ function showViewerMode(){
   sw.hidden = !hasPreview; // 「プレビュー」「元のテキスト」を並べ、いま出しているほうを aria-pressed で示す（色も aria-pressed で付ける）
   for (const b of sw.querySelectorAll('button[data-mode]')) b.setAttribute('aria-pressed', String((b.dataset.mode === 'raw') === isReportRaw));
 }
-document.getElementById('vmode').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) { isReportRaw = b.dataset.mode === 'raw'; showViewerMode(); } });
+document.getElementById('vmode').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) { isReportRaw = b.dataset.mode === 'raw'; showViewerMode(); fitViewerWidth(); } });
+// プレビューの表がモーダルからはみ出すときは、一番はみ出す表が収まる幅まで広げる。上限は 100%（画面の幅から #viewer の余白を除いた幅）で、それでも収まらない表は横スクロールのまま。
+// 閉じている dialog・hidden の要素は幅が 0 になって測れないので、開いてプレビューが見えているときに測る（元のテキストで開いたレポートは「プレビュー」に切り替えた時点）
+function fitViewerWidth(){
+  const md = document.getElementById('vmd');
+  if (isWidthFitted || !document.getElementById('viewer').open || md.hidden) return;
+  isWidthFitted = true;
+  const over = Math.max(0, ...[...md.querySelectorAll('.md-table')].map((t) => t.scrollWidth - t.clientWidth));
+  const box = document.querySelector('#viewer .box');
+  if (over > 0) box.style.width = 'min(' + (box.offsetWidth + over) + 'px, 100%)';
+}
+// 並びのボタン: 同じモーダルの中で判定とレポートを切り替える。開いた要素（戻り先）は変えないので noteOpener は呼ばず、取得中のレポートが後から上書きしないよう viewerGen だけ進める
+document.getElementById('vsteps').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-vi]'); if (!b || !viewerStep) return;
+  viewerGen++;
+  const vi = Number(b.dataset.vi);
+  if (vi < 0) showJudge(viewerStep.judge); else openReport(viewerStep.reps[vi], viewerStep);
+});
 function noteOpener(el){ viewerOpener = locate(el); viewerGen++; }
 // showModal で背景を操作できなくし（Tab・クリックとも）、フォーカスを中へ移す。開いたまま別の内容に切り替えるときは呼び直さない
 function showViewer(){ const v = document.getElementById('viewer'); if (!v.open) v.showModal(); }
