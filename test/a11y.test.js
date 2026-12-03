@@ -569,6 +569,36 @@ test('#app の中の要素にフォーカスがあるときに再描画が走っ
   }
 });
 
+test('タスク欄のリポジトリ・Issue・PR のリンクにフォーカスがあるときに再描画が走っても、作り直された同じリンクにフォーカスが残る', async (t) => {
+  // この run の fixture には tasks.yaml が無いので、/api/state の応答にリンクを足して描かせる。呼ぶたびに updatedAt を変えて応答を変える
+  const REPO_URL = 'https://github.com/example/my-repo';
+  const real = JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
+  const currentTask = { name: 'task-a11y', summary: 'リンクのあるタスク', issue: '28', issueUrl: REPO_URL + '/issues/28', pr: { number: 30, url: REPO_URL + '/pull/30' }, branch: '', raw: '' };
+  const cases = { リポジトリ: REPO_URL, Issue: REPO_URL + '/issues/28', PR: REPO_URL + '/pull/30' };
+  for (const [name, href] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      let n = 0;
+      stubState(page, () => {
+        const body = { ...real, repoUrl: REPO_URL, currentTask, active: { ...real.active, meta: { ...real.active.meta, updatedAt: '2026-10-29T01:01:' + String(n++).padStart(2, '0') + '.000Z' } } };
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+      });
+      await page.ctx.tick();
+      const d = page.document;
+      const pick = () => d.querySelectorAll('.row a').find((a) => a.getAttribute('href') === href);
+      const el = pick();
+      assert.ok(el, 'リンクが描かれている（前提）');
+      el.focus();
+      assertSameElement(d.activeElement, el, 'フォーカスした（前提）');
+      await page.ctx.tick();
+      assert.equal(el.isConnected, false, '再描画で作り直されている（前提）');
+      const expected = pick();
+      assert.ok(expected && expected.isConnected);
+      assertSameElement(d.activeElement, expected, '再描画後のフォーカス');
+    });
+  }
+});
+
 test('再描画で前に行が増えて data-ji の添字がずれても、フォーカスは同じ判定・エラーに戻る', async (t) => {
   // plan より前の時刻の step を足すと、タイムラインの行の添字（data-ji / data-ei）がすべて 1 つずれる
   const PREP = { type: 'step_start', step: 'prep', iteration: 1, workflow: 'default', provider: 'claude', timestamp: '2026-10-29T01:00:00.500Z' };

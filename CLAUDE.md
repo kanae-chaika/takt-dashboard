@@ -57,6 +57,8 @@
 
 ## 開発
 
+- **実装は、基本は takt で行う。** Issue を立てて takt に積む。セッションで直接実装するのは、ユーザーがそう指示したときだけにする
+
 ```bash
 npm link                     # takt-dashboard コマンドが clone 先を指す
 npm install                  # テストと ESLint 用（実行時の依存は無い）

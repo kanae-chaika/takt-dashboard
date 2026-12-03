@@ -759,7 +759,46 @@ function parseTasks(text) {
     name: field(b, 'name'), status: field(b, 'status'), workflow: field(b, 'workflow'), issue: field(b, 'issue'),
     summary: field(b, 'summary').replace(/^#+\s*/, '').split('\n')[0],
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
+    pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'),
   }));
+}
+// takt が PR を作ったタスクに書く pr_url を、画面のリンク用に読む。tasks.yaml の値をそのまま href にしないよう、http(s) だけを通し、
+// 認証情報・query・hash は落とす。番号は URL の末尾の数字（GitHub の /pull/N、GitLab の /merge_requests/N など）。
+// repoUrl は github.com の PR のときだけ（Issue やレビューした PR の URL を組み立てられるのは、URL の形が分かっているホストだけ）
+function prLinkOf(prUrl) {
+  let u;
+  try { u = new URL(prUrl); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const gh = u.hostname === 'github.com' ? u.pathname.match(/^\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/) : null;
+  const num = u.pathname.match(/\/(\d+)\/?$/);
+  return { url: u.origin + u.pathname, number: num ? Number(num[1]) : null, repoUrl: gh ? 'https://github.com/' + gh[1] + '/' + gh[2] : null };
+}
+// タスクの PR・Issue・リポジトリのリンク。リポジトリの URL は .git/config を読まず、同じ tasks.yaml のタスクの pr_url から取る
+// （そのタスク自身のもの。無ければ、作成が一番新しいタスクのもの。リポジトリの改名・移管の後は新しい URL を使う）。
+// tasks.yaml のどのタスクにも pr_url が無ければ URL は null で、画面は番号を文字のまま出す
+function taskLinks(task, tasks) {
+  const own = task ? prLinkOf(task.pr_url) : null;
+  let repoUrl = own?.repoUrl ?? null;
+  // 自分の pr_url が github.com 以外のときは、他のタスクから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
+  if (!own) {
+    let latest = '';
+    for (const t of tasks) {
+      const url = prLinkOf(t.pr_url)?.repoUrl;
+      if (url && (!repoUrl || t.created_at >= latest)) { repoUrl = url; latest = t.created_at; }
+    }
+  }
+  if (!task) return { repoUrl, pr: null, issueUrl: null };
+  const num = (v) => /^\d+$/.test(v ?? '') ? Number(v) : null;
+  let pr = own ? { number: own.number, url: own.url } : null;
+  if (!pr && !task.pr_url) {
+    // レビューした PR: takt の PR 用の経路で積んだタスクは pr_number を持つ。「PR #19 をレビュー」のような文章で積んだタスクは
+    // 番号が summary にしか無い（PR を調べるのは step の中のエージェントで、tasks.yaml には残らない）。
+    // pr_url があるのに http(s) の URL として読めないときは、番号から作らない（そのタスクの PR は pr_url が正で、別の PR を指しうるため）
+    const n = num(task.pr_number) ?? num(task.summary.match(/\bPR ?#(\d+)/i)?.[1]);
+    if (n !== null) pr = { number: n, url: repoUrl ? repoUrl + '/pull/' + n : null };
+  }
+  const issue = num(task.issue);
+  return { repoUrl, pr, issueUrl: repoUrl && issue !== null ? repoUrl + '/issues/' + issue : null };
 }
 
 // ---------- state ----------
@@ -807,7 +846,9 @@ function state(sel, showAll = false) {
   const runs = runList(active, limit, found, taskCache);
   const task = taskForRoot(active.root, taskCache);
   let currentTask = null;
-  if (task) { const { owner_pid, ...rest } = task; currentTask = { ...rest, status: taskStatus(task) }; } // owner_pid は応答に出さない
+  const links = taskLinks(task, taskCache.get(active.root) ?? []);
+  // owner_pid は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
+  if (task) { const { owner_pid, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issueUrl: links.issueUrl }; }
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root) },
@@ -816,6 +857,7 @@ function state(sel, showAll = false) {
     tasksPath: tasks.path ? tildify(tasks.path) : null, // 表示用（画面で HOME を決め打ちせずに済むよう、サーバーの HOME で縮める）
     // リポジトリ名: tasks.yaml の置き場（<repo>/.takt/tasks.yaml）から取る。取れなければ run のルートのディレクトリ名
     repo: path.basename(tasks.path ? path.resolve(tasks.path, '..', '..') : active.root),
+    repoUrl: links.repoUrl, // tasks.yaml の pr_url から分かったときだけ。無ければ null
     currentTask, // worktree が一致するエントリだけ。無ければ「キューなし」
   };
 }
