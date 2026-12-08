@@ -71,6 +71,12 @@
   #vmode button:first-child { border-radius:6px 0 0 6px; }
   #vmode button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
   #vmode button[aria-pressed="true"] { color:var(--fg); background:rgba(124,196,232,.16); border-color:var(--acc); position:relative; }
+  /* 判定のモーダルの下の並び（#vsteps）。「判定」とその step のレポートの名前を並べ、いま出しているもの（aria-current）に切替と同じ色を付ける */
+  #viewer #vsteps:not([hidden]) { display:flex; flex:none; flex-wrap:wrap; gap:6px; padding:8px 16px; border-top:1px solid var(--line); }
+  #vsteps button { font-size:12px; color:var(--dim); }
+  /* 切り替える先が無い（レポートが 1つだけ）ときの名前。押せる見た目（背景・指のカーソル）にせず、いま出しているものなので文字と枠は白 */
+  #vsteps .vone { font-size:12px; color:var(--fg); border:1px solid var(--fg); border-radius:6px; padding:2px 10px; }
+  #vsteps button[aria-current="true"] { color:var(--fg); background:rgba(124,196,232,.16); border-color:var(--acc); }
   #viewer .md { flex:1; min-height:0; overflow:auto; padding:16px 22px 20px; border-radius:0 0 10px 10px; font-size:13.5px; line-height:1.7; overflow-wrap:anywhere; }
   /* 上の h1 / h2 / table / td / pre は画面の部品用の指定なので、プレビューの中では文書用に上書きする */
   .md > :first-child { margin-top:0; }
@@ -118,7 +124,7 @@
   .path { position:relative; overflow:auto; padding:0 2px; }
   .lane { position:relative; display:flex; align-items:center; gap:48px; width:max-content; }
   .node { position:relative; background:#0d110f; border:1px solid var(--line); border-radius:8px; padding:6px 12px; min-width:140px; cursor:default; line-height:1.45; }
-  .node.has-j { cursor:pointer; }
+  .node.has-j, .node.has-r { cursor:pointer; }
   .node.st-done { border-color:rgba(115,205,162,.45); }
   .node.st-run { border-color:var(--run); }
   .node.st-warn { border-color:var(--warn); }

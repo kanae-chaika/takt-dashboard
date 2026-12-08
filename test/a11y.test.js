@@ -1,5 +1,6 @@
 // 実行: node --test test/a11y.test.js
-// 画面のキーボード操作・モーダル・ラベル（Issue #1 の指摘 11〜14）と、状態・レポートの取得失敗の表示・タスクキューのパスの表示（指摘 15・16）、レポートの Markdown プレビューと元のテキストの切替。
+// 画面のキーボード操作・モーダル・ラベル（Issue #1 の指摘 11〜14）と、状態・レポートの取得失敗の表示・タスクキューのパスの表示（指摘 15・16）、レポートの Markdown プレビューと元のテキストの切替、
+// 判定のモーダルからその step のレポートへの切替（Issue #51）、はみ出す表に合わせたモーダルの幅（Issue #50）。
 // bin/takt-dashboard を子プロセスで起動し、/ の HTML と、その中の <script> を node:vm で動かした結果で確認する。
 // ブラウザは使えない（依存ライブラリを入れない）ので、テスト内の小さな DOM の代わり（FakeDocument）で動かす。
 // FakeDocument は、ブラウザが行う次の動作だけを真似する:
@@ -7,6 +8,7 @@
 //   - <dialog> だけが showModal() / close() を持つ。showModal() は中の最初のボタンへフォーカスを移し、close() は後から close イベントを出す
 //   - Esc は dialog に cancel を出し、止められなければ close() する
 //   - フォーカス中の <button> で Enter / Space を押すと click になる（<div> では何も起きない）
+// レイアウトは計算しない（寸法はすべて 0）。モーダルの幅のテストは、document.onElement で作られた要素に寸法を与える
 // HOME と cwd は一時ディレクトリにして、実環境の ~/.takt や ~/.config/takt-dashboard を読ませない
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -202,6 +204,7 @@ function parseInto(parent, html) {
     for (const a of m[3].matchAll(/([^\s=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) attrs[a[1].toLowerCase()] = unescapeHtml(a[2] ?? a[3] ?? a[4] ?? '');
     const el = new FakeElement(doc, tag, attrs);
     stack[stack.length - 1].appendChild(el);
+    if (doc.onElement) doc.onElement(el); // レイアウトを計算しないので、寸法が要るテストはここで与える
     if (!m[4] && !VOID.has(tag)) stack.push(el);
   }
 }
@@ -349,7 +352,8 @@ test('レポート・判定・エラーを開く要素は、タスク欄・タ�
   }
 });
 
-test('経路のノードは、判定があるもの（.node.has-j）だけ role="button" tabindex="0" が付く', async () => {
+// レポートだけあるノード（.node.has-r）も開ける。それは「経路のカードからレポートを開く」の節で確かめる
+test('経路のノードは、判定があるもの（.node.has-j）に role="button" tabindex="0" が付き、判定もレポートも無いものには付かない', async () => {
   const page = await renderedPage();
   const nodes = page.document.querySelectorAll('#path .node');
   const withJudge = nodes.filter((n) => n.classList.contains('has-j'));
@@ -432,9 +436,10 @@ test('経路のノードで Space を押すと判定が開き、ページのス�
   assert.equal(title(page), 'plan の判定（iter 1）');
 });
 
-test('判定が無い経路のノードやノード以外では、Enter / Space を押しても開かない', async () => {
+test('判定もレポートも無い経路のノードやノード以外では、Enter / Space を押しても開かない', async () => {
   const page = await renderedPage();
   const plain = page.document.querySelectorAll('#path .node').find((n) => !n.classList.contains('has-j'));
+  assert.equal(plain.classList.contains('has-r'), false, 'implement のノードにはレポートも無い（前提）');
   // フォーカスできない要素には keydown が届かないので、届いた場合（誤って tabindex を付けた等）を想定して直接送る
   for (const key of ['Enter', ' ']) {
     plain.dispatchEvent(new FakeEvent('keydown', { key }));
@@ -1205,4 +1210,590 @@ test('subworkflow の形でないパスのレポートは、区切りを変え�
   page.document.querySelector('#tl .judge[data-ji]').click();
   assert.equal(title(page), 'plan の判定（iter 1）');
   assert.equal(page.document.getElementById('vtitle').title, '');
+});
+
+// ---------- 経路のカード・判定のボタンから、その step のレポートを開く（Issue #51） ----------
+// モーダルの下（#vsteps）に「判定」とその step のレポートの名前のボタンを並べ、押すと同じモーダルの中で切り替える
+
+const isHidden = (el) => typeof el.hidden === 'boolean' ? el.hidden : el.hasAttribute('hidden'); // JS で hidden を変えるまでは属性のまま
+// #vsteps の並び。出ていなければ null。FakeDocument の textContent は innerHTML の中の文字を返さないので、ボタンの文言は innerHTML から読む。
+// only は、切り替える先が無いときにボタンにせず出す名前（.vone）。無ければ null
+function stepList(page) {
+  const box = page.document.getElementById('vsteps');
+  if (!box || isHidden(box)) return null;
+  const labels = [...box.innerHTML.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => unescapeHtml(m[1].replace(/<[^>]*>/g, '')).trim());
+  const buttons = box.querySelectorAll('button');
+  const only = box.innerHTML.match(/<span class="vone"[^>]*>([\s\S]*?)<\/span>/);
+  return { labels, buttons, current: labels.filter((_, i) => buttons[i].getAttribute('aria-current') === 'true'), only: only ? unescapeHtml(only[1]) : null };
+}
+// 並びのボタンを、フォーカスして Enter で押す（キーボードで操作できることも同時に確かめる）
+function pressListItem(page, label) {
+  const list = stepList(page);
+  assert.ok(list, '並び（#vsteps）が出ている');
+  const i = list.labels.indexOf(label);
+  assert.ok(i >= 0, '並びに「' + label + '」がある: ' + JSON.stringify(list.labels));
+  press(page, list.buttons[i], 'Enter');
+  return list.buttons[i];
+}
+
+test('並び（#vsteps）はモーダルの中にあり、まとまりとして名前を持つ', () => {
+  const page = loadPage();
+  const box = page.document.getElementById('vsteps');
+  assert.ok(box, '#vsteps がある');
+  assert.equal(page.viewer.contains(box), true);
+  assert.equal(box.getAttribute('role'), 'group');
+  assert.ok(box.getAttribute('aria-label'), 'aria-label がある');
+});
+
+test('判定を開くと、下に「判定」とその step のレポートの名前が <button type="button"> で並び、いま出している「判定」に aria-current が付く', async (t) => {
+  const cases = { '経路のカード': '#path .node.has-j', 'タイムラインの判定': '#tl .judge[data-ji]', 'タスク欄の最終判定': 'section.c2 .judge[data-ji]' };
+  for (const [name, sel] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      press(page, page.document.querySelector(sel), 'Enter');
+      await waitFor(() => page.viewer.open, 'モーダルが開く');
+      assert.equal(title(page), 'plan の判定（iter 1）');
+      const list = stepList(page);
+      assert.ok(list, '並びが出ている');
+      assert.deepEqual(list.labels, ['判定', 'plan.md']);
+      for (const b of list.buttons) assert.equal(b.getAttribute('type'), 'button');
+      assert.deepEqual(list.current, ['判定']);
+    });
+  }
+});
+
+test('並びのレポートの名前を押すと、同じモーダルがそのレポートの表示に切り替わり、「判定」を押すと判定の表示に戻る', async () => {
+  const page = await renderedPage();
+  press(page, page.document.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  const rep = pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  assert.equal(page.viewer.open, true, 'モーダルは開いたまま');
+  assert.equal(vbody(page), 'plan のレポート\n');
+  assert.equal(viewerMode(page).isPreviewShown, true, 'レポートはプレビューで出す（リンクから開いたときと同じ）');
+  assert.deepEqual(stepList(page).current, ['plan.md']);
+  assertSameElement(page.document.activeElement, rep, '押したボタンにフォーカスが残る（並びを描き直してフォーカスを落とさない）');
+  const back = pressListItem(page, '判定');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  assert.ok(vbody(page).includes('reason: 要件を満たす'), vbody(page));
+  assert.deepEqual(viewerMode(page), { isRawShown: true, isPreviewShown: false, preview: '', selected: null });
+  assert.deepEqual(stepList(page).current, ['判定']);
+  assertSameElement(page.document.activeElement, back, '押したボタンにフォーカスが残る');
+});
+
+test('並びでレポートの取得を待つ間に Esc で閉じたら、遅れて届いたレポートでモーダルを開き直さない', async () => {
+  const page = await renderedPage();
+  const opener = page.document.querySelector('#tl .judge[data-ji]');
+  press(page, opener, 'Enter');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  // レポートの取得だけ止めておき、閉じた後に応答を返す
+  let release; const held = new Promise((r) => { release = r; });
+  const text = Promise.resolve('遅れて届いたレポート');
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => u.startsWith('/api/report') ? held.then(() => ({ ok: true, status: 200, text: () => text })) : realFetch(u);
+  pressListItem(page, 'plan.md');
+  pressEscape(page);
+  release();
+  await held; await text; await settle(); await settle(); // openReport の await と、後から届く close イベントまで終わらせる
+  assert.equal(page.viewer.open, false, '閉じたまま');
+  assertSameElement(page.document.activeElement, opener, '開いた要素にフォーカスが戻る');
+  page.ctx.fetch = realFetch;
+});
+
+test('並びでレポートの取得を待つ間に「判定」を押したら、遅れて届いたレポートで判定の表示を上書きしない', async () => {
+  const page = await renderedPage();
+  press(page, page.document.querySelector('#tl .judge[data-ji]'), 'Enter');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  // レポートの取得だけ止めておき、後から応答を返す
+  let release; const held = new Promise((r) => { release = r; });
+  const text = Promise.resolve('遅れて届いたレポート');
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => u.startsWith('/api/report') ? held.then(() => ({ ok: true, status: 200, text: () => text })) : realFetch(u);
+  pressListItem(page, 'plan.md');
+  pressListItem(page, '判定');
+  release();
+  await held; await text; await settle(); // openReport の await（応答・本文）の後の処理まで終わらせる
+  assert.equal(title(page), 'plan の判定（iter 1）', '遅れて届いたレポートで上書きされない');
+  assert.ok(vbody(page).includes('reason: 要件を満たす'), vbody(page));
+  assert.deepEqual(stepList(page).current, ['判定']);
+  page.ctx.fetch = realFetch;
+});
+
+test('判定を開いている間に表示中の run が替わっても、並びのレポートは開いた時点の run から取る', async () => {
+  const page = await renderedPage();
+  press(page, page.document.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  // ?run= が無いと、2秒ごとの再描画で新しく始まった run（B）に表示が替わる
+  const stateB = JSON.parse(await (await fetch(server.base + '/api/state')).text());
+  stateB.active.runDir = '/B'; stateB.active.meta = { ...stateB.active.meta, runSlug: '20261029-100000-bbbb' };
+  const reportUrls = [];
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (u.startsWith('/api/state')) return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(stateB)) });
+    if (u.startsWith('/api/report')) reportUrls.push(u);
+    return realFetch(u);
+  };
+  await page.ctx.tick();
+  assert.ok(page.document.getElementById('app').innerHTML.includes('bbbb'), '表示が run B に替わる（前提）');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  assert.equal(reportUrls.length, 1);
+  assert.ok(reportUrls[0].includes('&run=' + encodeURIComponent(RUN)), reportUrls[0]);
+  assert.equal(vbody(page), 'plan のレポート\n');
+  page.ctx.fetch = realFetch;
+});
+
+test('並びで切り替えてから閉じると、最初にモーダルを開いた要素にフォーカスが戻る', async (t) => {
+  const openersBy = { '経路のカード': '#path .node.has-j', 'タイムラインの判定': '#tl .judge[data-ji]' };
+  for (const [name, sel] of Object.entries(openersBy)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      const el = page.document.querySelector(sel);
+      press(page, el, 'Enter');
+      await waitFor(() => page.viewer.open, 'モーダルが開く');
+      pressListItem(page, 'plan.md');
+      await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+      pressListItem(page, '判定');
+      pressEscape(page);
+      await settle(); await settle();
+      assert.equal(page.viewer.open, false);
+      assertSameElement(page.document.activeElement, el, '戻った先');
+    });
+  }
+});
+
+test('レポートのリンク・未分類のレポート・エラーから開いたモーダルには並びを出さない（判定のモーダルを開いた後でも）', async (t) => {
+  const cases = {
+    'タイムラインのレポート': { sel: '#tl .rep[data-rel="plan.md"]', title: 'plan.md' },
+    '未分類のレポート': { sel: '#reps .rep[data-rel="other.md"]', title: 'other.md' },
+    'エラー': { sel: '#tl .judge[data-ei]', title: 'implement のエラー' },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      press(page, page.document.querySelector('#tl .judge[data-ji]'), 'Enter');
+      assert.ok(stepList(page), '判定のモーダルには並びが出る（前提）');
+      pressEscape(page);
+      await settle(); await settle();
+      press(page, page.document.querySelector(c.sel), 'Enter');
+      await waitFor(() => page.viewer.open && title(page) === c.title, 'モーダルが開く');
+      assert.equal(stepList(page), null);
+    });
+  }
+});
+
+test('並びで切り替えた後に再描画が走っても、表示と並びはそのままで、「判定」で同じ判定に戻り、閉じると作り直されたカードにフォーカスが戻る', async () => {
+  const page = await renderedPage();
+  const d = page.document;
+  const card = d.querySelector('#path .node.has-j');
+  press(page, card, 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  await rerender(page, 80);
+  assert.equal(card.isConnected, false, '再描画でカードが作り直されている（前提）');
+  assert.equal(title(page), 'plan.md');
+  assert.deepEqual(stepList(page).labels, ['判定', 'plan.md']);
+  assert.deepEqual(stepList(page).current, ['plan.md']);
+  pressListItem(page, '判定');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  assert.ok(vbody(page).includes('reason: 要件を満たす'), vbody(page));
+  pressEscape(page);
+  await settle(); await settle();
+  assertSameElement(d.activeElement, d.querySelector('#path .node.has-j'), '戻った先');
+});
+
+test('再描画で前に行が増えてタイムラインの添字がずれても、並びの「判定」は開いたときの判定に戻る', async (t) => {
+  const PREP = { type: 'step_start', step: 'prep', iteration: 1, workflow: 'default', provider: 'claude', timestamp: '2026-10-29T01:00:00.500Z' };
+  const writeLog = (events) => fs.writeFileSync(path.join(RUN, 'logs', 'a.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  t.after(() => writeLog(EVENTS));
+  writeLog(EVENTS);
+  const page = await renderedPage();
+  const d = page.document;
+  const before = d.querySelector('#path .node.has-j').getAttribute('data-ji');
+  press(page, d.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  writeLog([PREP, ...EVENTS]);
+  await rerender(page, 81);
+  assert.notEqual(d.querySelector('#path .node.has-j').getAttribute('data-ji'), before, '添字がずれている（前提）');
+  pressListItem(page, '判定');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  assert.ok(vbody(page).includes('reason: 要件を満たす'), vbody(page));
+  assert.deepEqual(stepList(page).labels, ['判定', 'plan.md']);
+});
+
+// レポートだけの step・リトライ・並列の子は、手元の run の fixture では作れない（レポートの付く行は mtime で決まる）ので、
+// /api/state の timeline を差し替えて描かせる。行の形はサーバーが返すもの（bin/takt-dashboard のタイムライン）に合わせる
+const judgeOf = (reason, ts) => ({ label: 'approved', stages: [{ stage: 1, method: 'structured_output', status: 'done', response: JSON.stringify({ reason }) }], ts });
+const at = (s) => '2026-10-29T01:00:' + s + 'Z';
+const ARCH_REL = 'subworkflows/iteration-1--step-review--workflow-review--site-0123456789abcdef/arch-review.md';
+// plan は 1回目がレート上限で中断（判定なし・レポート 2件）、2回目で通った（判定あり・レポート 1件）。同じ key の試行が 2つある。
+// review は並列で、子 arch-review・sec-review がそれぞれ report フェーズの終了行にレポートを持つ
+const STEP_TL = [
+  { ts: at('01.000'), kind: 'step', key: 'plan#1', step: 'plan', workflow: 'default', iteration: 1, provider: 'claude', model: null, source: 'log' },
+  { ts: at('02.000'), kind: 'done', key: 'plan#1', step: 'plan', status: 'rate_limited', rateProvider: 'claude', reports: ['plan-try1.md', 'notes-try1.md'] },
+  { ts: at('03.000'), kind: 'step', key: 'plan#1', step: 'plan', workflow: 'default', iteration: 1, provider: 'claude', model: null, source: 'log' },
+  { ts: at('04.000'), kind: 'done', key: 'plan#1', step: 'plan', status: 'done', rateProvider: null, judge: judgeOf('2回目で通った', at('04.000')), reports: ['plan.md'] },
+  { ts: at('05.000'), kind: 'step', key: 'review#2', step: 'review', workflow: 'default', iteration: 2, provider: 'claude', model: null, source: 'log' },
+  { ts: at('06.000'), kind: 'sub', key: 'arch-review#2', step: 'arch-review', workflow: 'default', iteration: 2, provider: 'claude', model: null, source: 'log' },
+  { ts: at('07.000'), kind: 'phase', key: 'arch-review#2', step: 'arch-review', phase: 'report', status: 'done', error: null, tree: '├', reports: [ARCH_REL] },
+  { ts: at('08.000'), kind: 'phase', key: 'arch-review#2', step: 'arch-review', phase: 'judge', status: 'done', error: null, tree: '└', judge: judgeOf('構造に問題なし', at('08.000')) },
+  { ts: at('06.500'), kind: 'sub', key: 'sec-review#2', step: 'sec-review', workflow: 'default', iteration: 2, provider: 'claude', model: null, source: 'log' },
+  { ts: at('07.500'), kind: 'phase', key: 'sec-review#2', step: 'sec-review', phase: 'report', status: 'done', error: null, tree: '├', reports: ['sec-review.md'] },
+  { ts: at('08.500'), kind: 'phase', key: 'sec-review#2', step: 'sec-review', phase: 'judge', status: 'done', error: null, tree: '└', judge: judgeOf('秘密情報なし', at('08.500')) },
+  { ts: at('09.000'), kind: 'done', key: 'review#2', step: 'review', status: 'done', rateProvider: null, judge: judgeOf('全員承認', at('09.000')) },
+];
+// 描き直すたびに updatedAt を変えて応答を変える（tick が #app を作り直すように）。レポートは名前から作った本文を返す。
+// page.setTimeline で、次の描き直しから返す timeline を差し替える（実行中の run でログが増えた状態を作る）
+async function stepPage(timeline = STEP_TL, metaPatch = {}, cardCount = 4) {
+  const page = await renderedPage();
+  const real = JSON.parse(await (await fetch(server.base + '/api/state')).text());
+  let n = 0, current = timeline;
+  page.setTimeline = (tl) => { current = tl; };
+  stubState(page, () => {
+    const body = { ...real, timeline: current, active: { ...real.active, reports: [], meta: { ...real.active.meta, ...metaPatch, updatedAt: '2026-10-29T01:02:' + String(n++).padStart(2, '0') + '.000Z' } } };
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+  });
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (!u.startsWith('/api/report')) return realFetch(u);
+    const p = new URLSearchParams(u.split('?')[1]).get('p');
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(p + ' の本文\n') });
+  };
+  await page.ctx.tick();
+  assert.equal(page.document.querySelectorAll('#path .node').length, cardCount, '経路のカード: plan の 1回目・2回目、並列の子 2つ（失敗の run は失敗のカードも）（前提）');
+  return page;
+}
+const cards = (page) => page.document.querySelectorAll('#path .node');
+
+test('判定が無くレポートがある経路のカード（.node.has-r）は、role="button" tabindex="0" が付き、ほかのカードはそのまま', async () => {
+  const page = await stepPage();
+  const [try1, try2, arch, sec] = cards(page);
+  assert.ok(try1.classList.contains('has-r'), 'plan の 1回目（判定なし・レポートあり）: ' + try1.className);
+  assert.equal(try1.getAttribute('role'), 'button');
+  assert.equal(try1.getAttribute('tabindex'), '0');
+  for (const c of [try2, arch, sec]) {
+    assert.ok(c.classList.contains('has-j'), '判定のあるカードは has-j のまま: ' + c.className);
+    assert.equal(c.classList.contains('has-r'), false, c.className);
+  }
+});
+
+test('レポートだけのカードをクリック・Enter・Space で開くと、最初のレポートを出し、並びにはその試行のレポートだけが「判定」なしで並ぶ', async (t) => {
+  const how = {
+    'クリック': (page, el) => { el.click(); },
+    'Enter': (page, el) => { press(page, el, 'Enter'); },
+    'Space': (page, el) => { const ev = press(page, el, ' '); assert.equal(ev.defaultPrevented, true, 'ページのスクロールを止める'); },
+  };
+  for (const [name, open] of Object.entries(how)) {
+    await t.test(name, async () => {
+      const page = await stepPage();
+      open(page, cards(page)[0]);
+      await waitFor(() => page.viewer.open && title(page) === 'plan-try1.md', 'レポートが開く');
+      assert.equal(vbody(page), 'plan-try1.md の本文\n');
+      const list = stepList(page);
+      assert.ok(list, '並びが出ている');
+      assert.deepEqual(list.labels, ['plan-try1.md', 'notes-try1.md']);
+      assert.deepEqual(list.current, ['plan-try1.md']);
+    });
+  }
+});
+
+test('レポートだけのカードから開いた並びで、別のレポートに切り替えられる', async () => {
+  const page = await stepPage();
+  press(page, cards(page)[0], 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'plan-try1.md', 'レポートが開く');
+  pressListItem(page, 'notes-try1.md');
+  await waitFor(() => title(page) === 'notes-try1.md', '別のレポートに切り替わる');
+  assert.equal(vbody(page), 'notes-try1.md の本文\n');
+  assert.deepEqual(stepList(page).current, ['notes-try1.md']);
+});
+
+test('並びに出るのはその試行の行のレポートだけ（同じ step の別の試行・ほかの並列の子のレポートは混ぜない）', async (t) => {
+  const cases = [
+    { name: 'リトライ後の plan のカード', pick: (p) => cards(p)[1], title: 'plan の判定（iter 1）', labels: ['判定', 'plan.md'] },
+    { name: 'リトライ後の plan の判定ボタン（タイムライン）', pick: (p) => p.document.querySelector('#tl .judge[data-ji="3"]'), title: 'plan の判定（iter 1）', labels: ['判定', 'plan.md'] },
+    { name: '並列の子 arch-review のカード（サブワークフローのレポートは名前だけ）', pick: (p) => cards(p)[2], title: 'arch-review の判定（iter 2）', labels: ['判定', 'arch-review.md'] },
+    { name: '並列の子 sec-review のカード', pick: (p) => cards(p)[3], title: 'sec-review の判定（iter 2）', labels: ['判定', 'sec-review.md'] },
+    { name: '並列の子 sec-review の判定ボタン（タイムライン）', pick: (p) => p.document.querySelector('#tl .judge[data-ji="10"]'), title: 'sec-review の判定（iter 2）', labels: ['判定', 'sec-review.md'] },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const page = await stepPage();
+      const el = c.pick(page);
+      assert.ok(el, '開く要素がある（前提）');
+      press(page, el, 'Enter');
+      await waitFor(() => page.viewer.open, 'モーダルが開く');
+      assert.equal(title(page), c.title);
+      assert.deepEqual(stepList(page)?.labels, c.labels);
+    });
+  }
+});
+
+test('並列の子の並びからサブワークフローのレポートを開くと、そのレポートのパスで取得して表示する', async () => {
+  const page = await stepPage();
+  press(page, cards(page)[2], 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  pressListItem(page, 'arch-review.md');
+  await waitFor(() => vbody(page) === ARCH_REL + ' の本文\n', 'レポートに切り替わる');
+  assert.equal(title(page), 'review › arch-review.md');
+});
+
+test('レポートが無く判定がある並列の子のカードは、今までどおり判定だけを開く（並びのボタンは「判定」だけか、並びを出さない）', async () => {
+  const tl = STEP_TL.map((r) => r.key === 'sec-review#2' && r.reports ? { ...r, reports: undefined } : r);
+  const page = await stepPage(tl);
+  press(page, cards(page)[3], 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  assert.equal(title(page), 'sec-review の判定（iter 2）');
+  const list = stepList(page);
+  assert.ok(list === null || JSON.stringify(list.labels) === '["判定"]', JSON.stringify(list?.labels));
+});
+
+test('失敗の行の判定ボタンには、失敗した step の最後の試行のレポートを並べる', async () => {
+  const end = { ts: at('10.000'), kind: 'end', status: 'failed', step: 'plan', key: 'plan#1', reason: 'rule_no_match', judge: judgeOf('一致する rule が無い', at('10.000')) };
+  const page = await stepPage([...STEP_TL, end], { status: 'failed' }, 5);
+  const btn = page.document.querySelector('#tl .judge[data-ji="' + STEP_TL.length + '"]');
+  assert.ok(btn, '失敗の行の判定ボタン（前提）');
+  press(page, btn, 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  assert.deepEqual(stepList(page)?.labels, ['判定', 'plan.md']);
+});
+
+test('レポートだけのカードにフォーカスがあるときに再描画が走っても、作り直された同じカードにフォーカスが残る', async () => {
+  const page = await stepPage();
+  const d = page.document;
+  const card = d.querySelector('#path .node.has-r');
+  card.focus();
+  assertSameElement(d.activeElement, card, 'フォーカスした（前提）');
+  await page.ctx.tick();
+  assert.equal(card.isConnected, false, '再描画で作り直されている（前提）');
+  assertSameElement(d.activeElement, d.querySelector('#path .node.has-r'), '再描画後のフォーカス');
+});
+
+test('レポートだけのカードで開き、並びで切り替えて再描画が走ってから閉じると、作り直された同じカードにフォーカスが戻る', async () => {
+  const page = await stepPage();
+  const d = page.document;
+  const card = d.querySelector('#path .node.has-r');
+  press(page, card, 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'plan-try1.md', 'レポートが開く');
+  pressListItem(page, 'notes-try1.md');
+  await waitFor(() => title(page) === 'notes-try1.md', '切り替わる');
+  await page.ctx.tick();
+  assert.equal(card.isConnected, false, '再描画で作り直されている（前提）');
+  assert.equal(title(page), 'notes-try1.md');
+  assert.deepEqual(stepList(page).labels, ['plan-try1.md', 'notes-try1.md']);
+  pressEscape(page);
+  await settle(); await settle();
+  assertSameElement(d.activeElement, d.querySelector('#path .node.has-r'), '戻った先');
+});
+
+test('判定行がまだ無い並列の子のカード（レポートだけ）は、開けるカードになり、自分のレポートの名前だけを「判定」なしで出す', async () => {
+  // sec-review の judge の行が無い（report フェーズが終わり、judge がまだの）状態
+  const tl = STEP_TL.filter((r) => !(r.key === 'sec-review#2' && r.phase === 'judge'));
+  const page = await stepPage(tl);
+  const sec = cards(page)[3];
+  assert.ok(sec.classList.contains('has-r'), 'sec-review のカード: ' + sec.className);
+  assert.equal(sec.getAttribute('role'), 'button');
+  assert.equal(sec.getAttribute('tabindex'), '0');
+  press(page, sec, 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'sec-review.md', 'レポートが開く');
+  assert.equal(vbody(page), 'sec-review.md の本文\n');
+  // レポートが 1つだけで切り替える先が無いので、ボタンにせず名前だけを出す
+  assert.deepEqual(stepList(page)?.labels, []);
+  assert.equal(stepList(page)?.only, 'sec-review.md');
+});
+
+test('終了行が無く、開始行にだけレポートがある step のカードは、開けるカードになり、そのレポートを開く', async () => {
+  // サーバーは、試行の終了行が無いときはレポートを開始行に付ける
+  const fix = { ts: at('10.000'), kind: 'step', key: 'fix#3', step: 'fix', workflow: 'default', iteration: 3, provider: 'claude', model: null, source: 'log', reports: ['fix.md'] };
+  const page = await stepPage([...STEP_TL, fix], {}, 5);
+  const card = cards(page)[4];
+  assert.ok(card.classList.contains('has-r'), 'fix のカード: ' + card.className);
+  assert.equal(card.getAttribute('role'), 'button');
+  assert.equal(card.getAttribute('tabindex'), '0');
+  press(page, card, 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'fix.md', 'レポートが開く');
+  assert.equal(vbody(page), 'fix.md の本文\n');
+  assert.deepEqual(stepList(page)?.labels, []);
+  assert.equal(stepList(page)?.only, 'fix.md');
+});
+
+test('レポートだけのカードにフォーカスがあるときに、前に行が増えて再描画が走っても、同じカードにフォーカスが残る', async () => {
+  const page = await stepPage();
+  const d = page.document;
+  const card = d.querySelector('#path .node.has-r');
+  const before = card.getAttribute('data-si');
+  card.focus();
+  const prep = { ts: at('00.500'), kind: 'step', key: 'prep#1', step: 'prep', workflow: 'default', iteration: 1, provider: 'claude', model: null, source: 'log' };
+  page.setTimeline([prep, ...STEP_TL]);
+  await page.ctx.tick();
+  const after = d.querySelector('#path .node.has-r');
+  assert.notEqual(after.getAttribute('data-si'), before, '添字がずれている（前提）');
+  assertSameElement(d.activeElement, after, '再描画後のフォーカス');
+});
+
+test('レポートだけの並列の子のカードで開き、再描画で判定ありのカードに変わってから閉じると、そのカードにフォーカスが戻る', async () => {
+  // arch-review の judge の行が無い状態で開き、judge が終わった（行が増えた）状態で描き直す
+  const page = await stepPage(STEP_TL.filter((r) => !(r.key === 'arch-review#2' && r.phase === 'judge')));
+  const d = page.document;
+  const arch = cards(page)[2];
+  assert.ok(arch.classList.contains('has-r'), '開く前はレポートだけ（前提）: ' + arch.className);
+  press(page, arch, 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'review › arch-review.md', 'レポートが開く');
+  page.setTimeline(STEP_TL);
+  await page.ctx.tick();
+  const now = cards(page)[2];
+  assert.ok(now.classList.contains('has-j'), '判定ありに変わった（前提）: ' + now.className);
+  pressEscape(page);
+  await settle(); await settle();
+  assertSameElement(d.activeElement, now, '戻った先');
+});
+
+test('同じ step の 2回目の試行のカードで開き、再描画で判定ありに変わってから閉じると、1回目ではなく 2回目のカードに戻る', async () => {
+  // plan の 1回目はレート上限で中断（レポートだけ）。2回目は実行中で、終了行が無いのでレポートは開始行に付いている
+  const try1 = STEP_TL.slice(0, 2);
+  const start2 = { ...STEP_TL[2], reports: ['plan.md'] };
+  const page = await stepPage([...try1, start2], {}, 2);
+  const d = page.document;
+  assert.deepEqual(cards(page).map((c) => c.classList.contains('has-r')), [true, true], 'どちらの試行もレポートだけ（前提）');
+  press(page, cards(page)[1], 'Enter');
+  await waitFor(() => page.viewer.open && title(page) === 'plan.md', 'レポートが開く');
+  // 2回目が終わると、レポートは終了行に移り、終了行に判定が付く
+  page.setTimeline([...try1, STEP_TL[2], STEP_TL[3]]);
+  await page.ctx.tick();
+  const [first, second] = cards(page);
+  assert.ok(first.classList.contains('has-r') && second.classList.contains('has-j'), '1回目はレポートだけ・2回目は判定あり（前提）');
+  pressEscape(page);
+  await settle(); await settle();
+  assertSameElement(d.activeElement, second, '戻った先');
+});
+
+// ---------- はみ出す表に合わせたモーダルの幅（Issue #50） ----------
+// FakeDocument はレイアウトを計算しないので、モーダルの箱（.box）の幅と、プレビューの表（.md-table）の scrollWidth / clientWidth を与える。
+// 表の寸法は、ブラウザと同じく、モーダルが開いていてプレビューが見えているときだけ読める（閉じている・hidden の要素は 0）
+
+const BOX_W = 1000;
+const TWO_TABLES = '| a | b |\n|---|---|\n| 1 | 2 |\n\n文\n\n| c |\n|---|\n| 3 |\n';
+// tables: プレビューに出る表の、上から順の { scroll, client }
+function giveSizes(page, tables) {
+  const d = page.document, vmd = d.getElementById('vmd');
+  d.getElementById('viewer').querySelector('.box').offsetWidth = BOX_W;
+  let k = 0;
+  d.onElement = (el) => {
+    if (!el.classList.contains('md-table')) return;
+    const size = tables[k++ % tables.length];
+    const isShown = () => page.viewer.open && !isHidden(vmd) && vmd.contains(el);
+    Object.defineProperty(el, 'scrollWidth', { get: () => isShown() ? size.scroll : 0, set() {} });
+    Object.defineProperty(el, 'clientWidth', { get: () => isShown() ? size.client : 0, set() {} });
+  };
+}
+const boxWidth = (page) => (page.document.getElementById('viewer').querySelector('.box').style.width ?? '').replace(/\s+/g, '');
+const FIT_1500 = 'min(1500px,100%)';
+// レポートの本文を差し替える（名前ごと。それ以外は起動中のサーバーへ）
+function stubReportBodies(page, bodies) {
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (!u.startsWith('/api/report')) return realFetch(u);
+    const p = new URLSearchParams(u.split('?')[1]).get('p');
+    return p in bodies ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(bodies[p]) }) : realFetch(u);
+  };
+}
+
+test('はみ出す表があるレポートは、一番広い表が収まる幅までモーダルを広げる（上限は画面の幅）', async () => {
+  const page = await renderedPage();
+  giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]); // はみ出しは 200 と 500
+  stubReportBodies(page, { 'wide.md': TWO_TABLES });
+  await page.ctx.openReport('wide.md');
+  assert.equal(boxWidth(page), FIT_1500);
+});
+
+test('表が無い・はみ出す表が無いレポートは、モーダルの幅を変えない', async (t) => {
+  const cases = {
+    '表が無い': { body: '# 見出し\n\n本文\n', tables: [{ scroll: 0, client: 0 }] },
+    '表が幅に収まっている': { body: TWO_TABLES, tables: [{ scroll: 800, client: 800 }, { scroll: 1000, client: 1000 }] },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      giveSizes(page, c.tables);
+      stubReportBodies(page, { 'narrow.md': c.body });
+      await page.ctx.openReport('narrow.md');
+      assert.equal(page.viewer.open, true);
+      assert.equal(boxWidth(page), '');
+    });
+  }
+});
+
+test('広げた後に「元のテキスト」に切り替えても幅を保ち、「プレビュー」に戻しても同じ幅', async () => {
+  const page = await renderedPage();
+  giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
+  stubReportBodies(page, { 'wide.md': TWO_TABLES });
+  await page.ctx.openReport('wide.md');
+  assert.equal(boxWidth(page), FIT_1500, '広げた（前提）');
+  page.document.querySelector('#vmode button[data-mode="raw"]').click();
+  assert.equal(viewerMode(page).isRawShown, true, '元のテキストになった（前提）');
+  assert.equal(boxWidth(page), FIT_1500);
+  page.document.querySelector('#vmode button[data-mode="preview"]').click();
+  assert.equal(boxWidth(page), FIT_1500);
+});
+
+test('元のテキストで開いたレポートは、「プレビュー」に切り替えた時点で表に合わせて広げる', async () => {
+  const page = await renderedPage();
+  giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
+  stubReportBodies(page, { 'wide.md': TWO_TABLES });
+  await openPlanReport(page);
+  page.document.querySelector('#vmode button[data-mode="raw"]').click();
+  page.viewer.close();
+  await settle(); await settle();
+  await page.ctx.openReport('wide.md');
+  assert.equal(viewerMode(page).isRawShown, true, '元のテキストで開いた（前提）');
+  page.document.querySelector('#vmode button[data-mode="preview"]').click();
+  assert.equal(boxWidth(page), FIT_1500);
+});
+
+test('広げた後に、判定・エラー・はみ出す表の無いレポートを開くと、幅を元に戻す', async (t) => {
+  const cases = {
+    '判定': async (page) => { press(page, page.document.querySelector('#tl .judge[data-ji]'), 'Enter'); assert.equal(title(page), 'plan の判定（iter 1）'); },
+    'エラー': async (page) => { press(page, page.document.querySelector('#tl .judge[data-ei]'), 'Enter'); assert.equal(title(page), 'implement のエラー'); },
+    'はみ出す表の無いレポート': async (page) => { await page.ctx.openReport('narrow.md'); assert.equal(title(page), 'narrow.md'); },
+  };
+  for (const [name, open] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await renderedPage();
+      // wide.md の表は 2つ、narrow.md は表が無い。開く順に寸法を割り当てるので、wide.md の 2つだけがはみ出す
+      giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
+      stubReportBodies(page, { 'wide.md': TWO_TABLES, 'narrow.md': '本文だけ\n' });
+      await page.ctx.openReport('wide.md');
+      assert.equal(boxWidth(page), FIT_1500, '広げた（前提）');
+      await open(page);
+      assert.equal(boxWidth(page), '');
+    });
+  }
+});
+
+test('並びでレポートに切り替えると表に合わせて広げ、「判定」に戻すと幅を元に戻す', async () => {
+  const page = await renderedPage();
+  giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
+  stubReportBodies(page, { 'plan.md': TWO_TABLES });
+  press(page, page.document.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  assert.equal(boxWidth(page), '', '判定は元の幅');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  assert.equal(boxWidth(page), FIT_1500);
+  pressListItem(page, '判定');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  assert.equal(boxWidth(page), '');
+});
+
+test('広げた後に 2秒ごとの再描画が走っても、幅は戻らない', async () => {
+  const page = await renderedPage();
+  giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
+  stubReportBodies(page, { 'wide.md': TWO_TABLES });
+  await page.ctx.openReport('wide.md');
+  assert.equal(boxWidth(page), FIT_1500, '広げた（前提）');
+  await rerender(page, 90);
+  assert.ok(page.document.querySelector('#tl table')?.isConnected, '再描画した（前提）');
+  assert.equal(boxWidth(page), FIT_1500);
 });
