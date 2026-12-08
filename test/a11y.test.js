@@ -615,7 +615,7 @@ async function pageWithTask(currentTask, { repoUrl = ISSUE_REPO_URL, search = ''
 function issueRow(page) {
   const html = page.document.getElementById('app').innerHTML;
   const rows = [...html.matchAll(/<div class="row"><span class="k">Issue<\/span><span>([\s\S]*?)<\/span><\/div>/g)];
-  assert.ok(rows.length <= 1, '「Issue」の行は 1 つだけ（番号ごとに行を分けない）');
+  assert.ok(rows.length <= 1, '「Issue」の行は 1つだけ（番号ごとに行を分けない）');
   if (!rows.length) return null;
   const inner = rows[0][1];
   return {
@@ -624,7 +624,7 @@ function issueRow(page) {
   };
 }
 
-test('Issue の番号が複数あるときは、「Issue」の 1 行に、それぞれのリンクを並べる', async () => {
+test('Issue の番号が複数あるときは、「Issue」の 1行に、それぞれのリンクを並べる', async () => {
   const page = await pageWithTask({ issue: '50', issues: [{ number: 50, url: ISSUE_REPO_URL + '/issues/50' }, { number: 51, url: ISSUE_REPO_URL + '/issues/51' }] });
   const row = issueRow(page);
   assert.ok(row, '「Issue」の行がある');
