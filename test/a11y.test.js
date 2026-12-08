@@ -1281,6 +1281,25 @@ test('並びのレポートの名前を押すと、同じモーダルがその�
   assertSameElement(page.document.activeElement, back, '押したボタンにフォーカスが残る');
 });
 
+test('並びでレポートの取得を待つ間に Esc で閉じたら、遅れて届いたレポートでモーダルを開き直さない', async () => {
+  const page = await renderedPage();
+  const opener = page.document.querySelector('#tl .judge[data-ji]');
+  press(page, opener, 'Enter');
+  assert.equal(title(page), 'plan の判定（iter 1）');
+  // レポートの取得だけ止めておき、閉じた後に応答を返す
+  let release; const held = new Promise((r) => { release = r; });
+  const text = Promise.resolve('遅れて届いたレポート');
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => u.startsWith('/api/report') ? held.then(() => ({ ok: true, status: 200, text: () => text })) : realFetch(u);
+  pressListItem(page, 'plan.md');
+  pressEscape(page);
+  release();
+  await held; await text; await settle(); await settle(); // openReport の await と、後から届く close イベントまで終わらせる
+  assert.equal(page.viewer.open, false, '閉じたまま');
+  assertSameElement(page.document.activeElement, opener, '開いた要素にフォーカスが戻る');
+  page.ctx.fetch = realFetch;
+});
+
 test('並びでレポートの取得を待つ間に「判定」を押したら、遅れて届いたレポートで判定の表示を上書きしない', async () => {
   const page = await renderedPage();
   press(page, page.document.querySelector('#tl .judge[data-ji]'), 'Enter');

@@ -349,10 +349,13 @@ function reportTitle(rel){
 // step: 判定のモーダル・経路のカードから開いたときの viewerStep（下の並びを出す）。タイムラインのレポートのリンク・未分類のレポートは null（並びを出さない）
 async function openReport(rel, step = null){
   const gen = viewerGen;
+  // 開いているモーダルの中で切り替えたか。取得を待つ間に閉じられたら、応答で開き直さない（close イベントは後から届くので、viewerGen では間に合わないことがある）
+  const viewer = document.getElementById('viewer'), wasOpen = viewer.open;
   let r = null; // 取得できなければ null（サーバー停止・ネットワーク断）
   const run = step ? step.run : shownRun;
   try { const res = await fetch('/api/report?p='+encodeURIComponent(rel)+(run ? '&run='+encodeURIComponent(run) : '')); r = { ok: res.ok, status: res.status, text: await res.text() }; } catch {}
   if (gen !== viewerGen) return; // 取得を待つ間に別のレポート・判定を開いていたら、古い応答で中身と開いた要素を上書きしない
+  if (wasOpen && !viewer.open) return;
   // サーバーはレポート・run が無いと 404（本文 not found）、処理の失敗で 500（本文 internal error）を返す。その本文をレポートとして見せない
   const t = !r ? 'レポートを取得できません' : r.status === 404 ? 'レポートが見つかりません' : !r.ok ? 'レポートを取得できません' : r.text;
   setViewerTitle(reportTitle(rel), rel);
