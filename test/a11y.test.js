@@ -1216,13 +1216,15 @@ test('subworkflow の形でないパスのレポートは、区切りを変え�
 // モーダルの下（#vsteps）に「判定」とその step のレポートの名前のボタンを並べ、押すと同じモーダルの中で切り替える
 
 const isHidden = (el) => typeof el.hidden === 'boolean' ? el.hidden : el.hasAttribute('hidden'); // JS で hidden を変えるまでは属性のまま
-// #vsteps の並び。出ていなければ null。FakeDocument の textContent は innerHTML の中の文字を返さないので、ボタンの文言は innerHTML から読む
+// #vsteps の並び。出ていなければ null。FakeDocument の textContent は innerHTML の中の文字を返さないので、ボタンの文言は innerHTML から読む。
+// only は、切り替える先が無いときにボタンにせず出す名前（.vone）。無ければ null
 function stepList(page) {
   const box = page.document.getElementById('vsteps');
   if (!box || isHidden(box)) return null;
   const labels = [...box.innerHTML.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => unescapeHtml(m[1].replace(/<[^>]*>/g, '')).trim());
   const buttons = box.querySelectorAll('button');
-  return { labels, buttons, current: labels.filter((_, i) => buttons[i].getAttribute('aria-current') === 'true') };
+  const only = box.innerHTML.match(/<span class="vone"[^>]*>([\s\S]*?)<\/span>/);
+  return { labels, buttons, current: labels.filter((_, i) => buttons[i].getAttribute('aria-current') === 'true'), only: only ? unescapeHtml(only[1]) : null };
 }
 // 並びのボタンを、フォーカスして Enter で押す（キーボードで操作できることも同時に確かめる）
 function pressListItem(page, label) {
@@ -1567,7 +1569,7 @@ test('レポートだけのカードで開き、並びで切り替えて再描�
   assertSameElement(d.activeElement, d.querySelector('#path .node.has-r'), '戻った先');
 });
 
-test('判定行がまだ無い並列の子のカード（レポートだけ）は、開けるカードになり、自分のレポートだけを「判定」なしで並べる', async () => {
+test('判定行がまだ無い並列の子のカード（レポートだけ）は、開けるカードになり、自分のレポートの名前だけを「判定」なしで出す', async () => {
   // sec-review の judge の行が無い（report フェーズが終わり、judge がまだの）状態
   const tl = STEP_TL.filter((r) => !(r.key === 'sec-review#2' && r.phase === 'judge'));
   const page = await stepPage(tl);
@@ -1578,7 +1580,9 @@ test('判定行がまだ無い並列の子のカード（レポートだけ）�
   press(page, sec, 'Enter');
   await waitFor(() => page.viewer.open && title(page) === 'sec-review.md', 'レポートが開く');
   assert.equal(vbody(page), 'sec-review.md の本文\n');
-  assert.deepEqual(stepList(page)?.labels, ['sec-review.md']);
+  // レポートが 1つだけで切り替える先が無いので、ボタンにせず名前だけを出す
+  assert.deepEqual(stepList(page)?.labels, []);
+  assert.equal(stepList(page)?.only, 'sec-review.md');
 });
 
 test('終了行が無く、開始行にだけレポートがある step のカードは、開けるカードになり、そのレポートを開く', async () => {
@@ -1592,7 +1596,8 @@ test('終了行が無く、開始行にだけレポートがある step のカ�
   press(page, card, 'Enter');
   await waitFor(() => page.viewer.open && title(page) === 'fix.md', 'レポートが開く');
   assert.equal(vbody(page), 'fix.md の本文\n');
-  assert.deepEqual(stepList(page)?.labels, ['fix.md']);
+  assert.deepEqual(stepList(page)?.labels, []);
+  assert.equal(stepList(page)?.only, 'fix.md');
 });
 
 test('レポートだけのカードにフォーカスがあるときに、前に行が増えて再描画が走っても、同じカードにフォーカスが残る', async () => {

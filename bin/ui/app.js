@@ -63,6 +63,8 @@ function setViewerStep(step){
   viewerStep = step;
   const box = document.getElementById('vsteps');
   box.hidden = !(step && step.reps.length);
+  // 判定が無くレポートが 1つだけなら、切り替える先が無いので、ボタンにせず名前だけを出す
+  if (!box.hidden && !step.judge && step.reps.length === 1) { box.innerHTML = '<span class="vone" title="'+escA(step.reps[0])+'">'+esc(step.reps[0].split('/').pop())+'</span>'; return; }
   box.innerHTML = box.hidden ? '' : (step.judge ? '<button type="button" data-vi="-1">判定</button>' : '') + step.reps.map((rel, k) => '<button type="button" data-vi="'+k+'" title="'+escA(rel)+'">'+esc(rel.split('/').pop())+'</button>').join('');
 }
 // いま出しているもの（-1 は判定、0 以上は reps の添字）に aria-current を付ける
