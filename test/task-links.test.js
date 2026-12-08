@@ -46,8 +46,10 @@ const TASKS = {
   // issue: の番号を先頭にし、summary の番号は書かれた順に並べる（番号の大小で並べ替えない）
   order: { repo: REPO, fields: { issue: 60, summary: '"Issue #7 と Issue #59 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
   summaryOnly: { repo: REPO, fields: { summary: '"Issue #51 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
-  // 「#N」だけ・「PR #N」・単語の途中の「Issue」は Issue の番号として拾わない
-  bareNumber: { repo: REPO, fields: { summary: '"#52 と PR #19 と MyIssue #53 を見る"', created_at: '2026-11-06T00:00:00.000Z' } },
+  // 「#N」だけ・「PR #N」・単語の途中やハイフンの後の「Issue」は Issue の番号として拾わない
+  bareNumber: { repo: REPO, fields: { summary: '"#52 と PR #19 と MyIssue #53 と Re-issue #54 と non-issue #55 を見る"', created_at: '2026-11-06T00:00:00.000Z' } },
+  // 正の安全な整数でない番号は拾わない（Number で丸められる桁数・0）
+  hugeNumber: { repo: REPO, fields: { summary: '"Issue #9007199254740993 と Issue #0 と Issue #51 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
   bareIssues: { repo: BARE, fields: { issue: 5, summary: '"Issue #6 を実装"', created_at: '2026-11-04T00:00:00.000Z' } },
   otherIssues: { repo: OTHER, fields: { issue: 9, summary: '"Issue #10 を実装"', created_at: '2026-11-05T00:00:00.000Z' } },
 };
@@ -159,8 +161,12 @@ test('issue: の無いタスクも、summary の「Issue #N」の番号を返す
   assert.deepEqual(await linksOf('summaryOnly'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 51, url: REPO_URL + '/issues/51' }] });
 });
 
-test('summary の「#N」だけの番号・「PR #N」・単語の途中の「Issue #N」は、Issue として返さない', async () => {
+test('summary の「#N」だけの番号・「PR #N」・単語の途中やハイフンの後の「Issue #N」は、Issue として返さない', async () => {
   assert.deepEqual(await linksOf('bareNumber'), { repoUrl: REPO_URL, pr: { number: 19, url: REPO_URL + '/pull/19' }, issues: [] });
+});
+
+test('summary の「Issue #N」のうち、正の安全な整数でない番号は返さない', async () => {
+  assert.deepEqual(await linksOf('hugeNumber'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 51, url: REPO_URL + '/issues/51' }] });
 });
 
 test('リポジトリの URL が分からないときは、summary の「Issue #N」の番号もリンクにしない', async () => {
