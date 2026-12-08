@@ -1298,6 +1298,30 @@ test('並びでレポートの取得を待つ間に「判定」を押したら�
   page.ctx.fetch = realFetch;
 });
 
+test('判定を開いている間に表示中の run が替わっても、並びのレポートは開いた時点の run から取る', async () => {
+  const page = await renderedPage();
+  press(page, page.document.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  // ?run= が無いと、2秒ごとの再描画で新しく始まった run（B）に表示が替わる
+  const stateB = JSON.parse(await (await fetch(server.base + '/api/state')).text());
+  stateB.active.runDir = '/B'; stateB.active.meta = { ...stateB.active.meta, runSlug: '20261029-100000-bbbb' };
+  const reportUrls = [];
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (u.startsWith('/api/state')) return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(stateB)) });
+    if (u.startsWith('/api/report')) reportUrls.push(u);
+    return realFetch(u);
+  };
+  await page.ctx.tick();
+  assert.ok(page.document.getElementById('app').innerHTML.includes('bbbb'), '表示が run B に替わる（前提）');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+  assert.equal(reportUrls.length, 1);
+  assert.ok(reportUrls[0].includes('&run=' + encodeURIComponent(RUN)), reportUrls[0]);
+  assert.equal(vbody(page), 'plan のレポート\n');
+  page.ctx.fetch = realFetch;
+});
+
 test('並びで切り替えてから閉じると、最初にモーダルを開いた要素にフォーカスが戻る', async (t) => {
   const openersBy = { '経路のカード': '#path .node.has-j', 'タイムラインの判定': '#tl .judge[data-ji]' };
   for (const [name, sel] of Object.entries(openersBy)) {

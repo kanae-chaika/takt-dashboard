@@ -33,7 +33,7 @@ function judgeLink(r, i){
 }
 // 判定を開き、下の並び（#vsteps）にその step のレポートを出す。reps はその試行の行に付いたレポート（stepReports）
 function openJudge(r, reps){
-  setViewerStep({ judge: r, reps });
+  setViewerStep({ judge: r, reps, run: shownRun });
   showJudge(r);
 }
 function showJudge(r){
@@ -54,6 +54,7 @@ function showJudge(r){
 }
 // ---------- 判定のモーダルの下の並び（判定とその step のレポートを切り替える） ----------
 // viewerStep は開いている step（判定の行とレポートの一覧）。開いた時点の行と一覧を持つ（TL の添字で持つと、2 秒ごとの再描画で行が入れ替わり、添字がずれるため）。
+// run は開いた時点の表示中の run。並びからレポートを取るときに使う（開いている間に表示中の run が替わっても、一覧と同じ run から取るため）
 // 判定のモーダル・経路のカードから開いたときだけ持ち、タイムラインのレポートのリンク・未分類のレポート・エラーでは null（並びを出さない）
 let viewerStep = null;
 // 外から開くたびに 1 回だけ描く。中で切り替えるときは描き直さない（押したボタンが DOM から外れ、フォーカスが body に落ちるため）。
@@ -297,7 +298,7 @@ function openNode(n){
   noteOpener(n);
   if (n.matches('.has-j')) { const i = Number(n.dataset.ji); openJudge(TL[i], stepReports(TL, i)); return; }
   const reps = stepReports(TL, Number(n.dataset.si));
-  openReport(reps[0], { judge: null, reps });
+  openReport(reps[0], { judge: null, reps, run: shownRun });
 }
 document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('.node.has-j, .node.has-r'); if (n) openNode(n); });
 // role="button" の <div> は Enter / Space で click にならないので自分で開く。Space の既定動作（ページのスクロール）は止める。
@@ -347,7 +348,8 @@ function reportTitle(rel){
 async function openReport(rel, step = null){
   const gen = viewerGen;
   let r = null; // 取得できなければ null（サーバー停止・ネットワーク断）
-  try { const res = await fetch('/api/report?p='+encodeURIComponent(rel)+(shownRun ? '&run='+encodeURIComponent(shownRun) : '')); r = { ok: res.ok, status: res.status, text: await res.text() }; } catch {}
+  const run = step ? step.run : shownRun;
+  try { const res = await fetch('/api/report?p='+encodeURIComponent(rel)+(run ? '&run='+encodeURIComponent(run) : '')); r = { ok: res.ok, status: res.status, text: await res.text() }; } catch {}
   if (gen !== viewerGen) return; // 取得を待つ間に別のレポート・判定を開いていたら、古い応答で中身と開いた要素を上書きしない
   // サーバーはレポート・run が無いと 404（本文 not found）、処理の失敗で 500（本文 internal error）を返す。その本文をレポートとして見せない
   const t = !r ? 'レポートを取得できません' : r.status === 404 ? 'レポートが見つかりません' : !r.ok ? 'レポートを取得できません' : r.text;
