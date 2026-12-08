@@ -1,5 +1,6 @@
 // 実行: node --test test/task-links.test.js
-// リポジトリ・Issue・PR のリンク（/api/state の repoUrl・currentTask.pr・currentTask.issueUrl）。
+// リポジトリ・Issue・PR のリンク（/api/state の repoUrl・currentTask.pr・currentTask.issues）。
+// Issue は tasks.yaml の issue: の番号を先頭に、summary の「Issue #N」の番号を重複を除いて後ろに並べる。
 // リポジトリの URL は .git/config を読まず、takt が tasks.yaml に書く pr_url（PR を作ったタスクにだけある）から取る。
 // bin/takt-dashboard を子プロセスで起動して確認する。HOME と cwd は一時ディレクトリにして、実環境の ~/.takt や ~/.config/takt-dashboard を読ませない
 import { test, before, after } from 'node:test';
@@ -39,6 +40,18 @@ const TASKS = {
   bareReview: { repo: BARE, fields: { issue: 5, summary: '"PR #19 をレビュー"', created_at: '2026-11-03T00:00:00.000Z' } },
   gitlab: { repo: OTHER, fields: { issue: 8, pr_url: 'https://gitlab.example.com/group/proj/-/merge_requests/12', created_at: '2026-11-03T00:00:00.000Z' } },
   otherRunning: { repo: OTHER, fields: { issue: 9, created_at: '2026-11-04T00:00:00.000Z' } },
+  // summary の「Issue #N」。どれも pr_url を書かない（「作成が一番新しいタスク」のリポジトリの URL を変えないため）
+  multi: { repo: REPO, fields: { issue: 50, summary: '"Issue #50 と Issue #51 を、1本の PR で実装する"', created_at: '2026-11-06T00:00:00.000Z' } },
+  dup: { repo: REPO, fields: { issue: 50, summary: '"Issue #50 を実装（issue #50 の続き）"', created_at: '2026-11-06T00:00:00.000Z' } },
+  // issue: の番号を先頭にし、summary の番号は書かれた順に並べる（番号の大小で並べ替えない）
+  order: { repo: REPO, fields: { issue: 60, summary: '"Issue #7 と Issue #59 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
+  summaryOnly: { repo: REPO, fields: { summary: '"Issue #51 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
+  // 「#N」だけ・「PR #N」・単語の途中やハイフンの後の「Issue」は Issue の番号として拾わない
+  bareNumber: { repo: REPO, fields: { summary: '"#52 と PR #19 と MyIssue #53 と Re-issue #54 と non-issue #55 を見る"', created_at: '2026-11-06T00:00:00.000Z' } },
+  // 正の安全な整数でない番号は拾わない（Number で丸められる桁数・0）
+  hugeNumber: { repo: REPO, fields: { summary: '"Issue #9007199254740993 と Issue #0 と Issue #51 を実装"', created_at: '2026-11-06T00:00:00.000Z' } },
+  bareIssues: { repo: BARE, fields: { issue: 5, summary: '"Issue #6 を実装"', created_at: '2026-11-04T00:00:00.000Z' } },
+  otherIssues: { repo: OTHER, fields: { issue: 9, summary: '"Issue #10 を実装"', created_at: '2026-11-05T00:00:00.000Z' } },
 };
 const wtOf = (key) => path.join(ROOT, 'wt-' + key);
 const slugOf = (key) => '20261103-100000-' + key.toLowerCase();
@@ -62,7 +75,7 @@ const servers = {};
 const linksOf = async (key) => {
   const body = await (await fetch(servers[TASKS[key].repo].base + '/api/state?run=' + encodeURIComponent(runOf(key)))).json();
   assert.equal(body.active?.runDir, runOf(key));
-  return { repoUrl: body.repoUrl, pr: body.currentTask?.pr, issueUrl: body.currentTask?.issueUrl };
+  return { repoUrl: body.repoUrl, pr: body.currentTask?.pr, issues: body.currentTask?.issues };
 };
 
 before(async () => {
@@ -76,20 +89,20 @@ after(async () => {
 });
 
 test('takt が PR を作ったタスクは、pr_url から PR の番号・リンクと、リポジトリ・Issue のリンクを返す', async () => {
-  assert.deepEqual(await linksOf('created'), { repoUrl: REPO_URL, pr: { number: 30, url: REPO_URL + '/pull/30' }, issueUrl: REPO_URL + '/issues/28' });
+  assert.deepEqual(await linksOf('created'), { repoUrl: REPO_URL, pr: { number: 30, url: REPO_URL + '/pull/30' }, issues: [{ number: 28, url: REPO_URL + '/issues/28' }] });
 });
 
 test('pr_url の無いタスクは、同じ tasks.yaml の作成が一番新しい pr_url からリポジトリの URL を取る', async () => {
-  assert.deepEqual(await linksOf('running'), { repoUrl: REPO_URL, pr: null, issueUrl: REPO_URL + '/issues/31' });
+  assert.deepEqual(await linksOf('running'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 31, url: REPO_URL + '/issues/31' }] });
 });
 
 test('pr_url のあるタスクは、他のタスクより自分の pr_url のリポジトリを使う', async () => {
   const old = 'https://github.com/example/old-name';
-  assert.deepEqual(await linksOf('old'), { repoUrl: old, pr: { number: 4, url: old + '/pull/4' }, issueUrl: old + '/issues/3' });
+  assert.deepEqual(await linksOf('old'), { repoUrl: old, pr: { number: 4, url: old + '/pull/4' }, issues: [{ number: 3, url: old + '/issues/3' }] });
 });
 
 test('レビューのタスクは、summary の「PR #N」から PR の番号とリンクを返す', async () => {
-  assert.deepEqual(await linksOf('review'), { repoUrl: REPO_URL, pr: { number: 19, url: REPO_URL + '/pull/19' }, issueUrl: null });
+  assert.deepEqual(await linksOf('review'), { repoUrl: REPO_URL, pr: { number: 19, url: REPO_URL + '/pull/19' }, issues: [] });
 });
 
 test('pr_number のあるタスクは、summary の番号より pr_number を使う', async () => {
@@ -97,7 +110,7 @@ test('pr_number のあるタスクは、summary の番号より pr_number を使
 });
 
 test('PR も Issue も無いタスクは、リポジトリの URL だけを返す', async () => {
-  assert.deepEqual(await linksOf('plain'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
+  assert.deepEqual(await linksOf('plain'), { repoUrl: REPO_URL, pr: null, issues: [] });
 });
 
 test('pr_url の認証情報・query・hash は落として返す', async () => {
@@ -107,23 +120,56 @@ test('pr_url の認証情報・query・hash は落として返す', async () => 
 });
 
 test('http(s) でない pr_url はリンクにしない', async () => {
-  assert.deepEqual(await linksOf('script'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
+  assert.deepEqual(await linksOf('script'), { repoUrl: REPO_URL, pr: null, issues: [] });
 });
 
 test('http(s) でない pr_url のタスクは、pr_number や summary の「PR #N」があっても PR を返さない', async () => {
-  assert.deepEqual(await linksOf('scriptNumber'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
-  assert.deepEqual(await linksOf('scriptSummary'), { repoUrl: REPO_URL, pr: null, issueUrl: null });
+  assert.deepEqual(await linksOf('scriptNumber'), { repoUrl: REPO_URL, pr: null, issues: [] });
+  assert.deepEqual(await linksOf('scriptSummary'), { repoUrl: REPO_URL, pr: null, issues: [] });
 });
 
 test('自分の pr_url が github.com 以外のタスクは、他のタスクの github.com のリポジトリを使わない', async () => {
-  assert.deepEqual(await linksOf('mixed'), { repoUrl: null, pr: { number: 12, url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }, issueUrl: null });
+  assert.deepEqual(await linksOf('mixed'), { repoUrl: null, pr: { number: 12, url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }, issues: [{ number: 8, url: null }] });
 });
 
 test('どのタスクにも pr_url が無いリポジトリは、番号だけを返し、リンクは返さない', async () => {
-  assert.deepEqual(await linksOf('bareReview'), { repoUrl: null, pr: { number: 19, url: null }, issueUrl: null });
+  assert.deepEqual(await linksOf('bareReview'), { repoUrl: null, pr: { number: 19, url: null }, issues: [{ number: 5, url: null }] });
 });
 
 test('github.com 以外の pr_url は PR のリンクだけに使い、リポジトリ・Issue の URL は組み立てない', async () => {
-  assert.deepEqual(await linksOf('gitlab'), { repoUrl: null, pr: { number: 12, url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }, issueUrl: null });
-  assert.deepEqual(await linksOf('otherRunning'), { repoUrl: null, pr: null, issueUrl: null });
+  assert.deepEqual(await linksOf('gitlab'), { repoUrl: null, pr: { number: 12, url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }, issues: [{ number: 8, url: null }] });
+  assert.deepEqual(await linksOf('otherRunning'), { repoUrl: null, pr: null, issues: [{ number: 9, url: null }] });
+});
+
+test('pr_number のあるタスクは、summary に「Issue #N」が無ければ Issue を返さない', async () => {
+  assert.deepEqual((await linksOf('prnumber')).issues, []);
+});
+
+test('issue: の番号の後ろに、summary の「Issue #N」の番号を並べ、どれも issue: と同じ決め方でリンクにする', async () => {
+  assert.deepEqual(await linksOf('multi'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 50, url: REPO_URL + '/issues/50' }, { number: 51, url: REPO_URL + '/issues/51' }] });
+});
+
+test('issue: と summary に同じ番号があっても、1つだけ返す', async () => {
+  assert.deepEqual((await linksOf('dup')).issues, [{ number: 50, url: REPO_URL + '/issues/50' }]);
+});
+
+test('issue: の番号を先頭にし、summary の番号は書かれた順に並べる', async () => {
+  assert.deepEqual((await linksOf('order')).issues, [60, 7, 59].map((n) => ({ number: n, url: REPO_URL + '/issues/' + n })));
+});
+
+test('issue: の無いタスクも、summary の「Issue #N」の番号を返す', async () => {
+  assert.deepEqual(await linksOf('summaryOnly'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 51, url: REPO_URL + '/issues/51' }] });
+});
+
+test('summary の「#N」だけの番号・「PR #N」・単語の途中やハイフンの後の「Issue #N」は、Issue として返さない', async () => {
+  assert.deepEqual(await linksOf('bareNumber'), { repoUrl: REPO_URL, pr: { number: 19, url: REPO_URL + '/pull/19' }, issues: [] });
+});
+
+test('summary の「Issue #N」のうち、正の安全な整数でない番号は返さない', async () => {
+  assert.deepEqual(await linksOf('hugeNumber'), { repoUrl: REPO_URL, pr: null, issues: [{ number: 51, url: REPO_URL + '/issues/51' }] });
+});
+
+test('リポジトリの URL が分からないときは、summary の「Issue #N」の番号もリンクにしない', async () => {
+  assert.deepEqual(await linksOf('bareIssues'), { repoUrl: null, pr: null, issues: [{ number: 5, url: null }, { number: 6, url: null }] });
+  assert.deepEqual(await linksOf('otherIssues'), { repoUrl: null, pr: null, issues: [{ number: 9, url: null }, { number: 10, url: null }] });
 });
