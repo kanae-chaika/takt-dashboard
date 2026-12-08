@@ -1408,13 +1408,13 @@ test('再描画で前に行が増えてタイムラインの添字がずれて�
 const judgeOf = (reason, ts) => ({ label: 'approved', stages: [{ stage: 1, method: 'structured_output', status: 'done', response: JSON.stringify({ reason }) }], ts });
 const at = (s) => '2026-10-29T01:00:' + s + 'Z';
 const ARCH_REL = 'subworkflows/iteration-1--step-review--workflow-review--site-0123456789abcdef/arch-review.md';
-// plan は 1 回目がレート上限で中断（判定なし・レポート 2 件）、2 回目で通った（判定あり・レポート 1 件）。同じ key の試行が 2 つある。
+// plan は 1回目がレート上限で中断（判定なし・レポート 2件）、2回目で通った（判定あり・レポート 1件）。同じ key の試行が 2つある。
 // review は並列で、子 arch-review・sec-review がそれぞれ report フェーズの終了行にレポートを持つ
 const STEP_TL = [
   { ts: at('01.000'), kind: 'step', key: 'plan#1', step: 'plan', workflow: 'default', iteration: 1, provider: 'claude', model: null, source: 'log' },
   { ts: at('02.000'), kind: 'done', key: 'plan#1', step: 'plan', status: 'rate_limited', rateProvider: 'claude', reports: ['plan-try1.md', 'notes-try1.md'] },
   { ts: at('03.000'), kind: 'step', key: 'plan#1', step: 'plan', workflow: 'default', iteration: 1, provider: 'claude', model: null, source: 'log' },
-  { ts: at('04.000'), kind: 'done', key: 'plan#1', step: 'plan', status: 'done', rateProvider: null, judge: judgeOf('2 回目で通った', at('04.000')), reports: ['plan.md'] },
+  { ts: at('04.000'), kind: 'done', key: 'plan#1', step: 'plan', status: 'done', rateProvider: null, judge: judgeOf('2回目で通った', at('04.000')), reports: ['plan.md'] },
   { ts: at('05.000'), kind: 'step', key: 'review#2', step: 'review', workflow: 'default', iteration: 2, provider: 'claude', model: null, source: 'log' },
   { ts: at('06.000'), kind: 'sub', key: 'arch-review#2', step: 'arch-review', workflow: 'default', iteration: 2, provider: 'claude', model: null, source: 'log' },
   { ts: at('07.000'), kind: 'phase', key: 'arch-review#2', step: 'arch-review', phase: 'report', status: 'done', error: null, tree: '├', reports: [ARCH_REL] },
@@ -1442,7 +1442,7 @@ async function stepPage(timeline = STEP_TL, metaPatch = {}, cardCount = 4) {
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(p + ' の本文\n') });
   };
   await page.ctx.tick();
-  assert.equal(page.document.querySelectorAll('#path .node').length, cardCount, '経路のカード: plan の 1 回目・2 回目、並列の子 2 つ（失敗の run は失敗のカードも）（前提）');
+  assert.equal(page.document.querySelectorAll('#path .node').length, cardCount, '経路のカード: plan の 1回目・2回目、並列の子 2つ（失敗の run は失敗のカードも）（前提）');
   return page;
 }
 const cards = (page) => page.document.querySelectorAll('#path .node');
@@ -1450,7 +1450,7 @@ const cards = (page) => page.document.querySelectorAll('#path .node');
 test('判定が無くレポートがある経路のカード（.node.has-r）は、role="button" tabindex="0" が付き、ほかのカードはそのまま', async () => {
   const page = await stepPage();
   const [try1, try2, arch, sec] = cards(page);
-  assert.ok(try1.classList.contains('has-r'), 'plan の 1 回目（判定なし・レポートあり）: ' + try1.className);
+  assert.ok(try1.classList.contains('has-r'), 'plan の 1回目（判定なし・レポートあり）: ' + try1.className);
   assert.equal(try1.getAttribute('role'), 'button');
   assert.equal(try1.getAttribute('tabindex'), '0');
   for (const c of [try2, arch, sec]) {
@@ -1626,8 +1626,8 @@ test('レポートだけの並列の子のカードで開き、再描画で判�
   assertSameElement(d.activeElement, now, '戻った先');
 });
 
-test('同じ step の 2 回目の試行のカードで開き、再描画で判定ありに変わってから閉じると、1 回目ではなく 2 回目のカードに戻る', async () => {
-  // plan の 1 回目はレート上限で中断（レポートだけ）。2 回目は実行中で、終了行が無いのでレポートは開始行に付いている
+test('同じ step の 2回目の試行のカードで開き、再描画で判定ありに変わってから閉じると、1回目ではなく 2回目のカードに戻る', async () => {
+  // plan の 1回目はレート上限で中断（レポートだけ）。2回目は実行中で、終了行が無いのでレポートは開始行に付いている
   const try1 = STEP_TL.slice(0, 2);
   const start2 = { ...STEP_TL[2], reports: ['plan.md'] };
   const page = await stepPage([...try1, start2], {}, 2);
@@ -1635,11 +1635,11 @@ test('同じ step の 2 回目の試行のカードで開き、再描画で判�
   assert.deepEqual(cards(page).map((c) => c.classList.contains('has-r')), [true, true], 'どちらの試行もレポートだけ（前提）');
   press(page, cards(page)[1], 'Enter');
   await waitFor(() => page.viewer.open && title(page) === 'plan.md', 'レポートが開く');
-  // 2 回目が終わると、レポートは終了行に移り、終了行に判定が付く
+  // 2回目が終わると、レポートは終了行に移り、終了行に判定が付く
   page.setTimeline([...try1, STEP_TL[2], STEP_TL[3]]);
   await page.ctx.tick();
   const [first, second] = cards(page);
-  assert.ok(first.classList.contains('has-r') && second.classList.contains('has-j'), '1 回目はレポートだけ・2 回目は判定あり（前提）');
+  assert.ok(first.classList.contains('has-r') && second.classList.contains('has-j'), '1回目はレポートだけ・2回目は判定あり（前提）');
   pressEscape(page);
   await settle(); await settle();
   assertSameElement(d.activeElement, second, '戻った先');
@@ -1737,7 +1737,7 @@ test('広げた後に、判定・エラー・はみ出す表の無いレポー�
   for (const [name, open] of Object.entries(cases)) {
     await t.test(name, async () => {
       const page = await renderedPage();
-      // wide.md の表は 2 つ、narrow.md は表が無い。開く順に寸法を割り当てるので、wide.md の 2 つだけがはみ出す
+      // wide.md の表は 2つ、narrow.md は表が無い。開く順に寸法を割り当てるので、wide.md の 2つだけがはみ出す
       giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
       stubReportBodies(page, { 'wide.md': TWO_TABLES, 'narrow.md': '本文だけ\n' });
       await page.ctx.openReport('wide.md');
@@ -1763,7 +1763,7 @@ test('並びでレポートに切り替えると表に合わせて広げ、「�
   assert.equal(boxWidth(page), '');
 });
 
-test('広げた後に 2 秒ごとの再描画が走っても、幅は戻らない', async () => {
+test('広げた後に 2秒ごとの再描画が走っても、幅は戻らない', async () => {
   const page = await renderedPage();
   giveSizes(page, [{ scroll: 1200, client: 1000 }, { scroll: 1500, client: 1000 }]);
   stubReportBodies(page, { 'wide.md': TWO_TABLES });
