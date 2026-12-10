@@ -185,6 +185,22 @@ test('ほかの値の本文にある error: の字面は failure_error にしな
   }
 });
 
+test('改行が CRLF の tasks.yaml でも、failure.error を読む', async () => {
+  const file = path.join(REPO, '.takt', 'tasks.yaml');
+  const lf = fs.readFileSync(file, 'utf8');
+  // tasks.yaml は要求ごとに読まれるので、このテストの間だけ CRLF に書き換える
+  fs.writeFileSync(file, lf.replace(/\n/g, '\r\n'));
+  try {
+    for (const key of ['one-line', 'folded', 'literal']) {
+      const t = (await getState(runParam(runOf(key)))).currentTask;
+      assert.equal(t?.name, 'task-' + key, key + ': 対応するタスクが返る（前提）');
+      assert.equal(t.failure_error, CASES[key][2], key);
+    }
+  } finally {
+    fs.writeFileSync(file, lf);
+  }
+});
+
 test('先頭キー（「  - 」の行）が failure のタスクも、failure.error を読む', async () => {
   const t = (await getState(runParam(runOf(FIRST_KEY)))).currentTask;
   assert.equal(t?.name, 'task-' + FIRST_KEY, '対応するタスクが返る（前提）');

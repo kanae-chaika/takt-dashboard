@@ -769,7 +769,8 @@ function parseTasks(text) {
 // error: をちょうど 6 スペースの行に限るのは、last_message などの本文（8 スペース以上）にある error: の字面を拾わないため。
 // 字下げは \s ではなく半角スペースで数える（\s は改行にも一致し、前の行をまたいで一致する）
 function failureErrorOf(block) {
-  const lines = block.split('\n');
+  // 行末の \r は落とす（改行が CRLF の tasks.yaml でも、failure: の行と値を読めるように）
+  const lines = block.split(/\r?\n/);
   const start = lines.findIndex((l) => /^(?: {4}|  - )failure:[ \t]*$/.test(l));
   if (start < 0) return '';
   const body = [];
