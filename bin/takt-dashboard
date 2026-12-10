@@ -783,8 +783,11 @@ function failureErrorOf(block) {
   for (const l of body.slice(at + 1)) { if (l.trim() === '' || /^ {8}/.test(l)) cont.push(l.trim()); else break; }
   // 最初の段落（空行の手前まで）を空白 1つでつなぐ。YAML の折り返し（> と引用符なしの値）は改行が空白 1つになる
   const paragraph = (ls) => { const out = []; for (const l of ls) { if (l === '') { if (out.length) break; } else out.push(l); } return out.join(' '); };
-  if (/^\|[-+]?$/.test(v)) return cont.find((l) => l !== '') ?? '';
-  if (/^>[-+]?$/.test(v)) return paragraph(cont);
+  // ブロックの見出しは、字下げの指定（1〜9）と末尾の改行の指定（- / +）がどちらの順でも付く（|2-・|-2・>2 など）。
+  // yaml の stringify は、値の 1行目が空白で始まるときに字下げの指定を付ける。指定つきをブロックとして読まないと、見出しと 2行目以降まで理由に入る
+  const header = '(?:[1-9][-+]?|[-+][1-9]?)?$';
+  if (new RegExp('^\\|' + header).test(v)) return cont.find((l) => l !== '') ?? '';
+  if (new RegExp('^>' + header).test(v)) return paragraph(cont);
   if (/^["']/.test(v)) {
     // 引用文字列: 閉じ引用符の行までつなぐ（引用符の中の空行は改行になるが、1行目には要らないので見ない）
     const q = v[0];

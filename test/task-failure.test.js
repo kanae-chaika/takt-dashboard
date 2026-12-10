@@ -54,6 +54,29 @@ const CASES = {
     '        error: fake',
     '      error: real',
   ], 'real'],
+  // 字下げの指定つきの | のブロック（|2-）: yaml の stringify は、値の 1行目が空白で始まるときにこの形で書く。1行目だけを返し、見出し（|2-）は含めない
+  'literal-indent': ['pr_failed', [
+    '    failure:',
+    '      error: |2-',
+    '         boom',
+    '        Branch: private',
+  ], 'boom'],
+  // 指定の順が逆（|-2）でも同じ
+  'literal-indent-reversed': ['pr_failed', [
+    '    failure:',
+    '      error: |-2',
+    '         boom',
+    '        Branch: private',
+  ], 'boom'],
+  // 字下げの指定つきの > のブロック（>2-）: 最初の段落を空白 1つでつなぐ
+  'folded-indent': ['pr_failed', [
+    '    failure:',
+    '      error: >2-',
+    '        first line',
+    '        second line',
+    '',
+    '        Branch: private',
+  ], 'first line second line'],
   // > のブロック: 最初の段落（空行の手前まで）を空白 1つでつなぐ。PR の本文（空行の後）は含めない
   'folded': ['pr_failed', [
     '    failure:',
@@ -171,7 +194,7 @@ for (const [key, [status, , expected]] of Object.entries(CASES)) {
 }
 
 test('failure.error の 2行目以降（Branch:・Commit:・PR の本文）は failure_error に含めない', async () => {
-  for (const key of ['folded', 'literal', 'folded-strip', 'literal-strip', 'quoted-newline']) {
+  for (const key of ['folded', 'literal', 'folded-strip', 'literal-strip', 'literal-indent', 'literal-indent-reversed', 'folded-indent', 'quoted-newline']) {
     const v = (await getState(runParam(runOf(key)))).currentTask?.failure_error;
     assert.ok(typeof v === 'string' && !v.includes('\n'), key + ': 改行を含まない: ' + JSON.stringify(v));
     for (const s of ['Branch:', 'Commit:', '本文', 'detail']) assert.ok(!v.includes(s), key + ': ' + s + ' を含まない: ' + JSON.stringify(v));
