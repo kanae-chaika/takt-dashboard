@@ -800,6 +800,22 @@ test('?demo=1 でも、failure_error が空なら理由の要素を出さない'
   assert.ok(!oneRow(page, 'タスク').inner.includes('class="err"'));
 });
 
+// タスクは worktree で引くので、同じ worktree で再実行した後に古い run を開くと、新しい run のタスク（run_slug が別）が返る
+for (const search of ['', '?demo=1']) {
+  const where = search ? '（?demo=1）' : '';
+  test(`タスクの run_slug が表示中の run と違うときは、状態が食い違っても「タスク」の行を出さない${where}`, async () => {
+    const page = await pageWithTask({ status: 'pr_failed', run_slug: 'run-new', failure_error: '新しい run の理由' }, { meta: { runSlug: 'run-old' }, search });
+    oneRow(page, 'run');
+    assert.deepEqual(rowsOf(page, 'タスク'), []);
+    assert.ok(!appHtml(page).includes('新しい run の理由'), '別の run の理由を出さない');
+  });
+
+  test(`タスクの run_slug が表示中の run と同じときは、「タスク」の行を出す${where}`, async () => {
+    const page = await pageWithTask({ status: 'pr_failed', run_slug: 'run-same', failure_error: '理由' }, { meta: { runSlug: 'run-same' }, search });
+    assert.match(oneRow(page, 'タスク').inner, /<span class="badge b-pr_failed">pr_failed<\/span>/);
+  });
+}
+
 // / の HTML に埋め込まれた CSS の規則（セレクタ → 宣言の空白を除いた文字列）
 function cssRules() {
   const css = HTML.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');

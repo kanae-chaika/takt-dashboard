@@ -34,6 +34,7 @@ takt-dashboard                   # 3. 起動
 - **run とタスクの状態**: 「タスク」の欄の「run」の行に、run の状態のバッジと、完了した run では最終の判定を出す。`tasks.yaml` のタスクの状態が run の状態と違うときだけ、その下に「タスク」の行を足し、タスクの状態と失敗の理由（`failure.error` の1行目）を出す。
   - 例: run は `completed` でも、後始末（コミット・push・PR の作成）で失敗したタスクは「タスク」の行に `failed` や `pr_failed` と理由が出る。
   - 状態が同じとき、`tasks.yaml` にこの run のタスクが無いときは「タスク」の行を出さない。
+  - 同じ worktree で再実行した後に古い run を開いたときも出さない（`tasks.yaml` のタスクは、新しい run のものに書き換わっているため）。
 - **provider / model**: 並列の子はイベントに provider が無いので、takt の usage_events のログがあればそこから、無ければ run 開始時点の `~/.takt/runtime.yaml`（または `config.yaml`）から引く（詳しくは「過去の run の provider / model を正しく出すために」）。run ごとに結果を保存するので、後から yaml を変えても過去の表示は変わらない。
   - takt 本体と同じく `targets.steps` → `targets.tags` → `defaults` の順で引く。step の tag は workflow yaml の step の `tags:` から取り、これも run ごとに保存する。
 - **レポート**: run の `reports/*.md` をステップに紐づけて一覧。クリックで本文を表示。本文は Markdown のプレビューで開き、「プレビュー」「元のテキスト」のボタンで元のテキストと切り替えられる。プレビューに表示の幅からはみ出す表があれば、一番広い表が収まる幅まで（画面の幅を上限に）表示を広げる。
