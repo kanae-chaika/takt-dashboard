@@ -1860,3 +1860,262 @@ test('広げた後に 2秒ごとの再描画が走っても、幅は戻らない
   assert.ok(page.document.querySelector('#tl table')?.isConnected, '再描画した（前提）');
   assert.equal(boxWidth(page), FIT_1500);
 });
+
+// ---------- 中身を入れ替えたときのスクロール位置（Issue #58） ----------
+// ブラウザでは、描画されていない要素（閉じた <dialog> の中・hidden の要素）への scrollTop の代入は効かず、表示に戻すと前の位置が出る
+// （Chrome 158 のヘッドレスで、fillViewer / showViewerMode と同じ順に操作する最小のページで確認）。再現した手順:
+//   - レポート（プレビュー）を下まで → 「元のテキスト」→ 別のレポート → 「プレビュー」: #vmd が前の位置のまま
+//   - レポート（元のテキスト）を下まで → 「プレビュー」→ 「判定」: #vbody が途中の位置
+//   - レポートを下まで → 閉じる → 別のレポートを開く: 前の位置のまま
+// FakeDocument の scrollTop は代入がいつも効くので、#vbody・#vmd の scrollTop を、ブラウザと同じく描画されている間だけ読み書きできるものに差し替える
+function trackViewerScroll(page) {
+  for (const id of ['vbody', 'vmd']) {
+    const el = page.document.getElementById(id);
+    let pos = 0;
+    const isShown = () => page.viewer.open && !isHidden(el);
+    Object.defineProperty(el, 'scrollTop', { get: () => isShown() ? pos : 0, set: (v) => { if (isShown()) pos = Math.max(0, Number(v)); }, configurable: true });
+  }
+}
+// 利用者のスクロール。見えている側しかスクロールできない
+function userScroll(page, id, top) {
+  const el = page.document.getElementById(id);
+  assert.ok(page.viewer.open && !isHidden(el), id + ' が見えている（前提）');
+  el.scrollTop = top;
+}
+// いま見えている側（#vbody か #vmd）とその位置
+function shownScroll(page) {
+  const d = page.document, shown = ['vbody', 'vmd'].filter((id) => !isHidden(d.getElementById(id)));
+  assert.equal(shown.length, 1, '見えているのは片方だけ（前提）');
+  return { id: shown[0], top: d.getElementById(shown[0]).scrollTop };
+}
+const pressMode = (page, mode) => page.document.querySelector('#vmode button[data-mode="' + mode + '"]').click();
+async function closeViewerNow(page) { page.viewer.close(); await settle(); await settle(); }
+async function scrollPage() {
+  const page = await renderedPage();
+  trackViewerScroll(page);
+  stubReportBodies(page, { 'a.md': '# A\n\n本文\n', 'b.md': '# B\n\n本文\n' });
+  return page;
+}
+// 判定を開き、並びで plan.md に切り替えたページ
+async function judgeThenPlanReport(page) {
+  press(page, page.document.querySelector('#path .node.has-j'), 'Enter');
+  await waitFor(() => page.viewer.open, 'モーダルが開く');
+  pressListItem(page, 'plan.md');
+  await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+}
+
+test('モーダルの中身を入れ替えたら、見えている側（プレビュー・元のテキスト）をいつも一番上から出す', async (t) => {
+  const cases = {
+    'レポート → レポート（プレビュー）': async (page) => {
+      await page.ctx.openReport('a.md');
+      userScroll(page, 'vmd', 400);
+      await page.ctx.openReport('b.md');
+      return { title: 'b.md', id: 'vmd' };
+    },
+    'レポート → レポート（元のテキスト）': async (page) => {
+      await page.ctx.openReport('a.md');
+      pressMode(page, 'raw');
+      userScroll(page, 'vbody', 400);
+      await page.ctx.openReport('b.md');
+      return { title: 'b.md', id: 'vbody' };
+    },
+    '判定 → レポート（並び）': async (page) => {
+      await judgeThenPlanReport(page);
+      userScroll(page, 'vmd', 400);
+      pressListItem(page, '判定');
+      userScroll(page, 'vbody', 300);
+      pressListItem(page, 'plan.md');
+      await waitFor(() => title(page) === 'plan.md', 'レポートに切り替わる');
+      return { title: 'plan.md', id: 'vmd' };
+    },
+    'レポート（元のテキストを下まで → プレビュー）→ 判定（並び）': async (page) => {
+      await judgeThenPlanReport(page);
+      pressMode(page, 'raw');
+      userScroll(page, 'vbody', 500);
+      pressMode(page, 'preview');
+      pressListItem(page, '判定');
+      return { title: 'plan の判定（iter 1）', id: 'vbody' };
+    },
+    'レポート（プレビュー）を閉じて別のレポートを開く': async (page) => {
+      await page.ctx.openReport('a.md');
+      userScroll(page, 'vmd', 400);
+      await closeViewerNow(page);
+      await page.ctx.openReport('b.md');
+      return { title: 'b.md', id: 'vmd' };
+    },
+    'レポート（元のテキスト）を閉じて別のレポートを開く': async (page) => {
+      await page.ctx.openReport('a.md');
+      pressMode(page, 'raw');
+      userScroll(page, 'vbody', 400);
+      await closeViewerNow(page);
+      await page.ctx.openReport('b.md');
+      return { title: 'b.md', id: 'vbody' };
+    },
+    'レポート（プレビューを下まで）→ 元のテキスト → 別のレポート → プレビュー': async (page) => {
+      await page.ctx.openReport('a.md');
+      userScroll(page, 'vmd', 400);
+      pressMode(page, 'raw');
+      await page.ctx.openReport('b.md');
+      pressMode(page, 'preview');
+      return { title: 'b.md', id: 'vmd' };
+    },
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await scrollPage();
+      const expected = await run(page);
+      assert.equal(page.viewer.open, true);
+      assert.equal(title(page), expected.title);
+      assert.deepEqual(shownScroll(page), { id: expected.id, top: 0 });
+    });
+  }
+});
+
+test('同じレポートのまま「プレビュー」と「元のテキスト」を切り替えても、それぞれのスクロール位置を保つ', async () => {
+  const page = await scrollPage();
+  await page.ctx.openReport('a.md');
+  userScroll(page, 'vmd', 300);
+  pressMode(page, 'raw');
+  userScroll(page, 'vbody', 500);
+  pressMode(page, 'preview');
+  assert.deepEqual(shownScroll(page), { id: 'vmd', top: 300 });
+  pressMode(page, 'raw');
+  assert.deepEqual(shownScroll(page), { id: 'vbody', top: 500 });
+});
+
+test('開いているモーダルのスクロール位置は、2秒ごとの再描画で動かない', async (t) => {
+  const cases = { 'プレビュー': ['preview', 'vmd', 95], '元のテキスト': ['raw', 'vbody', 96] };
+  for (const [name, [mode, id, n]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const page = await scrollPage();
+      await page.ctx.openReport('a.md');
+      pressMode(page, mode);
+      userScroll(page, id, 300);
+      await rerender(page, n);
+      assert.ok(page.document.querySelector('#tl table')?.isConnected, '再描画した（前提）');
+      assert.deepEqual(shownScroll(page), { id, top: 300 });
+    });
+  }
+});
+
+// ---------- タスク欄の「step」の行と区切りのバー（Issue #60） ----------
+// /api/state の active.segments（区切りの [{ name, state }]。state は done・run・pending・err・intr）・stepName・stepIndex（1 始まり）を差し替えて描く。
+// 区切りは .bar の中の要素で、状態ごとに seg-<state> のクラスが付く。名前は .bar の外の .seg-names の中に同じ順で並び、いまの step の名前だけ now が付く
+
+const SEGS_5 = ['plan', 'replan', 'write_tests', 'implement', 'peer-review'];
+const segsOf = (states, names = SEGS_5) => names.map((name, i) => ({ name, state: states[i] }));
+// 描き直すたびに updatedAt を変えて応答を変える。page.setSteps で、次の描き直しから返す値を差し替える
+async function pageWithSteps(steps) {
+  const real = JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
+  const page = await renderedPage();
+  let n = 0, cur = steps;
+  page.setSteps = (s) => { cur = s; };
+  stubState(page, () => {
+    const { segments, stepName, stepIndex, meta = {}, maxSteps = 30 } = cur;
+    const body = { ...real, active: { ...real.active, segments, stepName, stepIndex, maxSteps, meta: { ...real.active.meta, ...meta, updatedAt: '2026-10-29T01:03:' + String(n++).padStart(2, '0') + '.000Z' } } };
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+  });
+  await page.ctx.tick();
+  return page;
+}
+// 「step」の行の値（行が無ければ null）。FakeDocument は文字のノードを持たないので、#app の HTML から読む
+function stepRowText(page) {
+  const html = page.document.getElementById('app').innerHTML;
+  const rows = [...html.matchAll(/<div class="row\b[^"]*"[^>]*><span class="k">step<\/span><span>([\s\S]*?)<\/span><\/div>/g)];
+  assert.ok(rows.length <= 1, '「step」の行は 1つだけ');
+  return rows.length ? unescapeHtml(rows[0][1].replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim() : null;
+}
+// タスク欄のバー。区切りの状態のクラスと、名前の並び（いまの step の名前は now の付いたもの）
+function stepBar(page) {
+  const sec = page.document.querySelector('section.c2');
+  const bars = sec.querySelectorAll('.bar'), nameRows = sec.querySelectorAll('.seg-names');
+  assert.ok(bars.length <= 1 && nameRows.length <= 1, 'バーと名前の行は 1つずつ');
+  if (!bars.length) return { bar: null, names: nameRows.length ? [] : null };
+  const bar = bars[0], row = nameRows[0];
+  assert.ok(row, '名前の行がある');
+  assert.equal(bar.contains(row), false, '名前の行は .bar の外（はみ出す名前を切らないため）');
+  // 文字は innerHTML を代入した #app の HTML にしか残らない。.seg-names はタスク欄にしか無いので、最初の 1つがそれ
+  const app = page.document.getElementById('app').innerHTML;
+  const html = app.slice(app.indexOf('class="seg-names"'));
+  const texts = [...html.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/g)].slice(0, row.children.length).map((m) => unescapeHtml(m[1].replace(/<[^>]*>/g, '')).trim());
+  return {
+    bar: bar.children.map((c) => (c.className.split(/\s+/).find((k) => /^seg-(done|run|pending|err|intr)$/.test(k)) ?? '(なし)').slice(4)),
+    names: texts,
+    now: row.children.map((c, i) => c.classList.contains('now') ? texts[i] : null).filter((x) => x !== null),
+  };
+}
+const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 7 } };
+
+test('タスク欄の「step」の行は「いまの step の名前（何番目 / 区切りの数）· N回目」で、上限（max_steps）は出さない', async () => {
+  const page = await pageWithSteps(RUNNING_AT_REVIEW);
+  assert.equal(stepRowText(page), 'peer-review（5 / 5）· 7回目');
+  assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
+});
+
+test('区切りは .bar の中に区切りの数だけ並び、状態ごとのクラスが付く。名前はその下に同じ順で並ぶ', async (t) => {
+  const cases = {
+    '進行中': [RUNNING_AT_REVIEW, ['done', 'pending', 'done', 'done', 'run']],
+    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, meta: { status: 'failed', currentIteration: 3 } }, ['done', 'pending', 'done', 'err', 'pending']],
+    '中断': [{ segments: segsOf(['done', 'intr', 'pending', 'pending', 'pending']), stepName: 'replan', stepIndex: 2, meta: { status: 'interrupted', currentIteration: 2 } }, ['done', 'intr', 'pending', 'pending', 'pending']],
+  };
+  for (const [name, [steps, bar]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const b = stepBar(await pageWithSteps(steps));
+      assert.deepEqual(b.bar, bar);
+      assert.deepEqual(b.names, SEGS_5);
+    });
+  }
+});
+
+test('名前を黄（now）にするのは進行中の run のいまの step だけ。前に戻って run の区切りが複数あっても 1つ、終わった run では付けない', async (t) => {
+  const cases = {
+    '先頭から順に進んでいる': [RUNNING_AT_REVIEW, ['peer-review']],
+    'peer-review から replan に戻った': [{ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, meta: { status: 'running', currentIteration: 8 } }, ['replan']],
+    '完了': [{ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'completed', currentIteration: 7 } }, []],
+    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, meta: { status: 'failed', currentIteration: 3 } }, []],
+  };
+  for (const [name, [steps, now]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      assert.deepEqual(stepBar(await pageWithSteps(steps)).now, now);
+    });
+  }
+});
+
+test('完了した run も、「step」の行の値は「いまの step の名前（何番目 / 区切りの数）· N回目」', async () => {
+  const page = await pageWithSteps({ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'completed', currentIteration: 7 } });
+  assert.equal(stepRowText(page), 'peer-review（5 / 5）· 7回目');
+});
+
+test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · N回目」', async () => {
+  const page = await pageWithSteps({ segments: [], stepName: 'plan', stepIndex: null, meta: { status: 'running', currentStep: 'develop', currentIteration: 1 } });
+  assert.deepEqual(stepBar(page), { bar: null, names: null });
+  assert.equal(stepRowText(page), 'plan · 1回目');
+});
+
+test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · N回目」', async () => {
+  const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
+  const b = stepBar(page);
+  assert.deepEqual(b.bar, ['pending', 'pending', 'pending']);
+  assert.deepEqual(b.now, []);
+  assert.equal(stepRowText(page), 'zzz · 1回目');
+});
+
+test('step の名前（yaml・ログ由来）は HTML として解釈せず、文字のまま出す', async () => {
+  const page = await pageWithSteps({ segments: [{ name: '<i>x</i>', state: 'run' }], stepName: '<i>x</i>', stepIndex: 1, meta: { status: 'running', currentIteration: 1 } });
+  assert.equal(page.document.querySelectorAll('section.c2 i').length, 0, '<i> の要素ができていない');
+  assert.equal(stepRowText(page), '<i>x</i>（1 / 1）· 1回目');
+  assert.deepEqual(stepBar(page).names, ['<i>x</i>']);
+});
+
+test('2秒ごとの再描画で区切りの状態が変わっても、バーと名前の行は 1組のまま、新しい状態で描き直される', async () => {
+  const page = await pageWithSteps(RUNNING_AT_REVIEW);
+  assert.deepEqual(stepBar(page).bar, ['done', 'pending', 'done', 'done', 'run'], '最初の描画（前提）');
+  page.setSteps({ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, meta: { status: 'running', currentIteration: 8 } });
+  await page.ctx.tick();
+  await page.ctx.tick();
+  const b = stepBar(page);
+  assert.deepEqual(b.bar, ['done', 'run', 'run', 'run', 'run']);
+  assert.deepEqual(b.names, SEGS_5);
+  assert.deepEqual(b.now, ['replan']);
+  assert.equal(stepRowText(page), 'replan（2 / 5）· 8回目');
+});
