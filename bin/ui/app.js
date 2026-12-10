@@ -466,7 +466,9 @@ function demoize(st){
     // Issue は件数とリンクの有無を保つ。番号は 123（summary の仮の値と同じ）、2本目から 125, 126, …（PR の仮の番号 124 と重ねない）
     if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: 'takt/123-sample-task', issue: 123, raw: '',
       issues: (st.currentTask.issues || []).map((it, i) => { const n = i ? 124 + i : 123; return { number: n, url: it.url ? DEMO_REPO_URL + '/issues/' + n : null }; }),
-      pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null });
+      pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null,
+      // 失敗の理由は gh pr create --title <タスク名> などの実名を含むので、理由の有無だけを保つ
+      failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '' });
   }
   (st.runs || []).forEach((r, i) => { r.label = (r.label && r.label.startsWith('UI: ') ? 'UI: ' : '') + 'サンプルタスク ' + (i + 1); });
   st.lastOutput = null; st.tasksPath = null;
@@ -553,7 +555,8 @@ async function tick(){
       ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.branch ? '<div class="row"><span class="k">ブランチ</span><span>'+esc(st.currentTask.branch)+'</span></div>' : ''}
-      <div style="margin:8px 0"><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</div>
+      <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
+      ${st.currentTask && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
       <div class="row"><span class="k">イテレーション</span><span>${esc(m.currentIteration)} / ${MAX ?? '?'}</span></div>
       <div class="bar"><div style="width:${pct}%"></div></div>
