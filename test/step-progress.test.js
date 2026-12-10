@@ -294,6 +294,21 @@ test('stack の無い step_start の名前がどの区切りにも無ければ�
   assert.equal(a.stepIndex, null);
 });
 
+test('最後の step_start がどの区切りにも当たらなければ、1つ前の step を「いま」にしない（進行中は run の区切りなし、失敗は err の区切りなし。名前は当たらなかった step、番目は null）', async (t) => {
+  // core に無い step（run の開始後に yaml の step の名前が変わった・step が増えた場合）
+  const events = [devStep('plan', 1), devStep('write_tests', 2), devStep('hotfix', 3)];
+  for (const [slug, status] of [['20261102-101300-miss-last-running', 'running'], ['20261102-101400-miss-last-failed', 'failed']]) {
+    await t.test(status, async () => {
+      const run = runPath(slug);
+      writeRun(run, { status, workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, events);
+      const a = await getState(run);
+      assert.deepEqual(states(a), ['done', 'pending', 'done', 'pending', 'pending']);
+      assert.equal(a.stepName, 'hotfix');
+      assert.equal(a.stepIndex, null);
+    });
+  }
+});
+
 // ---------- yaml から区切りを作れないとき ----------
 
 test('yaml が見つからない・steps: が無い・steps: が配列でない・meta.json に workflow が無い run は、区切りが空で、いまの step の名前は返す（応答は 200）', async (t) => {

@@ -79,7 +79,7 @@ The dashboard keeps its own data in `~/.config/takt-dashboard/`. It never writes
 | File | Contents |
 |---|---|
 | `config.yaml` | The settings above (optional) |
-| `routing/<run slug>.json` | The provider assignments recorded for each run (generated automatically) |
+| `routing/<run slug>.json` | The provider assignments and the segments (the list of steps) of the bar under 「タスク」 ("Task") recorded for each run (generated automatically) |
 | `takt-logo.svg` | Only if you want to replace the header logo (optional). Normally the logo bundled with takt (`docs/assets/takt-logo-dark.svg`) is used automatically |
 
 ## Viewing a run from another machine

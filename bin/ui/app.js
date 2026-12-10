@@ -557,7 +557,9 @@ async function tick(){
   // step ごとの区切り（サーバーが yaml とログから作る。作れないときは空で、バーを出さず文字だけにする）。
   // 名前を黄にするのは進行中の run のいまの step だけ（前の step に戻ったときに黄になるほかの区切りの名前は灰。終わった run では黄にしない）
   const segs = a.segments ?? [];
-  const stepVal = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : ' ') + (m.currentIteration != null ? '· ' + esc(m.currentIteration) + '回目' : '');
+  // 名前がまだ無い run（step_start も currentStep も無い）は「N回目」だけにする（区切りの「·」を先頭に出さない）
+  const stepHead = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : (a.stepName ? ' ' : ''));
+  const stepVal = stepHead + (m.currentIteration != null ? (stepHead ? '· ' : '') + esc(m.currentIteration) + '回目' : '');
   const stepBar = segs.length ? '<div class="bar">' + segs.map((s) => '<div class="seg-' + escA(s.state) + '"></div>').join('') + '</div>'
     + '<div class="seg-names">' + segs.map((s, i) => '<span' + (m.status === 'running' && i + 1 === a.stepIndex ? ' class="now"' : '') + '>' + esc(s.name) + '</span>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `

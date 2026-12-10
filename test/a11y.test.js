@@ -2092,6 +2092,11 @@ test('区切りが無い（yaml から作れない）ときは、バーも名前
   assert.equal(stepRowText(page), 'plan · 1回目');
 });
 
+test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「N回目」だけにする（先頭に「·」を出さない）', async () => {
+  const page = await pageWithSteps({ segments: [], stepName: null, stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
+  assert.equal(stepRowText(page), '1回目');
+});
+
 test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · N回目」', async () => {
   const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
   const b = stepBar(page);

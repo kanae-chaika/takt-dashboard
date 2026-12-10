@@ -631,9 +631,12 @@ function stepProgress(segs, events, meta) {
   let cur = -1, far = -1;
   const visited = new Set();
   for (const e of starts) {
+    // どの区切りにも当たらない step（yaml に無い step。並列の子は step_start を出さない）は、通った印を付けない。
+    // それが最後の step_start なら、いまの step も無しにする（1つ前の step を「いま」のまま出すと、別の step を実行中・別の step で失敗したのに、前の step が黄・失敗の色になるため）
     const i = find(e);
-    if (i < 0) continue; // どの区切りにも当たらない step（並列の子は step_start を出さない。yaml に無い step）は飛ばす
-    cur = i; far = Math.max(far, i); visited.add(i);
+    cur = i;
+    if (i < 0) continue;
+    far = Math.max(far, i); visited.add(i);
   }
   const status = meta.status;
   const stateOf = (i) => {

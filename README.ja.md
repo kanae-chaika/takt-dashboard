@@ -77,7 +77,7 @@ port: 7331
 | ファイル | 内容 |
 |---|---|
 | `config.yaml` | 上の設定（任意） |
-| `routing/<run slug>.json` | run ごとの provider 割り当ての控え（自動生成） |
+| `routing/<run slug>.json` | run ごとの provider 割り当てと、「タスク」のバーの区切り（step の並び）の控え（自動生成） |
 | `takt-logo.svg` | ヘッダーのロゴを差し替えたいときだけ（任意）。通常は takt 本体に同梱のロゴ（`docs/assets/takt-logo-dark.svg`）を自動で使う |
 
 ## 別のマシンで回した run を見る
