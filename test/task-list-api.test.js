@@ -263,6 +263,69 @@ test('やり直したタスクは、run_slug の run の状態と runDir を持�
   assert.deepEqual(body.loose, []);
 });
 
+// ---------- run は完了・タスクは失敗 ----------
+
+test('run が completed でタスクが failed のタイルは failed になり、件数・並び順・ゴールの完了した数も失敗の扱いになる。runDir・開始・更新の時刻は run の値のまま。ゴールの tasks もバラのタスクも同じ', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const G = uuid('1');
+  w.goal(repo, G);
+  // 対象のタスクの開始は、完了のタスクより古く、失敗のタスクより新しい。完了の扱いのままだと、並び順が期待と違う
+  const add = (prefix, goal_id) => {
+    w.startedTask(repo, { name: prefix + '-done', goal_id, runs: [{ slug: `20261208-000000-${prefix}-done`, startTime: day(8) }] });
+    w.startedTask(repo, { name: prefix + '-run-failed', goal_id, status: 'failed', runs: [{ slug: `20261203-000000-${prefix}-run-failed`, status: 'failed', startTime: day(3) }] });
+    return w.startedTask(repo, { name: prefix + '-task-failed', goal_id, status: 'failed', runs: [{ slug: `20261205-000000-${prefix}-task-failed`, status: 'completed', startTime: day(5), updatedAt: day(5, '00:10:00') }] }).runDirs[0];
+  };
+  const goalRunDir = add('g', G);
+  const looseRunDir = add('l');
+  await w.start();
+  const body = await getTasks(w);
+  const goal = findGoal(body, G);
+  for (const [prefix, tiles, runDir] of [['g', goal.tasks, goalRunDir], ['l', body.loose, looseRunDir]]) {
+    assert.deepEqual(tiles.map((x) => [x.label, x.status, x.group]), [
+      [prefix + '-task-failed', 'failed', 'failed'],
+      [prefix + '-run-failed', 'failed', 'failed'],
+      [prefix + '-done', 'completed', 'completed'],
+    ]);
+    assert.deepEqual([tiles[0].runDir, tiles[0].startTime, tiles[0].updatedAt], [runDir, day(5), day(5, '00:10:00')]);
+  }
+  assert.equal(goal.taskCount, 3);
+  assert.equal(goal.doneCount, 1);
+  assert.deepEqual(body.counts, { all: 6, pending: 0, running: 0, failed: 4, completed: 2 });
+});
+
+test('タスクが failed でも、やり直す前の古い run のタイルは meta.json の completed のままで、完了に数える', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const G = uuid('1');
+  w.goal(repo, G);
+  const { runDirs: [oldRun, newRun] } = w.startedTask(repo, { name: 'retried', goal_id: G, status: 'failed', runs: [
+    { slug: '20261209-000000-retried', status: 'completed', startTime: day(9) },
+    { slug: '20261210-000000-retried', status: 'completed', startTime: day(10) },
+  ] });
+  await w.start();
+  const body = await getTasks(w);
+  const goal = findGoal(body, G);
+  assert.deepEqual(goal.tasks.map((x) => [x.runDir, x.status, x.isOldRun]), [[newRun, 'failed', false], [oldRun, 'completed', true]]);
+  assert.equal(goal.taskCount, 1);
+  assert.equal(goal.doneCount, 0);
+  assert.deepEqual(body.counts, { all: 2, pending: 0, running: 0, failed: 1, completed: 1 });
+});
+
+test('run が完了していなければ、タスクが failed でもタイルは run の状態（aborted・interrupted・running）のまま', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.startedTask(repo, { name: 'aborted', status: 'failed', runs: [{ slug: '20261201-000000-aborted', status: 'aborted' }] });
+  // worktree の run は、タスクが実行中でなければ running を中断と読む
+  w.startedTask(repo, { name: 'interrupted', status: 'failed', runs: [{ slug: '20261202-000000-interrupted', status: 'running' }] });
+  // worktree_path の無いタスクの run は中断と判定できないので、running のまま
+  w.run(repo, '20261203-000000-running', { status: 'running' });
+  w.task(repo, { name: 'running', status: 'failed', run_slug: '20261203-000000-running', created_at: day(1), started_at: day(3), completed_at: day(3, '00:10:00'), owner_pid: 'null' });
+  await w.start();
+  const { loose } = await getTasks(w);
+  assert.deepEqual(loose.map((x) => [x.label, x.status]).sort(), [['aborted', 'aborted'], ['interrupted', 'interrupted'], ['running', 'running']]);
+});
+
 // ---------- 件数 ----------
 
 test('counts は、すべてのタイルの状態ごとの数。completed のゴールの中のタイルと古い run を含み、失敗には中断・exceeded・pr_failed・aborted を含む', async (t) => {
