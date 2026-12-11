@@ -116,7 +116,7 @@
   .md th.al-r, .md td.al-r { text-align:right; }
   .row.has-bar { border-bottom:none; }
   /* step 1つ（区切りと名前）をひとまとまりにし、横に入りきらない step は次の行に落とす。1列の幅は app.js が名前の長さから決める */
-  .bar { display:grid; gap:6px 4px; line-height:1.6; margin-top:10px; font-size:11px; color:var(--dim); }
+  .bar { display:grid; gap:6px 4px; line-height:1.6; margin-top:10px; font-size:11px; color:var(--dim); -webkit-user-select:none; user-select:none; cursor:default; }
   .bar .seg { height:6px; margin-bottom:4px; background:var(--line); border-radius:3px; }
   .bar .seg-done { background:var(--ok); } .bar .seg-run { background:var(--run); } .bar .seg-err { background:var(--err); } .bar .seg-intr { background:#f0883e; }
   .bar .seg-name { text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } /* 1列の幅より長い名前は「…」にする */
