@@ -696,19 +696,26 @@ function rowsHeight(hs, cols){
   for (let i = 0; i < hs.length; i += cols) h += Math.max(...hs.slice(i, i + cols)) + (i ? SZ.gap : 0);
   return h;
 }
+// 枠を、上の空いている所へ詰めて並べる。boxes は [{ w, h }]、W は並べる幅。xs を渡すと、左右の位置はそれに従い、上下だけを決める
+function packBoxes(boxes, W, xs){
+  const out = [];
+  const topAt = (x, w) => Math.max(0, ...out.filter((p) => x < p.x + p.w + SZ.gap && p.x < x + w + SZ.gap).map((p) => p.y + p.h + SZ.gap));
+  boxes.forEach(({ w, h }, i) => {
+    let x = 0;
+    if (xs) x = xs[i];
+    else for (const c of out.map((p) => p.x + p.w + SZ.gap).sort((a, b) => a - b)) if (c + w <= W && topAt(c, w) < topAt(x, w)) x = c;
+    out.push({ x, y: topAt(x, w), w, h });
+  });
+  return { xs: out.map((p) => p.x), ys: out.map((p) => p.y), height: Math.max(0, ...out.map((p) => p.y + p.h)) };
+}
+const goalsHeight = (goals, n) => packBoxes(goals.map((x) => ({ w: SZ.goal, h: goalHeight(x) })), spanW(n, SZ.goal)).height;
 const goalHeight = (x) => SZ.goalHead + x.tiles.length * (SZ.tileH + SZ.tileGap) + (x.hidden ? SZ.goalMore : 0);
 function mgrHeight(v, cols){
   const n = mgrCols(v, cols);
-  return SZ.mgrHead + SZ.mgrPadH + rowsHeight(v.goals.map(goalHeight), n) + (v.done.length ? SZ.doneRow : 0);
+  return SZ.mgrHead + SZ.mgrPadH + goalsHeight(v.goals, n) + (v.done.length ? SZ.doneRow : 0);
 }
 function mgrsHeight(mgrs, cols){
-  let total = 0, rowH = 0, used = 0;
-  for (const v of mgrs) {
-    const n = mgrCols(v, cols);
-    if (used && used + n > cols) { total += rowH + SZ.gap; rowH = 0; used = 0; }
-    used += n; rowH = Math.max(rowH, mgrHeight(v, cols));
-  }
-  return total + rowH;
+  return packBoxes(mgrs.map((v) => ({ w: spanW(mgrCols(v, cols), SZ.goal) + SZ.mgrPad, h: mgrHeight(v, cols) })), mgrsWidth(cols, mgrs.length)).height;
 }
 const looseHeight = (loose, cols) => rowsHeight(loose.tiles.map(() => SZ.tileH), cols) + (loose.hidden ? SZ.goalMore : 0);
 // 左（マネージャー）と右（バラ）に分ける枚数。許される分け方のうち、高さの差が一番小さいもの
@@ -771,6 +778,22 @@ function listHtml(view, layout){
   if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
   return '<div class="list' + (layout.isTwo ? ' two' : '') + '">' + left + right + '</div>';
 }
+// 描いた枠を詰めて並べる。左右の位置は、開いても動かないよう、たたんだ状態（folded）の見積もりの高さから決め、上下は実際の高さで決める
+function packFrames(view, folded, cols){
+  const place = (box, hs) => {
+    const els = [...box.children], sizes = els.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight })), W = box.clientWidth;
+    const { xs } = packBoxes(sizes.map(({ w }, i) => ({ w, h: hs[i] })), W), { ys, height } = packBoxes(sizes, W, xs);
+    els.forEach((el, i) => { el.style.cssText += ';position:absolute;left:' + xs[i] + 'px;top:' + ys[i] + 'px;width:' + sizes[i].w + 'px'; });
+    box.style.cssText += ';display:block;position:relative;height:' + height + 'px';
+  };
+  const mgrs = document.querySelector('#app .mgrs'); if (!mgrs || !mgrs.clientWidth) return;
+  // 中のゴールの枠を先に並べる（マネージャーの枠の高さが決まるため）
+  [...mgrs.querySelectorAll('.mgr')].forEach((el, i) => {
+    const lists = [view.mgrs[i].goals.length ? folded.mgrs[i].goals : null, view.mgrs[i].isDoneOpen ? folded.mgrs[i].done : null].filter(Boolean);
+    [...el.querySelectorAll('.goals')].forEach((box, k) => place(box, lists[k].map(goalHeight)));
+  });
+  place(mgrs, folded.mgrs.map((v) => mgrHeight(v, cols)));
+}
 // フォーカスしている要素を、描き直した後に探し直すためのキー。枠（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 function listFocusKey(el){
@@ -785,8 +808,9 @@ function renderList(focusTo){
   const fa = document.activeElement, focused = focusTo ?? (fa && (app.contains(fa) || filters.contains(fa)) ? listFocusKey(fa) : null);
   filters.innerHTML = FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + listData.counts[key] + '</button>').join('');
   listKeys = { goal: [], mgr: [] };
-  const view = listView(listData);
-  app.innerHTML = listHtml(view, listLayout(window.innerWidth, listView(listData, true)));
+  const view = listView(listData), folded = listView(listData, true), layout = listLayout(window.innerWidth, folded);
+  app.innerHTML = listHtml(view, layout);
+  packFrames(view, folded, layout.left);
   window.scrollTo(0, winY);
   if (focused) { const el = [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === focused); if (el) el.focus({ preventScroll: true }); }
 }

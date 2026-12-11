@@ -1,4 +1,4 @@
-  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#e6e9ef; --dim:#8b93a3; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --acc:#7cc4e8; }
+  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#f3f5f8; --dim:#b3bac6; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --acc:#7cc4e8; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif; }
   header { position:sticky; top:0; z-index:5; background:var(--bg); padding:14px 24px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; }
@@ -174,7 +174,7 @@
   .lh { display:flex; align-items:center; gap:6px; text-transform:none; }
   .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
   .mgrs { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
-  .mgr { max-width:100%; border:1px solid rgba(233,245,238,.22); border-radius:10px; padding:10px; }
+  .mgr { max-width:100%; background:rgba(233,245,238,.12); border:1px solid rgba(233,245,238,.22); border-radius:10px; padding:10px; }
   .mh { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:6px; margin-bottom:10px; overflow-wrap:anywhere; }
   .mh .ic { align-self:center; color:var(--dim); }
   .goals { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(222px, 100%), 222px)); align-items:start; gap:12px; }

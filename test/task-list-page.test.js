@@ -734,6 +734,24 @@ test('横に 5枚入る幅では、左右の高さがなるべくそろうよう
   assert.deepEqual(plain(listLayout(64 + 1000 + 48, layoutView([], 8))), { isTwo: false, left: 0, right: 5 });
 });
 
+test('枠は、上の空いている所へ詰めて並べる。左右の位置を渡すと、高さが変わっても左右は動かず、重ならない', async (t) => {
+  const { w } = await standardWorld(t);
+  const { packBoxes } = (await openList(w)).ctx;
+  const box = (w, h) => ({ w, h });
+  // 幅 324 に 100 の枠が横に 3枚（隙間 12）。4枚目は次の行ではなく、一番低い 2枚目の下に入る
+  const four = [box(100, 300), box(100, 50), box(100, 200), box(100, 80)];
+  const packed = plain(packBoxes(four, 324));
+  assert.deepEqual(packed, { xs: [0, 112, 224, 112], ys: [0, 0, 0, 62], height: 300 });
+  // 幅の違う枠: 2枚分の枠は、下にある枠のうち低いほうではなく、高いほうの下に入る
+  assert.deepEqual(plain(packBoxes([box(100, 50), box(100, 90), box(212, 40)], 212)), { xs: [0, 112, 0], ys: [0, 0, 102], height: 142 });
+  // 2枚目を開いて高くなっても、4枚目は 2枚目の下のまま
+  four[1] = box(100, 400);
+  assert.deepEqual(plain(packBoxes(four, 324, packed.xs)), { xs: packed.xs, ys: [0, 0, 0, 412], height: 492 });
+  assert.deepEqual(plain(packBoxes([], 324)), { xs: [], ys: [], height: 0 });
+  // 幅より広い枠は左端に置く
+  assert.deepEqual(plain(packBoxes([box(400, 10), box(400, 10)], 324)).xs, [0, 0]);
+});
+
 test('たたんだタイルの数は、カラムの幅に影響しない', async (t) => {
   const { w } = await standardWorld(t);
   const { splitColumns } = (await openList(w)).ctx;
