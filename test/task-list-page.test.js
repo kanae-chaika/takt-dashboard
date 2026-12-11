@@ -525,6 +525,46 @@ test('「すべて表示」「ほか N件を表示」「終了したゴール N�
   }
 });
 
+// 大きさを返す要素にして、枠が置かれる位置まで見る。高さはタイルの数から決める
+function withSizes(page) {
+  const proto = Object.getPrototypeOf(page.app);
+  const num = (v) => Number(v.slice(0, -2));
+  const widthOf = (el) => el.classList.contains('mgr') ? num(/width:(\d+px)/.exec(el.getAttribute('style'))[1]) : 222;
+  Object.defineProperties(proto, {
+    offsetWidth: { configurable: true, get() { return widthOf(this); } },
+    offsetHeight: { configurable: true, get() { return this.classList.contains('mgr') ? 60 + this.querySelectorAll('.goals').reduce((n, g) => n + num(/height:(\d+px)/.exec(g.style.cssText)[1]), 0) : 100 + this.querySelectorAll('.tile').length * 114; } },
+  });
+  const wide = (el) => { el.clientWidth = el.classList.contains('goals') ? 222 * 2 + 12 : 800; };
+  page.ctx.innerWidth = 1600;
+  const orig = page.ctx.packFrames;
+  page.ctx.packFrames = (...a) => { page.app.querySelectorAll('.mgrs').forEach(wide); page.app.querySelectorAll('.goals').forEach(wide); orig(...a); };
+  return { at: (el) => { const [, left, top] = /left:([\d.]+)px;top:([\d.]+)px/.exec(el.style.cssText); return { left: Number(left), top: Number(top) }; }, restore: () => { delete proto.offsetWidth; delete proto.offsetHeight; } };
+}
+
+test('枠を詰めて並べる: たたみを開いても枠の左右の位置は変わらず、下の枠だけが下がる。「終了したゴール」の枠も並ぶ', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  ['1', '2', '3'].forEach((n, i) => foldedGoal(w, repo, uuid(n), 'g' + n, { objective: 'ゴール' + n, createdAt: day(9 - i) }));
+  w.goal(repo, uuid('9'), { objective: '終わったゴール', status: 'completed' });
+  await w.start();
+  const page = await openList(w);
+  const { at, restore } = withSizes(page);
+  t.after(restore);
+  filterButton(page, '完了').click();
+  const pos = (n) => at(goalFrame(page.app, 'ゴール' + n));
+  const before = ['1', '2', '3'].map(pos);
+  assert.deepEqual(before.map((p) => p.left), [0, 234, 0]);
+  assert.equal(before[0].top, 0);
+  assert.ok(before[2].top > 0, '3つ目は 1つ目の下');
+  press(goalFrame(page.app, 'ゴール1'), 'ほか 1件を表示');
+  const after = ['1', '2', '3'].map(pos);
+  assert.deepEqual(after.map((p) => p.left), before.map((p) => p.left));
+  assert.equal(after[2].top, before[2].top + 114);
+  filterButton(page, 'すべて').click();
+  press(page.app, '終了したゴール 1件');
+  assert.deepEqual(at(goalFrame(page.app, '終わったゴール')), { left: 0, top: 0 });
+});
+
 // ---------- 絞り込みを変えたとき ----------
 
 test('「すべて表示（ほか N件）」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る（どちらの向きでも。同じ絞り込みを押し直しても閉じない）', async (t) => {

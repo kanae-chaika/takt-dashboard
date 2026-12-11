@@ -665,12 +665,12 @@ function demoizeList(d){
   return d;
 }
 
-// たたんだ後に出すタイルと、たたんだ数（canClose は、開いていて、閉じるとたたまれるタイルがあるか）。終わったものは新しい limit 件（並びはサーバーの順のまま＝失敗・中断が完了より上）。古い run は必ずたたむ
+// たたんだ後に出すタイルと、たたんだ数（isClosable は、開いていて、閉じるとたたまれるタイルがあるか）。終わったものは新しい limit 件（並びはサーバーの順のまま＝失敗・中断が完了より上）。古い run は必ずたたむ
 function foldTiles(tiles, limit, isOpen){
   const newest = new Set(tiles.filter((x) => !x.isOldRun && isDone(x)).sort((a, b) => (startMs(b.startTime) || 0) - (startMs(a.startTime) || 0)).slice(0, limit));
   const out = tiles.filter((x) => !x.isOldRun && (!isDone(x) || newest.has(x)));
   const hidden = tiles.length - out.length;
-  return isOpen ? { tiles, hidden: 0, canClose: hidden > 0 } : { tiles: out, hidden, canClose: false };
+  return isOpen ? { tiles, hidden: 0, isClosable: hidden > 0 } : { tiles: out, hidden, isClosable: false };
 }
 // 絞り込みとたたみを済ませた、画面に出すもの。絞り込み中は、該当するタイルが無い枠を出さない。
 // isFolded なら、開いたたたみも閉じたものとして作る（カラムの幅は、開いても変わらないよう、たたんだ状態から決める）
@@ -756,13 +756,13 @@ function tileHtml(x, isLoose){
   const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TILE_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + tileSub(x, isLoose) + '</span>';
   return x.runDir ? '<a href="' + escA(runHref(x.runDir)) + '"' + attrs + '>' + body + '</a>' : '<div' + attrs + '>' + body + '</div>';
 }
-function goalHtml({ g, tiles, hidden, canClose }){
+function goalHtml({ g, tiles, hidden, isClosable }){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
   const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
   return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" title="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
-    + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (canClose ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
+    + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
 function mgrHtml(v, cols){
   const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
@@ -774,7 +774,7 @@ function mgrHtml(v, cols){
 function listHtml(view, layout){
   const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '><h2 class="lh">' + ICON_MGRS + 'マネージャーのタスク</h2><div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
   const right = hasLoose(view) ? '<div class="lcol"><h2 class="lh">' + ICON_LOOSE + 'バラのタスク</h2><div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
-    + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.canClose ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
+    + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.isClosable ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
   if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
   return '<div class="list' + (layout.isTwo ? ' two' : '') + '">' + left + right + '</div>';
 }
