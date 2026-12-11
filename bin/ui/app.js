@@ -486,8 +486,9 @@ function selectRun(v){
   }
   if (v) isRunMissing = false;
   selectedRun = v; lastRaw = null; history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); tick(); }
+const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
 function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
-function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' ')); const info = [startAt(r.startTime), r.step].filter(Boolean).join(' '); return mark + (r.label || r.slug.replace(/^\d{8}-\d{6}-/,'')) + (info ? '  (' + info + ')' : ''); }
+function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' ')); const info = [startAt(r.startTime), r.step].filter(Boolean).join(' '); return mark + (r.label || slugTitle(r.slug)) + (info ? '  (' + info + ')' : ''); }
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
 // lastRaw を捨てるのは、復旧後の応答が失敗前と同じでも描き直して、このエラー表示を消すため
 function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = '<span class="err">サーバーから取得できません</span>'; }
@@ -548,7 +549,7 @@ async function tick(){
   document.getElementById('app').innerHTML = `
     <section class="c2 toprow" style="height:${TL_H}px">
       <h2>タスク</h2>
-      <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : m.runSlug.replace(/^\d{8}-\d{6}-/,''))}</div>
+      <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : slugTitle(m.runSlug))}</div>
       <div class="row"><span class="k">リポジトリ</span><span>${extLink(st.repoUrl, st.repo)}</span></div>
       ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
@@ -595,4 +596,209 @@ function restoreScroll(keep, winY){
   }
   window.scrollTo(0, winY);
 }
-tick(); setInterval(tick, 2000);
+
+// ---------- タスクの一覧 ----------
+// / のページ。?run= があるときと <run_dir> 固定で起動したとき（data-fixed-run はサーバーが付ける）は run の詳細を開く。開いている間は変わらないので 1回だけ決める
+const isListPage = !selectedRun && !document.getElementById('app').hasAttribute('data-fixed-run');
+// 2秒ごとの再描画で #app は作り直されるので、絞り込みと開いた状態はここに持つ。枠の並びは入れ替わるので、位置ではなくキー（goalKey・mgrKey）で覚える
+let listData = null, listFilter = 'all', isLooseOpen = false;
+const openGoals = new Set(), openMgrs = new Set();
+// 描いた枠のキー。属性には添字だけを書く（キーはリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
+let listKeys = { goal: [], mgr: [] };
+const goalKey = (g) => g.repoDir + '\n' + g.goalId, mgrKey = (m) => m.kind + '\n' + m.key;
+const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
+const TILE_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
+const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
+const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
+const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20; // 終わったタスクを最初に出す数
+const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
+const ICON_MGR = iconSvg('<circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c0-3 2.4-4.7 5.5-4.7s5.5 1.7 5.5 4.7"/>');
+const ICON_MGRS = iconSvg('<circle cx="6" cy="5.2" r="2.5"/><path d="M1.2 13.5c0-2.7 2-4.2 4.8-4.2s4.8 1.5 4.8 4.2M10.5 2.9a2.5 2.5 0 0 1 0 4.6M12.2 9.7c1.7.6 2.6 1.9 2.6 3.8"/>');
+const ICON_LOOSE = iconSvg('<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>');
+const isDone = (x) => x.group === 'failed' || x.group === 'completed';
+const minutes = (ms) => ms >= 0 ? Math.floor(ms / 60000) + '分' : '';
+
+// ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、タイルを run へのリンクにしない
+function demoizeList(d){
+  const repos = new Map(); let taskNo = 0, goalNo = 0;
+  const repoName = (r) => { if (!repos.has(r)) repos.set(r, 'my-repo' + (repos.size ? '-' + (repos.size + 1) : '')); return repos.get(r); };
+  const demoTile = (x) => Object.assign(x, { repo: repoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
+  d.managers.forEach((m, i) => {
+    m.name = m.kind === 'repo' ? repoName(m.name) : 'サンプルのワークスペース ' + (i + 1);
+    for (const g of m.goals) {
+      const n = ++goalNo;
+      Object.assign(g, { repo: repoName(g.repo), objective: 'サンプルの目的 ' + n, pullRequest: g.pullRequest ? { number: 123 + n, url: g.pullRequest.url ? DEMO_REPO_URL + '/pull/' + (123 + n) : null } : null });
+      g.tasks.forEach(demoTile);
+    }
+  });
+  d.loose.forEach(demoTile);
+  return d;
+}
+
+// たたんだ後に出すタイルと、たたんだ数。終わったものは新しい limit 件（並びはサーバーの順のまま＝失敗・中断が完了より上）。古い run は必ずたたむ
+function foldTiles(tiles, limit, isOpen){
+  if (isOpen) return { tiles, hidden: 0 };
+  const newest = new Set(tiles.filter((x) => !x.isOldRun && isDone(x)).sort((a, b) => (startMs(b.startTime) || 0) - (startMs(a.startTime) || 0)).slice(0, limit));
+  const out = tiles.filter((x) => !x.isOldRun && (!isDone(x) || newest.has(x)));
+  return { tiles: out, hidden: tiles.length - out.length };
+}
+// 絞り込みとたたみを済ませた、画面に出すもの。絞り込み中は、該当するタイルが無い枠を出さない
+function listView(d){
+  const pick = (tiles) => listFilter === 'all' ? tiles : tiles.filter((x) => x.group === listFilter);
+  const mgrs = [];
+  for (const m of d.managers) {
+    const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, openGoals.has(goalKey(g))) }));
+    if (!goals.length) continue;
+    mgrs.push({ m, goals: goals.filter(({ g }) => g.status !== 'completed'), done: goals.filter(({ g }) => g.status === 'completed'), isDoneOpen: openMgrs.has(mgrKey(m)) });
+  }
+  return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, isLooseOpen) };
+}
+
+// カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
+const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
+const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
+const shownGoals = (v) => [...v.goals, ...(v.isDoneOpen ? v.done : [])];
+const mgrCols = (v, cols) => Math.max(1, Math.min(cols, Math.max(v.goals.length, v.isDoneOpen ? v.done.length : 0))); // マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか
+const mgrsWidth = (cols, mgrCount) => spanW(cols, SZ.goal) + SZ.mgrPad * Math.min(cols, mgrCount); // マネージャーの枠の線と余白は枚数に入れず、そのぶん広げる
+// 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
+function rowsHeight(hs, cols){
+  let h = 0;
+  for (let i = 0; i < hs.length; i += cols) h += Math.max(...hs.slice(i, i + cols)) + (i ? SZ.gap : 0);
+  return h;
+}
+const goalHeight = (x) => SZ.goalHead + x.tiles.length * (SZ.tileH + SZ.tileGap) + (x.hidden ? SZ.goalMore : 0);
+function mgrHeight(v, cols){
+  const n = mgrCols(v, cols);
+  return SZ.mgrHead + SZ.mgrPadH + rowsHeight(v.goals.map(goalHeight), n) + (v.done.length ? SZ.doneRow : 0) + (v.isDoneOpen ? rowsHeight(v.done.map(goalHeight), n) : 0);
+}
+function mgrsHeight(mgrs, cols){
+  let total = 0, rowH = 0, used = 0;
+  for (const v of mgrs) {
+    const n = mgrCols(v, cols);
+    if (used && used + n > cols) { total += rowH + SZ.gap; rowH = 0; used = 0; }
+    used += n; rowH = Math.max(rowH, mgrHeight(v, cols));
+  }
+  return total + rowH;
+}
+const looseHeight = (loose, cols) => rowsHeight(loose.tiles.map(() => SZ.tileH), cols) + (loose.hidden ? SZ.goalMore : 0);
+// 左（マネージャー）と右（バラ）に分ける枚数。許される分け方のうち、高さの差が一番小さいもの
+const maxLeft = (view) => Math.max(1, view.mgrs.reduce((n, v) => n + shownGoals(v).length, 0));
+function splitColumns(count, view){
+  let best = 1, bestDiff = Infinity;
+  for (let left = 1; left <= Math.min(count - 1, maxLeft(view)); left++) {
+    const diff = Math.abs(mgrsHeight(view.mgrs, left) - looseHeight(view.loose, count - left));
+    if (diff < bestDiff) { best = left; bestDiff = diff; }
+  }
+  return { left: best, right: count - best };
+}
+const hasLoose = (view) => view.loose.tiles.length + view.loose.hidden > 0;
+// 画面の幅から、左右の枚数を決める。isTwo は 2カラムかどうか（片方が 0件・横に 2枚しか入らないときは 1カラム）
+function listLayout(width, view){
+  const room = width - SZ.scrollbar - SZ.colPad;
+  const fit = (widthOf) => { let n = 1; while (n < 100 && widthOf(n + 1) <= room) n++; return n; };
+  const mgrFit = fit((n) => mgrsWidth(n, view.mgrs.length)), looseFit = fit((n) => spanW(n, SZ.tile));
+  if (!view.mgrs.length) return { isTwo: false, left: 0, right: looseFit };
+  if (!hasLoose(view)) return { isTwo: false, left: mgrFit, right: 0 };
+  // ゴールの枠はタイルより広いので、左に一番多く割り当てても入る枚数にする
+  const both = fit((n) => { const left = Math.min(n - 1, maxLeft(view)); return mgrsWidth(left, view.mgrs.length) + SZ.colPad + SZ.divider + spanW(n - left, SZ.tile); });
+  return both <= 2 ? { isTwo: false, left: mgrFit, right: looseFit } : { isTwo: true, ...splitColumns(both, view) };
+}
+
+const runHref = (runDir) => '/?run=' + encodeURIComponent(runDir);
+const elapsedText = (x) => minutes(Date.now() - startMs(x.startTime)) + '経過';
+function tileSub(x, isLoose){
+  const parts = isLoose ? [esc(x.repo)] : [];
+  if (x.group === 'pending') parts.push(startAt(x.createdAt) ? startAt(x.createdAt) + ' に追加' : '');
+  else if (x.group === 'running') parts.push(esc(x.step), startAt(x.startTime) ? '<span class="lelapsed" data-start="' + escA(x.startTime) + '">' + elapsedText(x) + '</span>' : '');
+  else parts.push(startAt(x.startTime), minutes(startMs(x.updatedAt) - startMs(x.startTime)));
+  return parts.filter(Boolean).join(' · ');
+}
+function tileHtml(x, isLoose){
+  const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug);
+  const attrs = ' class="tile t-' + escA(x.group) + '" title="' + escA(label) + '"';
+  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TILE_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + tileSub(x, isLoose) + '</span>';
+  return x.runDir ? '<a href="' + escA(runHref(x.runDir)) + '"' + attrs + '>' + body + '</a>' : '<div' + attrs + '>' + body + '</div>';
+}
+function goalHtml({ g, tiles, hidden }){
+  const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
+  const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
+  const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
+  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" title="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+    + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
+    + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + '</div>';
+}
+function mgrHtml(v, cols){
+  const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
+  const counts = Object.entries(GOAL_STATUS).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
+  const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
+  return '<div class="mgr" style="width:' + (spanW(n, SZ.goal) + SZ.mgrPad) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(v.goals)
+    + (v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="' + v.isDoneOpen + '">終了したゴール ' + v.done.length + '件</button>' : '') + (v.isDoneOpen ? grid(v.done) : '') + '</div>';
+}
+function listHtml(view, layout){
+  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '><h2 class="lh">' + ICON_MGRS + 'マネージャーのタスク</h2><div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
+  const right = hasLoose(view) ? '<div class="lcol"><h2 class="lh">' + ICON_LOOSE + 'バラのタスク</h2><div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
+    + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + '</div>' : '';
+  if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
+  return '<div class="list' + (layout.isTwo ? ' two' : '') + '">' + left + right + '</div>';
+}
+// フォーカスしている要素を、描き直した後に探し直すためのキー。枠（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
+const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
+function listFocusKey(el){
+  if (el.dataset.filter) return 'filter ' + el.dataset.filter;
+  if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
+  if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
+  return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
+}
+// focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
+function renderList(focusTo){
+  const app = document.getElementById('app'), filters = document.getElementById('filters'), winY = window.scrollY;
+  const fa = document.activeElement, focused = focusTo ?? (fa && (app.contains(fa) || filters.contains(fa)) ? listFocusKey(fa) : null);
+  filters.innerHTML = FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + listData.counts[key] + '</button>').join('');
+  listKeys = { goal: [], mgr: [] };
+  const view = listView(listData);
+  app.innerHTML = listHtml(view, listLayout(window.innerWidth, view));
+  window.scrollTo(0, winY);
+  if (focused) { const el = [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === focused); if (el) el.focus({ preventScroll: true }); }
+}
+// 取得の順序の守り方・失敗の表示は tick() と同じ
+async function tickTasks(){
+  const seq = ++tickSeq;
+  let raw, parsed;
+  try {
+    const res = await fetch('/api/tasks');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    raw = await res.text();
+    if (raw !== lastRaw) parsed = JSON.parse(raw);
+  } catch { if (seq > shownSeq) { shownSeq = seq; showStateError(); } return; }
+  if (seq < shownSeq) return;
+  shownSeq = seq;
+  // 応答に時刻を入れると毎回違う応答になって描き直すことになるので、取得できた時刻を画面側で出す
+  document.getElementById('upd').textContent = '最終更新 ' + jst(Date.now());
+  if (raw === lastRaw) {
+    for (const el of document.querySelectorAll('.lelapsed')) el.textContent = elapsedText({ startTime: el.dataset.start });
+    return;
+  }
+  lastRaw = raw;
+  listData = DEMO ? demoizeList(parsed) : parsed;
+  renderList();
+}
+function startListPage(){
+  document.body.classList.add('list-page');
+  document.getElementById('runsel').hidden = true;
+  document.getElementById('filters').hidden = false;
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button[data-filter], button[data-open]'); if (!b || !listData) return;
+    const { filter, open } = b.dataset, key = listKeys[open]?.[Number(b.dataset.i)];
+    // 「ほか N件を表示」「すべて表示（ほか N件）」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いた枠へ移す
+    let focusTo;
+    if (filter) listFilter = filter;
+    else if (open === 'goal') { openGoals.add(key); focusTo = frameFocusKey('goal', key); }
+    else if (open === 'mgr') { if (!openMgrs.delete(key)) openMgrs.add(key); }
+    else { isLooseOpen = true; focusTo = frameFocusKey('loose', ''); }
+    renderList(focusTo);
+  });
+  window.addEventListener('resize', () => { if (listData) renderList(); });
+}
+if (isListPage) startListPage();
+const poll = isListPage ? tickTasks : tick;
+poll(); setInterval(poll, 2000);

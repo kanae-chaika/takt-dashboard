@@ -1,4 +1,4 @@
-// テスト共通: bin/takt-dashboard を子プロセスで起動・停止する。
+// テスト共通: bin/takt-dashboard を子プロセスで起動・停止する。条件が成り立つまで待つ waitFor も持つ。
 // --port 0 で起動し、OS が選んだポートを起動メッセージから読む（空きポートを先に調べてから渡すと、その間に別のプロセスに取られることがある）
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -55,4 +55,15 @@ export async function stopDashboard(d) {
   if (!d) return;
   if (d.proc.exitCode === null && d.proc.signalCode === null) d.proc.kill('SIGTERM');
   await d.exited;
+}
+
+// 待つ上限。条件が満たされた時点で抜けるので、通るテストの所要時間は変わらない。
+// 1.5 秒だと GitHub Actions の windows-latest で最初の描画が間に合わず落ちることがあった（1.9 秒かかった回がある）
+const WAIT_TIMEOUT_MS = 10000;
+export async function waitFor(cond, what, ms = WAIT_TIMEOUT_MS) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error(what + ' を待ったがタイムアウト');
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }

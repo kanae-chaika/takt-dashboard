@@ -1,0 +1,334 @@
+// 実行: node --test test/task-list-api.test.js
+// タスクの一覧の応答（/api/tasks。Issue #57）: マネージャー → ゴール → タスクの入れ子、マネージャーの分け方（ワークスペースごと・リポジトリごと）、
+// ゴールのタスクとバラのタスクの分け方、状態ごとの件数、並び順、やり直したタスクの古い run、全件を返すこと、読むだけで書き込まないこと。
+// goal.json・workspace.json が無い・読めない・形が違うとき、goal_id の項目が無い tasks.yaml のときも落ちないこと。
+// テストごとに一時ディレクトリへ takt のファイルを置き、bin/takt-dashboard を子プロセスで起動して確認する（task-list-world.js）
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createWorld, deadPid } from './task-list-world.js';
+
+const uuid = (c) => `${c.repeat(8)}-${c.repeat(4)}-4${c.repeat(3)}-8${c.repeat(3)}-${c.repeat(12)}`;
+const day = (d, time = '00:00:00') => `2026-12-${String(d).padStart(2, '0')}T${time}.000Z`;
+
+async function getTasks(w) {
+  const res = await fetch(w.server.base + '/api/tasks');
+  const text = await res.text();
+  assert.equal(res.status, 200, '/api/tasks が 200 を返さない: ' + text);
+  return JSON.parse(text);
+}
+const goalsOf = (body) => body.managers.flatMap((m) => m.goals);
+const allTiles = (body) => [...goalsOf(body).flatMap((g) => g.tasks), ...body.loose];
+const labels = (tiles) => tiles.map((x) => x.label);
+const findGoal = (body, goalId) => { const hits = goalsOf(body).filter((g) => g.goalId === goalId); assert.equal(hits.length, 1, 'goalId ' + goalId + ' のゴールが 1つでない'); return hits[0]; };
+
+// ---------- 入れ子 ----------
+
+test('/api/tasks は、マネージャー → ゴール → タスクの入れ子（managers[].goals[].tasks[]）とバラのタスク（loose[]）を JSON で返し、各ゴールに goalId とリポジトリの絶対パス（repoDir）を入れる', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'));
+  w.pendingTask(alpha, { name: 'goal-task', goal_id: uuid('1') });
+  w.pendingTask(alpha, { name: 'loose-task' });
+  await w.start();
+  const res = await fetch(w.server.base + '/api/tasks');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^application\/json/);
+  const body = await res.json();
+  assert.equal(body.managers.length, 1);
+  assert.equal(body.managers[0].goals.length, 1);
+  const goal = body.managers[0].goals[0];
+  assert.equal(goal.goalId, uuid('1'));
+  assert.equal(goal.repoDir, alpha);
+  assert.ok(path.isAbsolute(goal.repoDir));
+  assert.deepEqual(labels(goal.tasks), ['goal-task']);
+  assert.deepEqual(labels(body.loose), ['loose-task']);
+});
+
+// ---------- マネージャーの分け方 ----------
+
+const WS_ID = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
+// alpha と beta は同じワークスペース、gamma はどのワークスペースにも入らない。どのリポジトリにもゴールが 1つある
+function workspaceWorld(t, workspaceValue) {
+  const w = createWorld(t);
+  const repos = { alpha: w.repo('alpha'), beta: w.repo('beta'), gamma: w.repo('gamma') };
+  w.goal(repos.alpha, uuid('1'));
+  w.goal(repos.beta, uuid('2'));
+  w.goal(repos.gamma, uuid('3'));
+  w.workspace(WS_ID, workspaceValue === undefined ? { id: WS_ID, name: 'alpha + beta', repositoryDirectories: [repos.alpha, repos.beta] } : workspaceValue(repos));
+  return { w, repos };
+}
+
+test('同じワークスペースに入る 2つのリポジトリのゴールは、ワークスペースの id をキー・name を名前にしたマネージャー 1つにまとまる', async (t) => {
+  const { w, repos } = workspaceWorld(t);
+  await w.start();
+  const body = await getTasks(w);
+  const ws = body.managers.filter((m) => m.key === WS_ID);
+  assert.equal(ws.length, 1);
+  assert.equal(ws[0].name, 'alpha + beta');
+  assert.deepEqual(ws[0].goals.map((g) => [g.goalId, g.repoDir]).sort(), [[uuid('1'), repos.alpha], [uuid('2'), repos.beta]]);
+  assert.equal(body.managers.some((m) => m.key === repos.alpha || m.key === repos.beta), false, 'ワークスペースのリポジトリが、リポジトリごとのマネージャーにもなっている');
+});
+
+test('どのワークスペースにも入らないリポジトリのゴールは、リポジトリの絶対パスをキー・リポジトリ名を名前にしたマネージャーになる', async (t) => {
+  const { w, repos } = workspaceWorld(t);
+  await w.start();
+  const body = await getTasks(w);
+  assert.equal(body.managers.length, 2);
+  const own = body.managers.filter((m) => m.key === repos.gamma);
+  assert.equal(own.length, 1);
+  assert.equal(own[0].name, 'gamma');
+  assert.deepEqual(own[0].goals.map((g) => g.goalId), [uuid('3')]);
+});
+
+const BROKEN_WORKSPACES = {
+  'workspace.json が無い': () => null,
+  'workspace.json が JSON でない': () => '{ "id": ',
+  'repositoryDirectories が配列でない': (repos) => ({ id: WS_ID, name: 'alpha + beta', repositoryDirectories: repos.alpha }),
+};
+for (const [name, value] of Object.entries(BROKEN_WORKSPACES)) {
+  test(`${name}ときは、落ちずに、リポジトリごとのマネージャーに分ける`, async (t) => {
+    const { w, repos } = workspaceWorld(t, value);
+    await w.start();
+    const body = await getTasks(w);
+    assert.deepEqual(body.managers.map((m) => [m.key, m.name]).sort(), [[repos.alpha, 'alpha'], [repos.beta, 'beta'], [repos.gamma, 'gamma']]);
+  });
+}
+
+// ---------- ゴールのタスクとバラのタスク ----------
+
+test('4スペース字下げの goal_id があるタスクは、そのゴールの tasks に入り、loose には入らない', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'));
+  w.taskBlock(alpha, `  - name: indented\n    goal_id: ${uuid('1')}\n    status: pending\n    created_at: ${day(1)}\n    started_at: null\n    completed_at: null\n    owner_pid: null`);
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(labels(findGoal(body, uuid('1')).tasks), ['indented']);
+  assert.deepEqual(body.loose, []);
+});
+
+test('goal_id が先頭キー（「  - 」の行）のタスクと、引用符付きの goal_id のタスクも、それぞれのゴールの tasks に入る', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('2'));
+  w.goal(alpha, uuid('3'));
+  w.taskBlock(alpha, `  - goal_id: ${uuid('2')}\n    name: first-key\n    status: pending\n    created_at: ${day(1)}\n    started_at: null\n    completed_at: null\n    owner_pid: null`);
+  w.taskBlock(alpha, `  - name: quoted\n    goal_id: "${uuid('3')}"\n    status: pending\n    created_at: ${day(1)}\n    started_at: null\n    completed_at: null\n    owner_pid: null`);
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(labels(findGoal(body, uuid('2')).tasks), ['first-key']);
+  assert.deepEqual(labels(findGoal(body, uuid('3')).tasks), ['quoted']);
+  assert.deepEqual(body.loose, []);
+});
+
+test('複数行の値（summary・content）の続きの行に書かれた goal_id は読まず、そのタスクはバラのタスクになる', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.taskBlock(alpha, `  - name: in-summary\n    status: pending\n    summary: |-\n      見出し\n      goal_id: ${uuid('4')}\n    created_at: ${day(1)}\n    started_at: null\n    completed_at: null\n    owner_pid: null`);
+  w.taskBlock(alpha, `  - name: in-content\n    status: pending\n    content: |\n      本文\n      goal_id: ${uuid('4')}\n    created_at: ${day(2)}\n    started_at: null\n    completed_at: null\n    owner_pid: null`);
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.managers, []);
+  assert.equal(body.loose.length, 2);
+});
+
+test('goal_id の項目が無い tasks.yaml（ゴールの無いバージョンの takt）では、managers は空で、すべてのタスクがバラのタスクになる', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.pendingTask(alpha, { name: 'waiting' });
+  w.startedTask(alpha, { name: 'done', runs: [{ slug: '20261201-000000-done' }] });
+  w.startedTask(alpha, { name: 'failed', status: 'failed', runs: [{ slug: '20261201-000000-failed', status: 'failed' }] });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.managers, []);
+  assert.deepEqual(labels(body.loose).sort(), ['done', 'failed', 'waiting']);
+});
+
+test('tasks.yaml にエントリが無い run（リポジトリで直接実行した run・takt ui の run）は、runDir を持つバラのタスクとして 1枚ずつ入る', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  const direct = w.run(alpha, '20261201-000000-direct');
+  const ui = w.uiRun('proj-1', alpha, '20261202-000000-from-ui', { task: '# UI から起動\n本文' });
+  const { runDirs: [queued] } = w.startedTask(alpha, { name: 'queued', runs: [{ slug: '20261203-000000-queued' }] });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.managers, []);
+  assert.deepEqual(body.loose.map((x) => x.runDir).sort(), [direct, ui, queued].sort());
+});
+
+// ---------- 壊れた goal.json・タスクの無いゴール ----------
+
+test('goal.json が無い・JSON でない・オブジェクトでないゴールでも落ちず、そのゴールのタスクは goalId だけ分かる（objective の無い）ゴールに入る', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  const broken = { 'no-file': uuid('5'), 'not-json': uuid('6'), 'array': uuid('7') };
+  w.goalFile(alpha, broken['not-json'], '{ "id": ');
+  w.goalFile(alpha, broken.array, '[]');
+  for (const [name, id] of Object.entries(broken)) w.pendingTask(alpha, { name, goal_id: id });
+  await w.start();
+  const body = await getTasks(w);
+  for (const [name, id] of Object.entries(broken)) {
+    const goal = findGoal(body, id);
+    assert.equal(goal.repoDir, alpha, name);
+    assert.ok(!goal.objective, name + ' に objective がある');
+    assert.deepEqual(labels(goal.tasks), [name]);
+  }
+  assert.deepEqual(body.loose, []);
+});
+
+test('タスクがまだ無いゴールも、tasks が空のゴールとして返す', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'), { objective: 'まだタスクが無い' });
+  await w.start();
+  const goal = findGoal(await getTasks(w), uuid('1'));
+  assert.equal(goal.objective, 'まだタスクが無い');
+  assert.deepEqual(goal.tasks, []);
+});
+
+// ---------- 並び順 ----------
+
+test('タイルは、待機中（追加が新しい順）→ 実行中 → 失敗・中断（pr_failed を含む）→ 完了（開始が新しい順）で並ぶ。ゴールの tasks もバラのタスクも同じ', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const G = uuid('1');
+  w.goal(repo, G);
+  // tasks.yaml の並びは、期待する順とも開始の順とも違う
+  w.startedTask(repo, { name: 'c-old', goal_id: G, runs: [{ slug: '20261208-000000-c-old', startTime: day(8) }] });
+  w.startedTask(repo, { name: 'f-failed', goal_id: G, status: 'failed', runs: [{ slug: '20261209-050000-f-failed', status: 'failed', startTime: day(9, '05:00:00') }] });
+  w.pendingTask(repo, { name: 'p-old', goal_id: G, created_at: day(10, '01:00:00') });
+  // 完了のうち開始が一番新しい。開始の時刻だけで並べると、失敗より前に来る
+  w.startedTask(repo, { name: 'c-new', goal_id: G, runs: [{ slug: '20261210-050000-c-new', startTime: day(10, '05:00:00') }] });
+  w.startedTask(repo, { name: 'running', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-030000-running', status: 'running', startTime: day(10, '03:00:00') }] });
+  w.pendingTask(repo, { name: 'p-new', goal_id: G, created_at: day(10, '02:00:00') });
+  // pr_failed は tasks.yaml にだけある状態（run の meta.json は completed）
+  w.startedTask(repo, { name: 'f-pr', goal_id: G, status: 'pr_failed', runs: [{ slug: '20261210-040000-f-pr', startTime: day(10, '04:00:00') }] });
+  w.startedTask(repo, { name: 'l-done', runs: [{ slug: '20261210-060000-l-done', startTime: day(10, '06:00:00') }] });
+  w.startedTask(repo, { name: 'l-failed', status: 'failed', runs: [{ slug: '20261201-000000-l-failed', status: 'failed', startTime: day(1) }] });
+  w.pendingTask(repo, { name: 'l-waiting' });
+  await w.start();
+  const body = await getTasks(w);
+  const tasks = findGoal(body, G).tasks;
+  assert.deepEqual(labels(tasks), ['p-new', 'p-old', 'running', 'f-pr', 'f-failed', 'c-new', 'c-old']);
+  assert.deepEqual(tasks.map((x) => x.status), ['pending', 'pending', 'running', 'pr_failed', 'failed', 'completed', 'completed']);
+  assert.deepEqual(labels(body.loose), ['l-waiting', 'l-failed', 'l-done']);
+});
+
+test('マネージャーは、実行中のタスクがあるものが先、その中では一番新しいゴールの createdAt が新しい順。ゴールも、実行中のタスクがあるものが先、その中では createdAt が新しい順', async (t) => {
+  const w = createWorld(t);
+  // 名前の順・見つかる順（r1, r2, r3）と、期待する順（r3, r1, r2）が違う
+  const r1 = w.repo('r1'), r2 = w.repo('r2'), r3 = w.repo('r3');
+  // r1: 古いゴール（id の順では先）と新しいゴール。マネージャーの順は新しいほう（12/08）で決まる
+  w.goal(r1, uuid('1'), { createdAt: day(1) });
+  w.goal(r1, uuid('2'), { createdAt: day(8) });
+  w.goal(r2, uuid('3'), { createdAt: day(5) });
+  // r3: 実行中のタスクがあるゴール（b）は、createdAt が一番古くても先頭
+  w.goal(r3, uuid('a'), { createdAt: day(9) });
+  w.goal(r3, uuid('b'), { createdAt: day(2) });
+  w.goal(r3, uuid('c'), { createdAt: day(3) });
+  w.startedTask(r3, { name: 'running', goal_id: uuid('b'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-running', status: 'running', startTime: day(10) }] });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.managers.map((m) => m.key), [r3, r1, r2]);
+  assert.deepEqual(body.managers[0].goals.map((g) => g.goalId), [uuid('b'), uuid('a'), uuid('c')]);
+  assert.deepEqual(body.managers[1].goals.map((g) => g.goalId), [uuid('2'), uuid('1')]);
+});
+
+// ---------- やり直したタスク ----------
+
+test('やり直したタスクは、run_slug の run の状態と runDir を持つタイルになり、同じ worktree の古い run は isOldRun のタイルとして同じゴールに入る（タスクの数には数えない）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const G = uuid('1');
+  w.goal(repo, G);
+  const { runDirs: [oldRun, newRun] } = w.startedTask(repo, { name: 'retried', goal_id: G, runs: [
+    { slug: '20261209-000000-retried', status: 'failed', startTime: day(9) },
+    { slug: '20261210-000000-retried', status: 'completed', startTime: day(10) },
+  ] });
+  await w.start();
+  const body = await getTasks(w);
+  const goal = findGoal(body, G);
+  const current = goal.tasks.filter((x) => x.runDir === newRun), old = goal.tasks.filter((x) => x.runDir === oldRun);
+  assert.equal(goal.tasks.length, 2);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].status, 'completed');
+  assert.ok(!current[0].isOldRun);
+  assert.equal(old.length, 1);
+  assert.equal(old[0].status, 'failed');
+  assert.equal(old[0].isOldRun, true);
+  assert.equal(goal.taskCount, 1);
+  assert.equal(goal.doneCount, 1);
+  assert.deepEqual(body.loose, []);
+});
+
+// ---------- 件数 ----------
+
+test('counts は、すべてのタイルの状態ごとの数。completed のゴールの中のタイルと古い run を含み、失敗には中断・exceeded・pr_failed・aborted を含む', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const dead = await deadPid();
+  const DONE = uuid('1'), OPEN = uuid('2');
+  // 画面ではたたまれる、completed のゴール: 完了 1
+  w.goal(repo, DONE, { status: 'completed' });
+  w.startedTask(repo, { name: 'in-done-goal', goal_id: DONE, runs: [{ slug: '20261201-000000-in-done-goal' }] });
+  // 進行中のゴール: 待機中 1・実行中 1・失敗 2（run が見つからない exceeded と、やり直したタスクの古い run）・完了 1
+  w.goal(repo, OPEN);
+  w.pendingTask(repo, { name: 'waiting', goal_id: OPEN });
+  w.startedTask(repo, { name: 'running', goal_id: OPEN, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-running', status: 'running' }] });
+  w.task(repo, { goal_id: OPEN, name: 'exceeded', status: 'exceeded', created_at: day(1), started_at: day(2), completed_at: day(2, '00:10:00'), owner_pid: 'null' });
+  w.startedTask(repo, { name: 'retried', goal_id: OPEN, runs: [{ slug: '20261209-000000-retried', status: 'failed' }, { slug: '20261210-000000-retried' }] });
+  // バラ: 失敗 3（pr_failed・aborted の run・owner_pid が終了済みで中断した run）・完了 2
+  w.startedTask(repo, { name: 'pr-failed', status: 'pr_failed', runs: [{ slug: '20261203-000000-pr-failed' }] });
+  w.run(repo, '20261204-000000-aborted', { status: 'aborted' });
+  w.startedTask(repo, { name: 'interrupted', status: 'running', owner_pid: dead, runs: [{ slug: '20261205-000000-interrupted', status: 'running' }] });
+  w.run(repo, '20261206-000000-direct');
+  w.startedTask(repo, { name: 'loose-done', runs: [{ slug: '20261207-000000-loose-done' }] });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.counts, { all: 11, pending: 1, running: 1, failed: 5, completed: 4 });
+  assert.equal(allTiles(body).length, 11);
+});
+
+// ---------- 全件 ----------
+
+test('run が 21件以上あっても、新しい 20件に絞らず、見つかったすべての run を返し、counts も全件から数える', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const runs = Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.loose.map((x) => x.runDir).sort(), [...runs].sort());
+  assert.equal(body.counts.all, 25);
+  assert.equal(body.counts.completed, 25);
+});
+
+// ---------- 読むだけ ----------
+
+test('/api/tasks は読むだけ: takt の設定ディレクトリ・リポジトリの .takt/・ダッシュボードのデータ置き場（routing/ の控え）のどこにもファイルを作らない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.workspace(WS_ID, { id: WS_ID, name: 'ws', repositoryDirectories: [repo] });
+  w.goal(repo, uuid('1'));
+  w.pendingTask(repo, { name: 'waiting', goal_id: uuid('1') });
+  w.startedTask(repo, { name: 'running', goal_id: uuid('1'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-running', status: 'running' }] });
+  w.run(repo, '20261201-000000-direct');
+  w.uiRun('proj-1', repo, '20261202-000000-from-ui');
+  await w.start();
+  const before = w.files();
+  const body = await getTasks(w);
+  await getTasks(w);
+  assert.equal(body.counts.all, 4); // run を読んだ応答であること（空の応答なら書き込まないのは当然なので）
+  assert.deepEqual(w.files(), before);
+  assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
+});
+
+test('待機中に戻したタスク（run_slug・worktree_path が残る）は、run の無い待機中のタイルになり、前の run は古い run として 1枚ずつ入る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const { runDirs } = w.startedTask(repo, { name: 'requeued', status: 'pending', runs: [{ slug: '20261201-000000-a', status: 'failed' }] });
+  await w.start();
+  const { loose } = await (await fetch(w.server.base + '/api/tasks')).json();
+  assert.deepEqual(loose.map((x) => [x.status, x.runDir, x.isOldRun]), [['pending', null, false], ['failed', runDirs[0], true]]);
+});

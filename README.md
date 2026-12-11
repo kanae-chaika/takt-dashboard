@@ -6,6 +6,8 @@ A local web dashboard for watching [TAKT](https://github.com/nrslib/takt) runs i
 It has no dependencies (Node.js standard library only).
 This is an unofficial tool and is not affiliated with the TAKT project.
 
+![Task list: the manager's tasks on the left, loose tasks on the right](docs/screenshot-task-list.png)
+
 ![A completed run: plan → write_tests → implement → parallel reviews → arbitration → final-gate](docs/screenshot-completed.png)
 
 ![A failed run: after two rounds of the review → arbitration → fix loop, it failed at the arbitration step](docs/screenshot-failed.png)
@@ -20,12 +22,17 @@ cd /path/to/your-repo            # 2. go to a repository where you use takt
 takt-dashboard                   # 3. start
 ```
 
-Open http://localhost:7331 in your browser to see that repository's runs. If there are no runs yet, it shows "takt の run が見つかりません" (no takt runs found). See "Usage" for options and settings.
+Open http://localhost:7331 in your browser to see that repository's tasks. If there are no tasks or runs yet, it shows "takt のタスクが見つかりません" (no takt tasks found). Click a tile to open that run's details. See "Usage" for options and settings.
 
 The UI text is Japanese only for now. This README quotes on-screen text as it appears and adds a translation.
 
 ## Features
 
+- **Task list**: `/` shows every task and run found, as tiles, including tasks that are still waiting. Click a tile to open the run's details (`/?run=<run_dir>`); click the logo in the header to return to the list.
+  - "マネージャーのタスク" (manager's tasks) on the left are the tasks that belong to takt goals, nested as manager → goal → task. There is one manager per takt workspace, or one per repository for repositories that are not in a workspace. "バラのタスク" (loose tasks) on the right are all other tasks and runs.
+  - Filter with "すべて" (all), "待機中" (waiting), "実行中" (running), "失敗" (failed) and "完了" (completed) in the header. "失敗" also includes interrupted runs and `exceeded`, `pr_failed` and `aborted`. The counts include folded items.
+  - When many tasks have finished, only the newest are shown (3 per goal, 20 loose tasks). The rest are folded under "ほか N件を表示" (show N more) or "すべて表示（ほか N件）" (show all, N more). Completed goals are folded under "終了したゴール N件" (N completed goals). Earlier runs of a retried task are folded too.
+  - When started with `<run_dir>`, the dashboard opens that run's details instead of the list.
 - **Timeline**: step starts and ends in time order. A parallel step is shown as a tree with one branch per child, listing the end times of execute / report / judge.
 - **Judge results**: the judge result of each step and child (`approved` / `needs_fix` / the name of the matched rule) is shown on its row. Click it to open the judge's reason (the `reason` of the structured output).
 - **Execution path**: a diagram of cards, ports and curves, similar to the execution path in the official Web UI. A parallel step is a frame with its children stacked inside; a retry shows two frames side by side.
@@ -133,7 +140,7 @@ The dashboard is read-only. Creating tasks and actions such as PRs and merges ar
 
 ## Caveats
 
-- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0** and **0.78.0**. Keeping up with future takt versions is not promised.
+- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0** and **0.78.0**. For the task list, the format of goals and workspaces was checked against the code of takt **0.79.0**, but not yet against real files or 0.79.0 run logs. Keeping up with future takt versions is not promised.
 - Run data lives in each worktree's `.takt/runs/`. Deleting a task in `takt list` removes its run from the dashboard too.
 - Local use only (it binds to `localhost` only). There is no authentication.
 - The UI is Japanese only. English is planned.
