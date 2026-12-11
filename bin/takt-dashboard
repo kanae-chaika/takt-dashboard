@@ -217,7 +217,8 @@ function parseYamlBlock(text) {
       if (!m) continue;
       const key = parseYamlScalar(m[1]);
       if (m[2] !== undefined && m[2] !== '') map[key] = parseYamlScalar(m[2]);
-      else map[key] = (i < lines.length && lines[i].indent > indent) ? node(lines[i].indent) : null;
+      // 配列はキーと同じ字下げの「- 」でも書ける（YAML では字下げを省いてよく、takt もそのまま読む）
+      else map[key] = (i < lines.length && (lines[i].indent > indent || (lines[i].indent === indent && /^-(\s|$)/.test(lines[i].body)))) ? node(lines[i].indent) : null;
       while (i < lines.length && lines[i].indent > indent) i++; // 読めなかった深い行（複数行のフロー形式など）は飛ばし、兄弟のキーを読み続ける
     }
     return map;
@@ -346,6 +347,16 @@ function stepTagsFor(runDir, routing, workflow, root) {
   saveRouting(runDir, routing);
   return tags;
 }
+// タスク欄のバーの区切り（stepSegmentsIn）も run 開始時点のものを使う。初めて読んだ区切りを控えの stepSegments に書き足し、以後はそれを使う。
+// 区切りを作れない（yaml が無い・steps: が無い）ときは保存せず null（バーを出さない）
+function stepSegmentsFor(runDir, routing, workflow, root) {
+  if (Array.isArray(routing.stepSegments)) return routing.stepSegments;
+  const segs = stepSegmentsIn(workflow, root);
+  if (!segs) return null;
+  routing.stepSegments = segs;
+  saveRouting(runDir, routing);
+  return segs;
+}
 
 // ---------- タイムライン ----------
 function readEvents(runDir) {
@@ -383,8 +394,7 @@ function readUsageEvents(runDir) {
   return out.sort((a, b) => a.at - b.at);
 }
 // stepTagsOf はワークフロー名から { step 名: [tag, …] }（yaml が無ければ null）を返す関数
-function timeline(runDir, routing, meta, stepTagsOf) {
-  const events = readEvents(runDir);
+function timeline(runDir, events, routing, meta, stepTagsOf) {
   const started = new Set();
   const rows = [];
   const windows = {}; // step#iter → { start, end }（execute〜judge の時間帯）
@@ -602,6 +612,42 @@ function timeline(runDir, routing, meta, stepTagsOf) {
   }
   return { rows, lastOutput, unmatched, judges };
 }
+// タスク欄のバーの区切りごとの状態と、いまの step。segs は stepSegmentsFor の結果（null ならバーを出さない）。
+// いまの step は step_start の stack から取る（takt 0.79.0。入れ子のワークフローでは meta.currentStep に最上位の step が入るため）。
+// stack が 1つ目の step を置き換えた区切りなら 2つ目の step と組で、そうでなければ 1つ目の step で探す。stack の無い古いログは step の名前で探す
+// 状態: done（通った）・run（いま。前の step に戻ったときは、戻った先から一番先まで）・pending（まだ）・err / intr（失敗・中断で止まった step）
+function stepProgress(segs, events, meta) {
+  const starts = events.filter((e) => e.type === 'step_start');
+  const nameOf = (e) => Array.isArray(e.stack) && e.stack.length ? (e.stack[1]?.step ?? e.stack[0]?.step) : e.step;
+  const last = starts.at(-1);
+  const fallbackName = last ? nameOf(last) ?? null : meta.currentStep ?? null;
+  if (!segs) return { segments: [], stepName: fallbackName, stepIndex: null };
+  const find = (e) => {
+    if (Array.isArray(e.stack) && e.stack.length) {
+      const top = e.stack[0]?.step, sub = e.stack[1]?.step;
+      return segs.findIndex((s) => s.step === top && (s.sub === null || s.sub === sub));
+    }
+    return segs.findIndex((s) => (s.sub ?? s.step) === e.step);
+  };
+  let cur = -1, far = -1;
+  const visited = new Set();
+  for (const e of starts) {
+    // どの区切りにも当たらない step（yaml に無い step。並列の子は step_start を出さない）は、通った印を付けない。
+    // それが最後の step_start なら、いまの step も無しにする（1つ前の step を「いま」のまま出すと、別の step を実行中・別の step で失敗したのに、前の step が黄・失敗の色になるため）
+    const i = find(e);
+    cur = i;
+    if (i < 0) continue;
+    far = Math.max(far, i); visited.add(i);
+  }
+  const status = meta.status;
+  const stateOf = (i) => {
+    if (status === 'running') { if (cur >= 0 && i >= cur && i <= far) return 'run'; }
+    else if (i === cur && status !== 'completed') return status === 'interrupted' ? 'intr' : 'err'; // completed 以外の終わり方は経路のカードと同じく失敗の扱い
+    return visited.has(i) ? 'done' : 'pending';
+  };
+  const segments = segs.map((s, i) => ({ name: s.sub ?? s.step, state: stateOf(i) }));
+  return cur >= 0 ? { segments, stepName: segments[cur].name, stepIndex: cur + 1 } : { segments, stepName: fallbackName, stepIndex: null };
+}
 
 // ---------- レポート ----------
 // takt の予約名（core/models/reserved-report-names.js の REPORT_INTERNAL_NAMESPACE）。中身はレポートの版ごとのコピー
@@ -622,7 +668,7 @@ function reports(runDir) {
   return walkMd(base, base).sort((a, b) => a.mtime - b.mtime);
 }
 
-// ---------- workflow yaml（project → TAKT_DIR → builtins の順。max_steps と step の tags） ----------
+// ---------- workflow yaml（project → TAKT_DIR → builtins の順。max_steps と step の tags、タスク欄のバーの区切り） ----------
 function taktPackageDir() {
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     const bin = path.join(dir, 'takt');
@@ -647,6 +693,25 @@ function workflowYamls(workflow, root) {
   }
   return texts;
 }
+// タスク欄のバーの区切り。最上位の steps: の並び順に step 1つを 1区切りにし、呼び出しの step（kind: workflow_call で call: が名前）は
+// 呼ばれた側の steps: の step に置き換える（1段だけ。呼ばれた側の呼び出しは辿らない）。call: が引数（{ $param: … }）の step・呼ばれた側を読めない step は 1区切りのまま。
+// 並列の子は parallel: の下にあり steps: の要素ではないので区切りにならない。[{ step: 最上位の step, sub: 置き換えた step か null }] を返し、作れなければ null。
+// takt と同じく最初に見つかったファイルを読む（stepTagsFor と同じ）
+function stepNamesIn(workflow, root) {
+  const text = workflowYamls(workflow, root)[0];
+  if (text === undefined) return null;
+  const steps = parseYamlBlock(text)?.steps;
+  if (!Array.isArray(steps)) return null;
+  return steps.filter((s) => s && typeof s === 'object' && typeof s.name === 'string').map((s) => ({ name: s.name, call: s.kind === 'workflow_call' && typeof s.call === 'string' ? s.call : null }));
+}
+function stepSegmentsIn(workflow, root) {
+  const top = stepNamesIn(workflow, root);
+  if (!top || !top.length) return null;
+  return top.flatMap((s) => {
+    const inner = s.call ? stepNamesIn(s.call, root) : null;
+    return inner && inner.length ? inner.map((c) => ({ step: s.name, sub: c.name })) : [{ step: s.name, sub: null }];
+  });
+}
 // max_steps が無いファイルは飛ばして次の候補を見る
 function maxStepsFor(workflow, root) {
   for (const text of workflowYamls(workflow, root)) {
@@ -665,7 +730,7 @@ function stepTagsIn(text) {
   const lines = text.split('\n').map((l) => stripYamlComment(l).trimEnd());
   const start = lines.findIndex((l) => /^steps:/.test(l));
   if (start < 0) return out;
-  let end = lines.findIndex((l, i) => i > start && /^\S/.test(l));
+  let end = lines.findIndex((l, i) => i > start && /^\S/.test(l) && !/^-\s/.test(l)); // steps: と同じ字下げ（行頭）の「- 」は steps: の要素
   if (end < 0) end = lines.length;
   const indentOf = (l) => l.match(/^\s*/)[0].length;
   const unquote = (v) => v.trim().replace(/^['"]|['"]$/g, '');
@@ -888,7 +953,9 @@ function state(sel, showAll = false) {
   const active = currentRun(sel, found, taskCache);
   if (!active) { const runs = runList(null, limit, found, taskCache); return { active: null, runs, runsTotal: runs.total, ...(sel ? { runNotFound: sel } : {}) }; }
   const routing = routingFor(active.runDir, active.meta.startTime);
-  const tl = timeline(active.runDir, routing, active.meta, (wf) => stepTagsFor(active.runDir, routing, wf, active.root));
+  const events = readEvents(active.runDir);
+  const tl = timeline(active.runDir, events, routing, active.meta, (wf) => stepTagsFor(active.runDir, routing, wf, active.root));
+  const progress = stepProgress(stepSegmentsFor(active.runDir, routing, active.meta.workflow, active.root), events, active.meta);
   const tasks = tasksYamlFor(active.root);
   const runs = runList(active, limit, found, taskCache);
   const task = taskForRoot(active.root, taskCache);
@@ -898,7 +965,7 @@ function state(sel, showAll = false) {
   if (task) { const { owner_pid, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   return {
     runs, runsTotal: runs.total,
-    active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root) },
+    active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), ...progress },
     timeline: tl.rows,
     lastOutput: tl.lastOutput,
     tasksPath: tasks.path ? tildify(tasks.path) : null, // 表示用（画面で HOME を決め打ちせずに済むよう、サーバーの HOME で縮める）
