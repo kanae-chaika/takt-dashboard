@@ -459,14 +459,22 @@ let isRunMissing = false;
 // ?demo=1: スクリーンショット用。タスク名・リポジトリ名・ブランチ・Issue と PR の番号・リンク先を仮の値にし、エージェント出力とキューは出さない
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 const DEMO_REPO_URL = 'https://github.com/example/my-repo';
+// tasks.yaml のタスクが、表示中の run のものか。タスクは worktree で引くので、同じ worktree で再実行した後に古い run を開くと、新しい run のタスクが返る
+// （takt は再実行でタスクの run_slug を新しい run に書き換える）。run_slug の無いタスクは比べられないので、この run のものとして扱う
+function isTaskOfThisRun(task, meta){ return Boolean(task) && (!task.run_slug || task.run_slug === meta.runSlug); }
 function demoize(st){
   if (st.active) {
+    // タスクがこの run のものかは、run の名前を仮の値にする前に比べておく（「タスク」の行を出す条件。仮の値にした後は比べられない）
+    const isTaskOfRun = isTaskOfThisRun(st.currentTask, st.active.meta);
     st.repo = 'my-repo'; st.active.meta.runSlug = 'sample-task';
     st.repoUrl = st.repoUrl ? DEMO_REPO_URL : null;
     // Issue は件数とリンクの有無を保つ。番号は 123（summary の仮の値と同じ）、2本目から 125, 126, …（PR の仮の番号 124 と重ねない）
     if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: 'takt/123-sample-task', issue: 123, raw: '',
       issues: (st.currentTask.issues || []).map((it, i) => { const n = i ? 124 + i : 123; return { number: n, url: it.url ? DEMO_REPO_URL + '/issues/' + n : null }; }),
-      pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null });
+      pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null,
+      // 失敗の理由は gh pr create --title <タスク名> などの実名を含むので、理由の有無だけを保つ
+      failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '',
+      run_slug: st.currentTask.run_slug ? (isTaskOfRun ? 'sample-task' : 'other-task') : st.currentTask.run_slug });
   }
   (st.runs || []).forEach((r, i) => { r.label = (r.label && r.label.startsWith('UI: ') ? 'UI: ' : '') + 'サンプルタスク ' + (i + 1); });
   st.lastOutput = null; st.tasksPath = null;
@@ -554,7 +562,8 @@ async function tick(){
       ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.branch ? '<div class="row"><span class="k">ブランチ</span><span>'+esc(st.currentTask.branch)+'</span></div>' : ''}
-      <div style="margin:8px 0"><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</div>
+      <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
+      ${isTaskOfThisRun(st.currentTask, m) && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
       <div class="row"><span class="k">イテレーション</span><span>${esc(m.currentIteration)} / ${MAX ?? '?'}</span></div>
       <div class="bar"><div style="width:${pct}%"></div></div>
