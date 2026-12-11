@@ -321,18 +321,18 @@ test('タスクが failed でも、やり直す前の古い run のタイルは 
   assert.deepEqual(body.counts, { all: 2, pending: 0, running: 0, failed: 1, completed: 1 });
 });
 
-test('run が完了していなければ、タスクが failed でもタイルは run の状態（aborted・interrupted・running）のまま', async (t) => {
+test('run が完了していなければ、タスクが failed でもタイルは run の状態（aborted・中断）のまま', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.startedTask(repo, { name: 'aborted', status: 'failed', runs: [{ slug: '20261201-000000-aborted', status: 'aborted' }] });
   // worktree の run は、タスクが実行中でなければ running を中断と読む
   w.startedTask(repo, { name: 'interrupted', status: 'failed', runs: [{ slug: '20261202-000000-interrupted', status: 'running' }] });
-  // worktree_path の無いタスクの run は中断と判定できないので、running のまま
+  // worktree_path の無いタスクの run も、タスクが実行中でなければ中断と読む
   w.run(repo, '20261203-000000-running', { status: 'running' });
   w.task(repo, { name: 'running', status: 'failed', run_slug: '20261203-000000-running', created_at: day(1), started_at: day(3), completed_at: day(3, '00:10:00'), owner_pid: 'null' });
   await w.start();
   const { loose } = await getTasks(w);
-  assert.deepEqual(loose.map((x) => [x.label, x.status]).sort(), [['aborted', 'aborted'], ['interrupted', 'interrupted'], ['running', 'running']]);
+  assert.deepEqual(loose.map((x) => [x.label, x.status]).sort(), [['aborted', 'aborted'], ['interrupted', 'interrupted'], ['running', 'interrupted']]);
 });
 
 // ---------- 件数 ----------
@@ -394,6 +394,38 @@ test('/api/tasks は読むだけ: takt の設定ディレクトリ・リポジ�
   assert.equal(body.counts.all, 4); // run を読んだ応答であること（空の応答なら書き込まないのは当然なので）
   assert.deepEqual(w.files(), before);
   assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
+});
+
+test('worktree の無いタスクの run は、owner_pid が生きていれば実行中、終了していれば中断になる', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  for (const [name, pid] of [['alive', process.pid], ['dead', await deadPid()]]) {
+    w.run(repo, '20261203-000000-' + name, { status: 'running' });
+    w.task(repo, { name, status: 'running', run_slug: '20261203-000000-' + name, created_at: day(1), started_at: day(3), completed_at: 'null', owner_pid: pid });
+  }
+  await w.start();
+  const { loose } = await getTasks(w);
+  assert.deepEqual(loose.map((x) => [x.label, x.status]).sort(), [['alive', 'running'], ['dead', 'interrupted']]);
+});
+
+test('リモートワーカーで実行中のタスク（owner_pid が null・run_slug が remote-…）は、中断ではなく実行中のタイルになる', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.task(repo, { name: 'remote', status: 'running', run_slug: 'remote-' + uuid('1'), created_at: day(1), started_at: day(3), completed_at: 'null', owner_pid: 'null' });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.loose.map((x) => [x.label, x.status, x.runDir]), [['remote', 'running', null]]);
+  assert.equal(body.counts.running, 1);
+});
+
+test('clone-meta の clonePath が文字列でなくても、一覧は出る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  fs.mkdirSync(path.join(repo, '.takt', 'clone-meta'));
+  fs.writeFileSync(path.join(repo, '.takt', 'clone-meta', 'x.json'), JSON.stringify({ clonePath: 5 }));
+  w.pendingTask(repo, { name: 'p' });
+  await w.start();
+  assert.deepEqual((await getTasks(w)).loose.map((x) => x.label), ['p']);
 });
 
 test('待機中に戻したタスク（run_slug・worktree_path が残る）は、run の無い待機中のタイルになり、前の run は古い run として 1枚ずつ入る', async (t) => {

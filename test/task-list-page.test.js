@@ -9,6 +9,7 @@
 // レイアウトは計算しないので、枠の線・点線・行の切り方は確かめない（カラムの幅は、枚数を決める関数を直接呼んで確かめる）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import vm from 'node:vm';
 import { FakeDocument, cssEscape } from './fake-dom.js';
 import { waitFor } from './helpers.js';
@@ -24,10 +25,10 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 async function openPage(w, search = '') {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()) };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()) };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
-    location: { search, pathname: '/' }, history: { replaceState() {} },
+    location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: (u) => { page.fetched.push(u); return fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
@@ -152,6 +153,15 @@ test('タイルのリンク先（/?run=<runDir>）を開くと、今と同じく
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), []);
   assert.deepEqual(tiles(page.app), []);
   assert.ok(has(page.app, 'A 完了'), 'タスク欄にその run のタスク名が出ていない');
+});
+
+test('?run= の run が見つからないときは、代わりに出した run を URL にも書く（/ はタスクの一覧なので）', async (t) => {
+  const w = createWorld(t);
+  const runDir = w.run(w.repo('alpha'), '20261201-000000-a');
+  await w.start();
+  const page = await openPage(w, '?run=' + encodeURIComponent(path.join(w.root, 'gone')));
+  await waitFor(() => page.document.getElementById('upd').innerHTML.includes('指定した run が見つかりません'), '見つからない旨の表示');
+  assert.equal(page.urls.at(-1), '?run=' + encodeURIComponent(runDir));
 });
 
 test('ヘッダーのロゴのリンクは、title が「タスクの一覧に戻る」で、リンク先は / のまま', async (t) => {

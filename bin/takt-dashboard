@@ -116,7 +116,7 @@ function cloneMetaPaths(repo) {
   const metaDir = path.join(repo, '.takt', 'clone-meta');
   const paths = [];
   for (const f of (existsSync(metaDir) ? readdirSync(metaDir) : [])) {
-    try { const cp = JSON.parse(readFileSync(path.join(metaDir, f), 'utf8')).clonePath; if (cp) paths.push(cp); } catch {}
+    try { const cp = JSON.parse(readFileSync(path.join(metaDir, f), 'utf8')).clonePath; if (cp && typeof cp === 'string') paths.push(cp); } catch {}
   }
   return paths;
 }
@@ -156,7 +156,9 @@ function isPidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 // parseTasks が返したタスク（tasks.yaml の生の値）の status。running で owner_pid が死んでいれば 'interrupted'
+// リモートワーカーで実行中のタスクは、手元にプロセスが無いので owner_pid が null で書かれる（takt 0.79.0 の dist/infra/task/remoteTaskLifecycle.js。run_slug が remote-…）。死んだとは判定できないので running のままにする
 function taskStatus(t) {
+  if (t.run_slug.startsWith('remote-')) return t.status;
   return t.status === 'running' && !isPidAlive(Number(t.owner_pid)) ? 'interrupted' : t.status;
 }
 // run の meta.json が running のとき、対応するタスク（worktree_path が一致）が実行中でなければ中断扱い。
@@ -1013,7 +1015,9 @@ function taskList() {
     // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
     // run が完了していてもタスクは failed のことがあり、完了と見せると失敗を見落とす。完了していない run は、run の状態のほうが詳しい（中断・aborted など）のでそのまま出す
     const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
-    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
+    // worktree の無いタスクの run は runRecord では中断と判定できない（run からタスクを引けない）が、ここではタスクが分かっているので、タスクが実行中でなければ中断と読む
+    const isDead = run?.meta.status === 'running' && taskStatus(t) !== 'running';
+    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
     const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true }))];
     if (!t.goal_id) { loose.push(...tiles); continue; }
     if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });

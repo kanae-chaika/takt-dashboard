@@ -493,7 +493,8 @@ function selectRun(v){
     return;
   }
   if (v) isRunMissing = false;
-  selectedRun = v; lastRaw = null; history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); tick(); }
+  selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
+function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
 function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
 function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' ')); const info = [startAt(r.startTime), r.step].filter(Boolean).join(' '); return mark + (r.label || slugTitle(r.slug)) + (info ? '  (' + info + ')' : ''); }
@@ -531,7 +532,10 @@ async function tick(){
   // 一覧は新しい 20 件。残りがあるときは末尾に「もっと見る」を置き、選ぶと全件に切り替える
   const more = (!SHOW_ALL && st.runsTotal > (st.runs||[]).length) ? '<option value="__more__">… もっと見る（残り '+(st.runsTotal - st.runs.length)+' 件）</option>' : '';
   sel.innerHTML = (st.runs||[]).map(r => '<option value="'+escA(r.runDir)+'"'+(r.runDir===cur?' selected':'')+'>'+esc(runLabel(r))+'</option>').join('') + more;
-  if (!selectedRun && cur) selectedRun = cur; // 自動選択を固定（他の run が更新されても切り替わらない）
+  if (!selectedRun && cur) {
+    selectedRun = cur; // 自動選択を固定（他の run が更新されても切り替わらない）
+    if (isRunMissing) showRunUrl(cur); // / はタスクの一覧なので、代わりに出した run を URL にも書く（URL と表示を食い違わせない）
+  }
   // 再描画前にスクロール位置を保存（末尾に張り付いていたら再描画後も末尾へ）
   const keep = {};
   for (const el of document.querySelectorAll('.scroll')) keep[el.id] = { top: el.scrollTop, left: el.scrollLeft, atBottom: el.scrollHeight - el.clientHeight - el.scrollTop < 4, atRight: el.scrollWidth - el.clientWidth - el.scrollLeft < 4 };
