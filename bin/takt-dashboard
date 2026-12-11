@@ -1011,7 +1011,9 @@ function taskList() {
   for (const { e: { t, run, oldRuns }, repo } of entries) {
     const label = t.summary || t.name;
     // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
-    const main = run ? runTile(run, { status: ['exceeded', 'pr_failed'].includes(t.status) ? t.status : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
+    // run が完了していてもタスクは failed のことがあり、完了と見せると失敗を見落とす。完了していない run は、run の状態のほうが詳しい（中断・aborted など）のでそのまま出す
+    const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
+    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
     const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true }))];
     if (!t.goal_id) { loose.push(...tiles); continue; }
     if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });
