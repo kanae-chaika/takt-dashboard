@@ -436,3 +436,21 @@ test('待機中に戻したタスク（run_slug・worktree_path が残る）は�
   const { loose } = await (await fetch(w.server.base + '/api/tasks')).json();
   assert.deepEqual(loose.map((x) => [x.status, x.runDir, x.isOldRun]), [['pending', null, false], ['failed', runDirs[0], true]]);
 });
+
+test('終わったタスクと実行中のタスクが同じ worktree を使うとき、run の状態は run_slug の一致するタスクで決まる（一覧も run の詳細も）。実行を始めた直後で run_slug が無くても同じ', async (t) => {
+  const dead = await deadPid();
+  for (const [name, owner_pid, hasSlug, expected] of [['生きている', process.pid, true, 'running'], ['生きている・run_slug なし', process.pid, false, 'running'], ['終了済み', dead, true, 'interrupted']]) {
+    const w = createWorld(t);
+    const repo = w.repo('alpha');
+    const { worktree } = w.startedTask(repo, { name: 'done', runs: [{ slug: '20261201-000000-done' }] });
+    const runDir = w.run(worktree, '20261202-000000-next', { status: 'running', startTime: day(2) });
+    w.task(repo, { name: 'next', status: 'running', run_slug: hasSlug ? '20261202-000000-next' : undefined, worktree_path: worktree, created_at: day(2), started_at: day(2), completed_at: 'null', owner_pid });
+    await w.start();
+    const body = await getTasks(w);
+    assert.deepEqual(body.loose.map((x) => [x.label, x.status]), [['next', expected], ['done', 'completed']], name);
+    const state = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(runDir))).json();
+    assert.equal(state.active.meta.status, expected, name);
+    if (hasSlug) assert.equal(state.currentTask.name, 'next', name);
+    assert.equal(state.runs.find((r) => r.runDir === runDir).status, expected, name);
+  }
+});

@@ -161,10 +161,10 @@ function taskStatus(t) {
   if (t.run_slug.startsWith('remote-')) return t.status;
   return t.status === 'running' && !isPidAlive(Number(t.owner_pid)) ? 'interrupted' : t.status;
 }
-// run の meta.json が running のとき、対応するタスク（worktree_path が一致）が実行中でなければ中断扱い。
+// run の meta.json が running のとき、対応するタスク（taskForRun）が実行中でなければ中断扱い。
 // タスクが見つからない run（worktree 外の直接実行など）は判定できないので running のままにする。
 function isRunInterrupted(root, meta, cache) {
-  const t = taskForRoot(root, cache);
+  const t = taskForRun(root, meta, cache);
   if (!t) return false;
   if (taskStatus(t) !== 'running') return true;
   return Boolean(t.run_slug) && t.run_slug !== meta.runSlug; // 同じ worktree で再実行中の場合、古い run は中断
@@ -933,9 +933,14 @@ function currentRun(sel, runs, taskCache) {
   if (FIXED_RUN) return runRecord(FIXED_RUN, taskCache);
   return runs[0] ?? null;
 }
-function taskForRoot(root, cache) {
+// run のタスク（worktree_path が run の root と一致するもの）。複数のタスクが同じ worktree を使うことがあるので、run_slug が run と一致するものを優先する。
+// 実行を始めた直後のタスクは run_slug がまだ無いので、一致が無く run が実行中なら、run_slug の無い実行中のタスクを選ぶ（先頭を選ぶと、終わったタスクの状態で中断と読んでしまう）
+function taskForRun(root, meta, cache) {
   if (!cache.has(root)) cache.set(root, parseTasks(tasksYamlFor(root).text));
-  return cache.get(root).find((t) => t.worktree_path && t.worktree_path === root) || null;
+  const tasks = cache.get(root).filter((t) => t.worktree_path && t.worktree_path === root);
+  return tasks.find((t) => t.run_slug && t.run_slug === meta.runSlug)
+    ?? (meta.status === 'running' ? tasks.find((t) => !t.run_slug && taskStatus(t) === 'running') : undefined)
+    ?? tasks[0] ?? null;
 }
 // 一覧は新しい 20 件。表示中の run がそれより古いときは末尾に足す（ドロップダウンに無いと別の run が選ばれて見える。
 // 先頭に足すと、最新の run が 2 番目になり、一覧が新しい順に見えなくなる）
@@ -943,7 +948,7 @@ function runList(active, limit, all, taskCache) {
   const top = all.slice(0, limit);
   if (active && !top.some((r) => r.runDir === active.runDir)) { const me = all.find((r) => r.runDir === active.runDir) ?? active; top.push(me); }
   const list = top.map((r) => {
-    const t = taskForRoot(r.root, taskCache);
+    const t = taskForRun(r.root, r.meta, taskCache);
     return { runDir: r.runDir, status: r.meta.status, slug: r.meta.runSlug, step: r.meta.currentStep, startTime: r.meta.startTime, updatedAt: r.meta.updatedAt, label: t ? (t.summary || t.name) : (r.label ?? null) };
   });
   list.total = all.length;
@@ -961,7 +966,7 @@ function state(sel, showAll = false) {
   const progress = stepProgress(stepSegmentsFor(active.runDir, routing, active.meta.workflow, active.root), events, active.meta);
   const tasks = tasksYamlFor(active.root);
   const runs = runList(active, limit, found, taskCache);
-  const task = taskForRoot(active.root, taskCache);
+  const task = taskForRun(active.root, active.meta, taskCache);
   let currentTask = null;
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
   // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
