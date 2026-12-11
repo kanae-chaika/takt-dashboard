@@ -7,7 +7,7 @@
 
 | パス | 内容 |
 |---|---|
-| `bin/takt-dashboard` | サーバー（Node.js）。拡張子なし・ESM。`/` では `bin/ui/index.html` の `<link>` と `<script src>` を `app.css` / `app.js` の中身に置き換えて 1 枚の HTML にして返す（`pageHtml()`。配信のルートは `/` だけ） |
+| `bin/takt-dashboard` | サーバー（Node.js）。拡張子なし・ESM。`/` では `bin/ui/index.html` の `<link>` と `<script src>` を `app.css` / `app.js` の中身に置き換えて 1枚の HTML にして返す（`pageHtml()`。配信のルートは `/` だけ） |
 | `bin/ui/` | ブラウザ側。`index.html`（骨組み）・`app.css`・`app.js`。リクエストごとに読むので、`npm link` 中はブラウザのリロードで編集が反映される |
 | `test/*.test.js` | `node:test` のテスト。`bin/takt-dashboard` を子プロセスで起動し、HTTP 応答と終了コードで確認する |
 | `docs/` | README 用のスクリーンショットのみ |
@@ -29,7 +29,7 @@
 
 ## takt の用語（ログの読み方）
 
-- **run**: takt の 1 回の実行。`<root>/.takt/runs/<slug>/` に `meta.json`（status・currentStep・startTime など）・`logs/*.jsonl`（イベント）・`reports/*.md` が入る。`takt ui` から起動した run は `~/.takt/state/projects/<id>/runs/` にある
+- **run**: takt の 1回の実行。`<root>/.takt/runs/<slug>/` に `meta.json`（status・currentStep・startTime など）・`logs/*.jsonl`（イベント）・`reports/*.md` が入る。`takt ui` から起動した run は `~/.takt/state/projects/<id>/runs/` にある
 - **takt の設定ディレクトリ**: `~/.takt`。環境変数 `TAKT_CONFIG_DIR` があればそのディレクトリ（takt の `getGlobalConfigDir()` と同じ決め方。サーバーでは `TAKT_DIR`）。この文書の `~/.takt` はこれを指す。`path.join(HOME, '.takt')` を直接書かず `TAKT_DIR` を使う
 - **step / iteration**: ワークフローのステップ（plan・implement など）と、その何周目か。タイムラインのキーは `step#iteration`
 - **phase**: step の中の execute → report → judge。judge の結果は `phase_complete`（phaseName が judge）の `content` に一致した rule のラベル（`approved` / `needs_fix` など）、理由は `phase_judge_stage` の `response`（structured output の JSON）に入る
@@ -50,7 +50,7 @@
 
 ## 画面（`bin/ui/`）の前提
 
-- **2 秒ごとに `/api/state` を取り、応答が前回と違えば画面全体を描き直す**（`tick()`）。UI を足すときは、2 秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
+- **2秒ごとに `/api/state` を取り、応答が前回と違えば画面全体を描き直す**（`tick()`）。UI を足すときは、2秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
 - `app.js` は `index.html` の `onclick` から呼ぶ関数があるので、モジュールではなくグローバルな script として読まれる（ESLint の設定もそれに合わせている）
 - `app.css` も「既存のスタイルを勝手に変えない」の対象。見た目が変わる変更は、手を動かす前にユーザーに確認する
 - `?demo=1` を付けると `demoize()` がリポジトリ名・タスク名・ブランチをサンプル値に置き換える。README のスクリーンショットを撮るときはこれを使い、実名を写さない
@@ -69,7 +69,7 @@ npm run lint                 # ESLint（検査のみ）
 - `engines.node >= 20` は実行時の要件。開発ツールの ESLint 10 は Node.js 20.19 以上 / 22.13 以上 / 24 以上が必要（21・23 は対象外）なので、手元の Node が古いと `npm install` が失敗することがある
 - `node:test` を使うので別のテストランナーは入れない
 - **push 前にローカルで `npm run lint` と `npm test` を通す。** CI（GitHub Actions）でも同じものが回るが、CI 待ちで直すのではなく手元で通してから push する
-- ESLint は検査だけで、formatter は無い。シングルクォート・セミコロンあり・1 行に詰める既存の書き方に揃える。ESLint の指摘を黙らせるルール追加は、既存の書き方を守るために必要な場合だけにする（既存の `allowEmptyCatch` / `no-regex-spaces` / `ignoreRestSiblings` がその例）
+- ESLint は検査だけで、formatter は無い。シングルクォート・セミコロンあり・1行に詰める既存の書き方に揃える。ESLint の指摘を黙らせるルール追加は、既存の書き方を守るために必要な場合だけにする（既存の `allowEmptyCatch` / `no-regex-spaces` / `ignoreRestSiblings` がその例）
 - テストは実環境の `~/.takt` / `~/.config/takt-dashboard` を読まないよう、`HOME`（Windows では `os.homedir()` が見る `USERPROFILE` も）と cwd を一時ディレクトリにし、`TAKT_CONFIG_DIR` を外して起動する（起動・停止は `test/helpers.js` の `startDashboard` / `stopDashboard` を使う。`--port 0` で起動し、起動メッセージから実際のポートを読む）
 - テストで run を作るときは `<root>/.takt/runs/<slug>/` に `meta.json` を置く（必須はこれだけ）。`logs/*.jsonl`・`reports/*.md` はそのテストで使う場合だけ作る
 - 手元に無い状況（失敗・レート上限による provider の切替・設定の書き方の違い）の本物のログは、takt の mock provider で作れる。LLM を呼ばず、ログは takt のエンジンが書く
@@ -88,13 +88,11 @@ npm run lint                 # ESLint（検査のみ）
 
 ## README
 
-- `README.md`（英語。npm のパッケージページに出る）と `README.ja.md`（日本語）の 2 ファイル。見出し構成は同じにし、冒頭で互いにリンクする。挙動・オプション・設定ファイルを変えたら**両方**を更新する
+- `README.md`（英語。npm のパッケージページに出る）と `README.ja.md`（日本語）の 2ファイル。見出し構成は同じにし、冒頭で互いにリンクする。挙動・オプション・設定ファイルを変えたら**両方**を更新する
 - 画面の文言は日本語だけなので、`README.md` では画面の文言をそのまま引用し、英訳を添える
 - 画面の文言を README や Issue / PR に書くときは、`bin/takt-dashboard` の実際の文言を確認してから書く
 
 ## コミット・PR
 
-- コミットメッセージは `fix:` / `feat:` / `docs:` / `chore:` + 日本語の説明。1 行目だけで「何を・なぜ」が分かるようにする（例: `fix: 127.0.0.1 にだけ bind する（README の「ローカル専用」の記述どおりに）`）
+- コミットメッセージは `fix:` / `feat:` / `docs:` / `chore:` + 日本語の説明。1行目だけで「何を・なぜ」が分かるようにする（例: `fix: 127.0.0.1 にだけ bind する（README の「ローカル専用」の記述どおりに）`）
 - `main` への直接 push はしない。PR を経由する
-- PR は CodeRabbit（assertive）がレビューする。指摘には対応するか、対応しない理由を返す
-- PR を作ったとき・PR に push したときは、そのつど PR に `@coderabbitai review` とコメントしてレビューを依頼する。ただし、変更が文書（README・CLAUDE.md など）だけの PR・push は依頼しなくてよい（スターが 10 未満の公開リポジトリは、CodeRabbit が自動ではレビューしないため。スターが 10 以上になったらこの項目を消す）
