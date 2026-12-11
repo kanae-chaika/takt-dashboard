@@ -90,6 +90,19 @@ steps:
   - name: implement
   - name: review
 `;
+// 配列の「- 」を親のキーと同じ字下げで書いた yaml（YAML では字下げを省ける）。並列の子も同じ書き方にする。最後のキーは steps: の後ろまで読めることの確認用
+const NOINDENTWF_YAML = `name: noindentwf
+steps:
+- name: develop
+  kind: workflow_call
+  call: inner
+- name: check
+  parallel:
+  - name: eye1
+  - name: eye2
+- name: finish
+max_steps: 30
+`;
 // steps: の無い yaml・steps: が配列でない yaml
 const NOSTEPSWF_YAML = 'name: nostepswf\nmax_steps: 3\n';
 const SCALARSTEPSWF_YAML = 'name: scalarstepswf\nsteps: plan\n';
@@ -163,6 +176,7 @@ before(async () => {
   fs.writeFileSync(path.join(HOME_WF, 'devwf.yaml'), DEVWF_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'core.yaml'), CORE_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'flatwf.yaml'), FLATWF_YAML);
+  fs.writeFileSync(path.join(HOME_WF, 'noindentwf.yaml'), NOINDENTWF_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'nostepswf.yaml'), NOSTEPSWF_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'scalarstepswf.yaml'), SCALARSTEPSWF_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'snapwf.yaml'), SNAPWF_YAML);
@@ -193,6 +207,14 @@ test('並列の子・引数で呼ぶ先が決まる呼び出し・2段目の呼�
   const a = await getState(run);
   // fix は call: が $param なので 1区切りのまま。eye1・eye2（並列の子）、a・b（2段目の deep の step）、fake（文字列の中）は区切りに無い
   assert.deepEqual(names(a), ['plan', 'review', 'implement', 'fix']);
+});
+
+test('steps: と同じ字下げで「- name:」を書いた yaml でも区切りを作る（並列の子は区切りにしない）', async () => {
+  const run = runPath('20261102-102000-noindent');
+  writeRun(run, { status: 'running', workflow: 'noindentwf', currentStep: 'check', currentIteration: 1 }, [stepStart('check', 'noindentwf', 1, [['noindentwf', 'check', 'agent']])]);
+  const a = await getState(run);
+  assert.deepEqual(names(a), ['plan', 'review', 'implement', 'check', 'finish']);
+  assert.equal(a.stepIndex, 4);
 });
 
 // ---------- 進行中の色・戻り・再前進 ----------

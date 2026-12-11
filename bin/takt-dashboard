@@ -217,7 +217,8 @@ function parseYamlBlock(text) {
       if (!m) continue;
       const key = parseYamlScalar(m[1]);
       if (m[2] !== undefined && m[2] !== '') map[key] = parseYamlScalar(m[2]);
-      else map[key] = (i < lines.length && lines[i].indent > indent) ? node(lines[i].indent) : null;
+      // 配列はキーと同じ字下げの「- 」でも書ける（YAML では字下げを省いてよく、takt もそのまま読む）
+      else map[key] = (i < lines.length && (lines[i].indent > indent || (lines[i].indent === indent && /^-(\s|$)/.test(lines[i].body)))) ? node(lines[i].indent) : null;
       while (i < lines.length && lines[i].indent > indent) i++; // 読めなかった深い行（複数行のフロー形式など）は飛ばし、兄弟のキーを読み続ける
     }
     return map;
@@ -729,7 +730,7 @@ function stepTagsIn(text) {
   const lines = text.split('\n').map((l) => stripYamlComment(l).trimEnd());
   const start = lines.findIndex((l) => /^steps:/.test(l));
   if (start < 0) return out;
-  let end = lines.findIndex((l, i) => i > start && /^\S/.test(l));
+  let end = lines.findIndex((l, i) => i > start && /^\S/.test(l) && !/^-\s/.test(l)); // steps: と同じ字下げ（行頭）の「- 」は steps: の要素
   if (end < 0) end = lines.length;
   const indentOf = (l) => l.match(/^\s*/)[0].length;
   const unquote = (v) => v.trim().replace(/^['"]|['"]$/g, '');
