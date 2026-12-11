@@ -2171,7 +2171,7 @@ test('開いているモーダルのスクロール位置は、2秒ごとの再�
 
 // ---------- タスク欄の「step」の行と区切りのバー（Issue #60） ----------
 // /api/state の active.segments（区切りの [{ name, state }]。state は done・run・pending・err・intr）・stepName・stepIndex（1 始まり）を差し替えて描く。
-// 区切りは .bar の中の要素で、状態ごとに seg-<state> のクラスが付く。名前は .bar の外の .seg-names の中に同じ順で並び、いまの step の名前だけ now が付く
+// 区切りは .bar の中の要素で、1つに区切りの線（.seg。状態ごとに seg-<state> のクラスが付く）と名前（.seg-name。いまの step だけ now が付く）が入る
 
 const SEGS_5 = ['plan', 'replan', 'write_tests', 'implement', 'peer-review'];
 const segsOf = (states, names = SEGS_5) => names.map((name, i) => ({ name, state: states[i] }));
@@ -2199,20 +2199,19 @@ function stepRowText(page) {
 // タスク欄のバー。区切りの状態のクラスと、名前の並び（いまの step の名前は now の付いたもの）
 function stepBar(page) {
   const sec = page.document.querySelector('section.c2');
-  const bars = sec.querySelectorAll('.bar'), nameRows = sec.querySelectorAll('.seg-names');
-  assert.ok(bars.length <= 1 && nameRows.length <= 1, 'バーと名前の行は 1つずつ');
-  if (!bars.length) return { bar: null, names: nameRows.length ? [] : null };
-  const bar = bars[0], row = nameRows[0];
-  assert.ok(row, '名前の行がある');
-  assert.equal(bar.contains(row), false, '名前の行は .bar の外（はみ出す名前を切らないため）');
-  // 文字は innerHTML を代入した #app の HTML にしか残らない。.seg-names はタスク欄にしか無いので、最初の 1つがそれ
-  const app = page.document.getElementById('app').innerHTML;
-  const html = app.slice(app.indexOf('class="seg-names"'));
-  const texts = [...html.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/g)].slice(0, row.children.length).map((m) => unescapeHtml(m[1].replace(/<[^>]*>/g, '')).trim());
+  const bars = sec.querySelectorAll('.bar');
+  assert.ok(bars.length <= 1, 'バーは 1つ');
+  if (!bars.length) return { bar: null, names: sec.querySelectorAll('.seg-name').length ? [] : null };
+  const cells = bars[0].children;
+  const states = cells.map((c) => c.querySelectorAll('.seg')), nameEls = cells.map((c) => c.querySelectorAll('.seg-name'));
+  assert.ok([...states, ...nameEls].every((x) => x.length === 1), '区切り 1つに、線と名前が 1つずつ');
+  // 文字は innerHTML を代入した #app の HTML にしか残らない
+  const texts = [...page.document.getElementById('app').innerHTML.matchAll(/<div class="seg-name\b[^>]*>([\s\S]*?)<\/div>/g)].map((m) => unescapeHtml(m[1]).trim());
+  assert.equal(texts.length, cells.length);
   return {
-    bar: bar.children.map((c) => (c.className.split(/\s+/).find((k) => /^seg-(done|run|pending|err|intr)$/.test(k)) ?? '(なし)').slice(4)),
+    bar: states.map(([el]) => (el.className.split(/\s+/).find((k) => /^seg-(done|run|pending|err|intr)$/.test(k)) ?? '(なし)').slice(4)),
     names: texts,
-    now: row.children.map((c, i) => c.classList.contains('now') ? texts[i] : null).filter((x) => x !== null),
+    now: texts.filter((x, i) => nameEls[i][0].classList.contains('now')),
   };
 }
 const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 7 } };
