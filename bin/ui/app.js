@@ -511,7 +511,8 @@ function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status===
 function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = '<span class="err">サーバーから取得できません</span>'; }
 // 取得が 2 秒を超えると次の tick と重なる。後から始めた取得の結果（成功・失敗とも）を反映した後に届いた、先に始めた取得の結果は捨てる（同じ世代なので selGen では見分けられない）
 let tickSeq = 0, shownSeq = 0;
-const SEG_NAME_MAX = 12; // 「タスク」欄の step の名前を、省略せずに出す長さ（文字数）
+const SEG_NAME_MAX = 12; // 「タスク」欄の step の名前を、省略せずに出す長さ（半角の文字数）
+const halfWidths = (s) => [...s].reduce((n, c) => n + (c > '\u00ff' ? 2 : 1), 0); // 全角は半角 2文字ぶんの幅をとる
 async function tick(){
   const reqRun = selectedRun, gen = selGen, seq = ++tickSeq;
   let raw;
@@ -570,7 +571,7 @@ async function tick(){
   const stepHead = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : (a.stepName ? ' ' : ''));
   const stepVal = stepHead + (m.currentIteration != null ? (stepHead ? '· ' : '') + esc(m.currentIteration) + '回目' : '');
   // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）
-  const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => s.name.length)));
+  const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => halfWidths(s.name))));
   const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
     <section class="c2 toprow" style="height:${TL_H}px">

@@ -2222,6 +2222,17 @@ test('タスク欄の「step」の行は「いまの step の名前（何番目 
   assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
 });
 
+test('区切りの 1列の幅は、一番長い名前の文字数（全角は 2文字ぶん）から決まり、12文字で頭打ちになる', async () => {
+  const widthOf = async (...names) => {
+    const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: names[0], stepIndex: 1 });
+    return /minmax\(min\(100%,(.+?)ch\),1fr\)/.exec(page.document.querySelector('.bar').getAttribute('style'))[1];
+  };
+  assert.equal(await widthOf('plan', 'review'), '6');
+  assert.equal(await widthOf('plan', '確認する'), '8');
+  assert.equal(await widthOf('plan', 'follow-up-review'), '12');
+  assert.equal(await widthOf(''), '0');
+});
+
 test('区切りは .bar の中に区切りの数だけ並び、状態ごとのクラスが付く。名前はその下に同じ順で並ぶ', async (t) => {
   const cases = {
     '進行中': [RUNNING_AT_REVIEW, ['done', 'pending', 'done', 'done', 'run']],
