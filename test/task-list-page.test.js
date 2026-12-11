@@ -481,6 +481,89 @@ test('「すべて表示（ほか N件）」を開いた後に応答が変わっ
   assert.equal(tiles(page.app).length, 26);
 });
 
+// ---------- 開いたものを閉じる・カラムの幅 ----------
+
+test('「すべて表示（ほか N件）」「ほか N件を表示」を開くと「閉じる」が出て、押すとたたんだ状態に戻り、フォーカスは開くボタンに移る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  foldedGoal(w, repo, uuid('1'), 'g', { objective: '目的' });
+  looseRuns(w, repo);
+  await w.start();
+  const page = await openList(w);
+  const frame = () => goalFrame(page.app, '目的');
+  assert.equal(byText(page.app, '閉じる'), null, '開く前から「閉じる」が出ている');
+  press(frame(), 'ほか 1件を表示');
+  assert.equal(tiles(frame()).length, 4);
+  focusAndPress(page, frame(), '閉じる');
+  assert.equal(tiles(frame()).length, 3);
+  assert.equal(activeOf(page), byText(frame(), 'ほか 1件を表示'));
+  press(page.app, 'すべて表示（ほか 5件）');
+  assert.equal(tiles(page.app).length, 28);
+  focusAndPress(page, page.app, '閉じる');
+  assert.equal(tiles(page.app).length, 23);
+  assert.equal(activeOf(page), byText(page.app, 'すべて表示（ほか 5件）'));
+});
+
+test('「すべて表示」「ほか N件を表示」「終了したゴール N件」を開いても、カラムの幅は開く前と変わらない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  foldedGoal(w, repo, uuid('1'), 'g', { objective: '進行中 1' });
+  foldedGoal(w, repo, uuid('2'), 'h', { objective: '進行中 2' });
+  for (const n of ['3', '4', '5', '6']) w.goal(repo, uuid(n), { objective: '終わった ' + n, status: 'completed' });
+  // 45件まで開くとバラのほうがずっと高くなり、開いた後の高さで分けると左右の枚数が変わる
+  for (let n = 0; n < 45; n++) w.run(repo, `20261201-${String(n).padStart(6, '0')}-run-${n}`, { startTime: day(1, `01:${String(n).padStart(2, '0')}:00`) });
+  await w.start();
+  const page = await openList(w);
+  page.ctx.innerWidth = 1600;
+  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す
+  const widths = () => [...page.app.innerHTML.matchAll(/style="([^"]*)"/g)].map((m) => m[1]);
+  const before = widths();
+  assert.ok(before.length >= 3, 'カラム・マネージャーの枠・バラの並びの幅: ' + before);
+  for (const text of ['すべて表示（ほか 25件）', 'ほか 1件を表示', '終了したゴール 4件']) {
+    press(page.app, text);
+    assert.deepEqual(widths(), before, '「' + text + '」を開いた後');
+  }
+});
+
+// ---------- 絞り込みを変えたとき ----------
+
+test('「すべて表示（ほか N件）」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る（どちらの向きでも。同じ絞り込みを押し直しても閉じない）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  looseRuns(w, repo);
+  await w.start();
+  const page = await openList(w);
+  for (const [from, to] of [['完了', 'すべて'], ['すべて', '完了']]) {
+    filterButton(page, from).click();
+    press(page.app, 'すべて表示（ほか 5件）');
+    await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分の表示');
+    filterButton(page, from).click();
+    assert.equal(tiles(page.app).length, 25, '同じ絞り込みの押し直しで閉じた');
+    filterButton(page, to).click();
+    assert.equal(tiles(page.app).length, 20, from + ' → ' + to);
+    assert.ok(byText(page.app, 'すべて表示（ほか 5件）'));
+  }
+});
+
+test('「ほか N件を表示」「終了したゴール N件」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: '進行中のゴール', createdAt: day(5) });
+  w.goal(repo, uuid('2'), { objective: '終わったゴール', status: 'completed', createdAt: day(5) });
+  for (let i = 1; i <= 5; i++) w.startedTask(repo, { name: 'open-' + i, summary: '進行中の完了 ' + i, goal_id: uuid('1'), runs: [{ slug: '2026120' + i + '-000000-open-' + i }] });
+  w.startedTask(repo, { name: 'done-1', summary: '終わったゴールの完了', goal_id: uuid('2'), runs: [{ slug: '20261206-000000-done-1' }] });
+  await w.start();
+  const page = await openList(w);
+  filterButton(page, '完了').click();
+  press(page.app, 'ほか 2件を表示');
+  press(page.app, '終了したゴール 1件');
+  await waitFor(() => tiles(page.app).length === 6, 'たたんだ分の表示');
+  filterButton(page, 'すべて').click();
+  assert.equal(tiles(page.app).length, 3);
+  assert.ok(byText(page.app, 'ほか 2件を表示'));
+  assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
+});
+
 test('応答が変わって描き直されても、スクロール位置を描く前の位置に戻す', async (t) => {
   const { w, gamma } = await standardWorld(t);
   const page = await openList(w);
