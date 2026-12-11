@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // takt-dashboard — TAKT (https://github.com/nrslib/takt) の run を見張るローカル Web ダッシュボード
-//   takt-dashboard                       最新 run を http://localhost:7331 で表示（実行中を優先）
+//   takt-dashboard                       タスクの一覧を http://localhost:7331 で表示（run の詳細は /?run=<run_dir>）
 //   takt-dashboard <run_dir>             run ディレクトリ固定
 //   takt-dashboard --port N              ポート変更
 //   takt-dashboard --roots ~/git,~/work  run を探すディレクトリ（その直下のリポジトリ / worktree も見る）。環境変数 TAKT_DASHBOARD_ROOTS でも可
@@ -760,6 +760,7 @@ function parseTasks(text) {
     summary: field(b, 'summary').replace(/^#+\s*/, '').split('\n')[0],
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
     pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'),
+    goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
   }));
 }
 // takt が PR を作ったタスクに書く pr_url を、画面のリンク用に読む。tasks.yaml の値をそのまま href にしないよう、http(s) だけを通し、
@@ -855,8 +856,8 @@ function state(sel, showAll = false) {
   const task = taskForRoot(active.root, taskCache);
   let currentTask = null;
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
-  // owner_pid は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
-  if (task) { const { owner_pid, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issues: links.issues }; }
+  // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
+  if (task) { const { owner_pid, goal_id, started_at, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root) },
@@ -879,6 +880,137 @@ function reportText(rel, sel) {
   return readFileSync(p, 'utf8');
 }
 
+// ---------- タスクの一覧 ----------
+// ログ（timeline）と routing は読まない。2秒ごとに全 run を対象にするので、meta.json・tasks.yaml・goal.json だけで組み立てる
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const stringOrNull = (v) => typeof v === 'string' && v.trim() ? v : null;
+const timeOf = (v) => { const ms = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isNaN(ms) ? 0 : ms; };
+const dateOrNull = (v) => timeOf(v) ? v : null; // tasks.yaml の null は、parseTasks では文字列の 'null' になる
+// カレントディレクトリが --roots の直下にもある・シンボリックリンク経由で見つかる、のように同じ場所が 2通りのパスで出てきても 1つとして扱う
+const realDir = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+
+// takt のゴール（<repo>/.takt/goals/<goal_id>/goal.json。takt 0.79.0 の dist/infra/goals/schema.js で確認した形）。
+// 形が違う・読めないゴールは、ID だけの記録（emptyGoal）にして枠は出す
+const emptyGoal = (goalId) => ({ goalId, objective: null, status: null, executionStatus: null, createdAt: null, pullRequest: null });
+function readGoals(repoDir) {
+  const goals = [];
+  for (const dir of listDirs(path.join(repoDir, '.takt', 'goals'))) {
+    const goalId = path.basename(dir), file = path.join(dir, 'goal.json');
+    if (!existsSync(file)) continue;
+    let g = null; try { g = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+    if (!isPlainObject(g)) { goals.push(emptyGoal(goalId)); continue; }
+    const pr = isPlainObject(g.pullRequest) && Number.isSafeInteger(g.pullRequest.number) && g.pullRequest.number > 0
+      ? { number: g.pullRequest.number, url: prLinkOf(g.pullRequest.url)?.url ?? null } : null;
+    goals.push({ goalId, objective: stringOrNull(g.objective), status: stringOrNull(g.status), executionStatus: stringOrNull(g.executionStatus), createdAt: dateOrNull(g.createdAt), pullRequest: pr });
+  }
+  return goals;
+}
+// takt のワークスペース（TAKT_DIR/workspaces/<id>/workspace.json。takt 0.79.0 の dist/infra/config/global/workspaceRegistry.js で確認した形）。形が違うものは無いものとして扱う
+function readWorkspaces() {
+  const out = [];
+  for (const dir of listDirs(path.join(TAKT_DIR, 'workspaces')).sort()) {
+    let w; try { w = JSON.parse(readFileSync(path.join(dir, 'workspace.json'), 'utf8')); } catch { continue; }
+    if (!isPlainObject(w) || !stringOrNull(w.id) || !stringOrNull(w.name) || !Array.isArray(w.repositoryDirectories)) continue;
+    out.push({ id: w.id, name: w.name, repoDirs: new Set(w.repositoryDirectories.filter((d) => typeof d === 'string').map((d) => path.resolve(d))) });
+  }
+  return out;
+}
+// タイルの状態の分類。件数・並び順・画面の絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
+const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
+const GROUP_ORDER = ['pending', 'running', 'failed', 'completed'];
+function byTileOrder(a, b) {
+  if (a.group !== b.group) return GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group);
+  return a.group === 'pending' ? timeOf(b.createdAt) - timeOf(a.createdAt) : timeOf(b.startTime) - timeOf(a.startTime);
+}
+function runTile(r, { status, label, repo, isOldRun }) {
+  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, createdAt: null,
+    startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: stringOrNull(r.meta.currentStep) };
+}
+const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
+// run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
+function taskTile(t, label, repo) {
+  const status = taskStatus(t);
+  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, createdAt: dateOrNull(t.created_at),
+    startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null };
+}
+// タスクの新しい run。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無い
+function currentRunOf(t, worktreeRuns, repoRuns) {
+  if (t.status === 'pending') return null;
+  if (t.run_slug) return [...worktreeRuns, ...repoRuns].find((r) => r.meta.runSlug === t.run_slug) ?? null;
+  // 実行を始めた直後は run_slug がまだ無い（takt 0.79.0 の dist/infra/task/taskRecordMutations.js）。やり直しのときに前の run を新しい run と取り違えないよう、実行中の run だけを見る
+  const newest = [...worktreeRuns].sort((a, b) => timeOf(b.meta.startTime) - timeOf(a.meta.startTime));
+  return newest.find((r) => t.status !== 'running' || r.meta.status === 'running') ?? null;
+}
+function taskList() {
+  const runsByRoot = new Map(), seenRuns = new Set();
+  for (const r of findRuns(new Map())) {
+    const real = realDir(r.runDir);
+    if (seenRuns.has(real)) continue;
+    seenRuns.add(real);
+    const root = realDir(r.root);
+    runsByRoot.set(root, [...(runsByRoot.get(root) ?? []), r]);
+  }
+  const runsIn = (dir) => runsByRoot.get(dir) ?? [];
+  const repos = [...new Set(repoCandidates().map(realDir))].map((dir) => {
+    let tasks = []; try { tasks = parseTasks(readFileSync(path.join(dir, '.takt', 'tasks.yaml'), 'utf8')); } catch {}
+    return { dir, name: path.basename(dir), goals: new Map(readGoals(dir).map((g) => [g.goalId, { ...g, tasks: [] }])),
+      entries: tasks.map((t) => ({ t, worktree: t.worktree_path ? realDir(t.worktree_path) : null, run: null, oldRuns: [] })) };
+  });
+  // 1つの run を 2枚のタイルにしない。複数のタスクが同じ worktree を使うことがあるので、全タスクの新しい run を決めてから、残りを古い run にする
+  const usedRuns = new Set();
+  const entries = repos.flatMap((repo) => repo.entries.map((e) => ({ e, repo })));
+  for (const { e, repo } of entries) {
+    const run = currentRunOf(e.t, e.worktree ? runsIn(e.worktree) : [], runsIn(repo.dir));
+    if (run && !usedRuns.has(run)) { e.run = run; usedRuns.add(run); }
+  }
+  for (const { e, repo } of entries) {
+    if (!e.worktree || e.worktree === repo.dir) continue;
+    e.oldRuns = runsIn(e.worktree).filter((r) => !usedRuns.has(r));
+    for (const r of e.oldRuns) usedRuns.add(r);
+  }
+  const loose = [];
+  for (const { e: { t, run, oldRuns }, repo } of entries) {
+    const label = t.summary || t.name;
+    // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
+    const main = run ? runTile(run, { status: ['exceeded', 'pr_failed'].includes(t.status) ? t.status : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
+    const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true }))];
+    if (!t.goal_id) { loose.push(...tiles); continue; }
+    if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });
+    repo.goals.get(t.goal_id).tasks.push(...tiles);
+  }
+  const worktreeOwner = new Map(repos.flatMap((repo) => worktreePathsOf(repo.dir).map((wt) => [realDir(wt), repo.name])));
+  for (const [root, runs] of runsByRoot) {
+    const repo = worktreeOwner.get(root) ?? path.basename(root);
+    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false }));
+  }
+  loose.sort(byTileOrder);
+
+  const workspaces = readWorkspaces(), managers = new Map();
+  const hasRunning = (goal) => goal.tasks.some((x) => x.group === 'running');
+  const byRunningThenNew = (isRunning, createdMs) => (a, b) => Number(isRunning(b)) - Number(isRunning(a)) || createdMs(b) - createdMs(a);
+  for (const repo of repos) {
+    if (!repo.goals.size) continue;
+    const ws = workspaces.find((w) => w.repoDirs.has(repo.dir));
+    const base = ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repo.dir, name: repo.name };
+    const id = base.kind + ':' + base.key;
+    if (!managers.has(id)) managers.set(id, { ...base, goals: [] });
+    for (const g of repo.goals.values()) {
+      const current = g.tasks.filter((x) => !x.isOldRun);
+      managers.get(id).goals.push({ ...g, repoDir: repo.dir, repo: repo.name, doneCount: current.filter((x) => x.group === 'completed').length, taskCount: current.length, tasks: g.tasks.sort(byTileOrder) });
+    }
+  }
+  const list = [...managers.values()];
+  for (const m of list) {
+    m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
+    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
+  }
+  list.sort(byRunningThenNew((m) => m.goals.some(hasRunning), (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)))));
+  const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
+  const counts = { all: all.length };
+  for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;
+  return { counts, managers: list, loose };
+}
+
 // ---------- HTML ----------
 // 画面は bin/ui/（index.html・app.css・app.js）。index.html の <link> と <script src> をファイルの中身に置き換えて 1 枚の HTML にして返す。
 // 配信のルートは / だけで済み、npm link 中はブラウザのリロードで編集が反映される（リクエストごとに読む）
@@ -892,6 +1024,8 @@ function pageHtml() {
   let html = read('index.html');
   html = inline(html, '<link rel="stylesheet" href="app.css">', '<style>\n' + read('app.css') + '</style>');
   html = inline(html, '<script src="app.js"></script>', '<script>\n' + read('app.js') + '</script>');
+  // <run_dir> 固定のときは / でも run の詳細を開く。画面は固定かどうかを知らないので、印を付けて伝える
+  if (FIXED_RUN) html = inline(html, '<main id="app">', '<main id="app" data-fixed-run>');
   return html;
 }
 
@@ -922,6 +1056,12 @@ createServer({ requireHostHeader: false }, (req, res) => {
     if (url.pathname === '/api/state') {
       // 例外時に 500 を返せるよう、本文を作ってからヘッダーを書く
       const body = JSON.stringify(state(url.searchParams.get('run') || null, url.searchParams.get('all') === '1'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(body);
+      return;
+    }
+    if (url.pathname === '/api/tasks') {
+      const body = JSON.stringify(taskList()); // 例外時に 500 を返せるよう、本文を作ってからヘッダーを書く
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(body);
       return;
