@@ -90,7 +90,7 @@ The dashboard keeps its own data in `~/.config/takt-dashboard/`. It never writes
 | File | Contents |
 |---|---|
 | `config.yaml` | The settings above (optional) |
-| `routing/<run slug>.json` | The provider assignments recorded for each run (generated automatically) |
+| `routing/<run slug>.json` | The provider assignments and the segments (the list of steps) of the bar under 「タスク」 ("Task") recorded for each run (generated automatically) |
 | `takt-logo.svg` | Only if you want to replace the header logo (optional). Normally the logo bundled with takt (`docs/assets/takt-logo-dark.svg`) is used automatically |
 
 ## Viewing a run from another machine
@@ -144,7 +144,7 @@ The dashboard is read-only. Creating tasks and actions such as PRs and merges ar
 
 ## Caveats
 
-- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0** and **0.78.0**. For the task list, the format of goals and workspaces was checked against the code of takt **0.79.0**, but not yet against real files or 0.79.0 run logs. Keeping up with future takt versions is not promised.
+- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0**, **0.78.0** and **0.79.0**. For the task list, the format of goals and workspaces was checked against the code of takt **0.79.0**, but not yet against real files. Keeping up with future takt versions is not promised.
 - Run data lives in each worktree's `.takt/runs/`. Deleting a task in `takt list` removes its run from the dashboard too.
 - Local use only (it binds to `localhost` only). There is no authentication.
 - The UI is Japanese only. English is planned.

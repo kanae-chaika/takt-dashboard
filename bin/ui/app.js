@@ -405,17 +405,27 @@ function setViewerTitle(text, hover = ''){ const t = document.getElementById('vt
 function fillViewer(text, fontSize, isReport){
   const body = document.getElementById('vbody'), md = document.getElementById('vmd');
   document.querySelector('#viewer .box').style.width = ''; isWidthFitted = false; // 判定・エラー・別のレポートは既定の幅（app.css の min(1000px,100%)）から決め直す
-  body.textContent = text; body.scrollTop = 0; body.style.fontSize = fontSize;
+  body.textContent = text; body.style.fontSize = fontSize;
   let html = null;
   if (isReport) try { html = renderMarkdown(text); } catch {} // 変換に失敗しても、元のテキストでは読めるようにする
-  hasPreview = html !== null; md.innerHTML = html ?? ''; md.scrollTop = 0;
+  hasPreview = html !== null; md.innerHTML = html ?? '';
+  toTopIds.add('vbody'); toTopIds.add('vmd');
   showViewerMode();
+}
+// 中身を入れ替えた後、まだ一番上へ戻していない側（#vbody・#vmd の id）。描画されていない要素（閉じた dialog の中・hidden の側）への scrollTop = 0 は
+// ブラウザで効かず、表示に戻すと前の位置が出る（Chrome で確認）ので、入れ替えた時点ではなく、その側が見えた時点で 0 にする。
+// 戻した側は外す（同じレポートのまま「プレビュー」「元のテキスト」を切り替えたときは、それぞれの位置を保つため）
+const toTopIds = new Set();
+function scrollShownToTop(){
+  if (!document.getElementById('viewer').open) return;
+  for (const id of toTopIds) { const el = document.getElementById(id); if (!el.hidden) { el.scrollTop = 0; toTopIds.delete(id); } }
 }
 function showViewerMode(){
   const isPreview = hasPreview && !isReportRaw, sw = document.getElementById('vmode');
   document.getElementById('vbody').hidden = isPreview; document.getElementById('vmd').hidden = !isPreview;
   sw.hidden = !hasPreview; // 「プレビュー」「元のテキスト」を並べ、いま出しているほうを aria-pressed で示す（色も aria-pressed で付ける）
   for (const b of sw.querySelectorAll('button[data-mode]')) b.setAttribute('aria-pressed', String((b.dataset.mode === 'raw') === isReportRaw));
+  scrollShownToTop();
 }
 document.getElementById('vmode').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) { isReportRaw = b.dataset.mode === 'raw'; showViewerMode(); fitViewerWidth(); } });
 // プレビューの表がモーダルからはみ出すときは、一番はみ出す表が収まる幅まで広げる。上限は 100%（画面の幅から #viewer の余白を除いた幅）で、それでも収まらない表は横スクロールのまま。
@@ -437,7 +447,7 @@ document.getElementById('vsteps').addEventListener('click', (e) => {
 });
 function noteOpener(el){ viewerOpener = locate(el); viewerGen++; }
 // showModal で背景を操作できなくし（Tab・クリックとも）、フォーカスを中へ移す。開いたまま別の内容に切り替えるときは呼び直さない
-function showViewer(){ const v = document.getElementById('viewer'); if (!v.open) v.showModal(); }
+function showViewer(){ const v = document.getElementById('viewer'); if (!v.open) v.showModal(); scrollShownToTop(); }
 function closeViewer(){ const v = document.getElementById('viewer'); if (v.open) v.close(); }
 // Esc（dialog 標準）・×・背景のどれで閉じてもここを通る
 document.getElementById('viewer').addEventListener('close', () => {
@@ -557,7 +567,14 @@ async function tick(){
   // completed の run は、最後の判定（maintenance なら final-gate の APPROVE など）をバッジの横に出す。判定が無ければ出さない
   const judgedAt = (r) => r.judge.ts || r.ts;
   const finalIdx = m.status==='completed' ? tl.reduce((best, r, i) => (r.judge && r.judge.label && (best < 0 || judgedAt(r) >= judgedAt(tl[best]))) ? i : best, -1) : -1;
-  const pct = MAX ? Math.min(100, Math.round((m.currentIteration ?? 0) / MAX * 100)) : 0;
+  // step ごとの区切り（サーバーが yaml とログから作る。作れないときは空で、バーを出さず文字だけにする）。
+  // 名前を黄にするのは進行中の run のいまの step だけ（前の step に戻ったときに黄になるほかの区切りの名前は灰。終わった run では黄にしない）
+  const segs = a.segments ?? [];
+  // 名前がまだ無い run（step_start も currentStep も無い）は「N回目」だけにする（区切りの「·」を先頭に出さない）
+  const stepHead = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : (a.stepName ? ' ' : ''));
+  const stepVal = stepHead + (m.currentIteration != null ? (stepHead ? '· ' : '') + esc(m.currentIteration) + '回目' : '');
+  const stepBar = segs.length ? '<div class="bar">' + segs.map((s) => '<div class="seg-' + escA(s.state) + '"></div>').join('') + '</div>'
+    + '<div class="seg-names">' + segs.map((s, i) => '<span' + (m.status === 'running' && i + 1 === a.stepIndex ? ' class="now"' : '') + '>' + esc(s.name) + '</span>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
     <section class="c2 toprow" style="height:${TL_H}px">
       <h2>タスク</h2>
@@ -569,8 +586,8 @@ async function tick(){
       <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
       ${isTaskOfThisRun(st.currentTask, m) && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
-      <div class="row"><span class="k">イテレーション</span><span>${esc(m.currentIteration)} / ${MAX ?? '?'}</span></div>
-      <div class="bar"><div style="width:${pct}%"></div></div>
+      <div class="row${segs.length ? ' has-bar' : ''}"><span class="k">step</span><span>${stepVal}</span></div>
+      ${stepBar}
       ${startAt(m.startTime, true) ? '<div class="row" style="margin-top:8px"><span class="k">開始</span><span>'+startAt(m.startTime, true)+'</span></div><div class="row"><span class="k">経過時間</span><span id="elapsed">'+fmt(end - startMs(m.startTime))+'</span></div>' : ''}
       ${(m.resume_point?.stack ?? []).length > 1 ? '<div class="stack">'+stack+'</div>' : ''}
       ${a.reports.length ? '<h2 style="margin-top:14px">未分類のレポート</h2><div id="reps" class="scroll" style="overflow:auto;max-height:160px">'+a.reports.slice().reverse().map(r => '<div class="row"><button type="button" class="rep" data-rel="'+escA(r.rel)+'">'+esc(r.rel)+'</button><span class="k">'+r.size+' B</span></div>').join('')+'</div>' : ''}

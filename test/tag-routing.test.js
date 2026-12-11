@@ -90,6 +90,17 @@ steps:
       - coding
 `;
 
+// 配列の「- 」を親のキーと同じ字下げで書いた yaml（YAML では字下げを省ける）
+const NOINDENTWF_YAML = `name: noindentwf
+steps:
+- name: reviewers
+  parallel:
+  - name: arch-review
+    tags:
+    - review
+max_steps: 30
+`;
+
 // 一度表示した後に yaml を書き換える run 用（ほかの run の表示に影響しないよう別のワークフローにする）
 const KEEPWF_YAML = `name: keepwf
 steps:
@@ -148,6 +159,7 @@ const RUN_DEFS = {
   missing: ['20261101-100200-missing', { workflow: 'missingwf', subs: [['arch-review', 'missingwf'], ['flow-review', undefined]] }],
   oldsnap: ['20261101-100300-oldsnap', { workflow: 'tagwf', subs: [['arch-review', 'tagwf']] }],
   keep: ['20261101-100400-keep', { workflow: 'keepwf', subs: [['arch-review', 'keepwf']] }],
+  noindent: ['20261101-100700-noindent', { workflow: 'noindentwf', subs: [['arch-review', 'noindentwf']] }],
   prj: ['20261101-100500-prj', { workflow: 'prjwf', subs: [['arch-review', 'prjwf']] }],
 };
 const runPath = (k) => path.join(RUNS, RUN_DEFS[k][0]);
@@ -161,6 +173,7 @@ before(async () => {
   fs.writeFileSync(path.join(HOME, '.takt', 'runtime.yaml'), RUNTIME_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'tagwf.yaml'), TAGWF_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'keepwf.yaml'), KEEPWF_YAML);
+  fs.writeFileSync(path.join(HOME_WF, 'noindentwf.yaml'), NOINDENTWF_YAML);
   fs.writeFileSync(path.join(REPO_WF, 'prjwf.yaml'), PRJWF_REPO_YAML);
   fs.writeFileSync(path.join(HOME_WF, 'prjwf.yaml'), PRJWF_HOME_YAML);
   for (const [slug, opts] of Object.values(RUN_DEFS)) writeRun(slug, opts);
@@ -224,6 +237,10 @@ test('step の name: が最初のキーでなくても（tags: や description: 
 
 test('- の後の空白が複数ある要素（-   name:）も、キーの実際の位置で step と認識する', async () => {
   assert.deepEqual(await subPm(RUN_TAG, 'wide-dash-review'), { provider: 'codex', model: 'gpt-5', source: 'runtime.yaml' });
+});
+
+test('steps: と同じ字下げで「- name:」を書いた yaml でも、tag の profile を使う', async () => {
+  assert.deepEqual(await subPm(runPath('noindent'), 'arch-review'), { provider: 'codex', model: 'gpt-5', source: 'runtime.yaml' });
 });
 
 test('複数行にまたがるフロー形式の tags: [a,\\n b] は閉じ括弧まで読む', async () => {
