@@ -1,6 +1,6 @@
 // 実行: node --test test/a11y.test.js
 // 画面のキーボード操作・モーダル・ラベル（Issue #1 の指摘 11〜14）と、状態・レポートの取得失敗の表示・タスクキューのパスの表示（指摘 15・16）、レポートの Markdown プレビューと元のテキストの切替、
-// 判定のモーダルからその step のレポートへの切替（Issue #51）、はみ出す表に合わせたモーダルの幅（Issue #50）。
+// 判定のモーダルからその step のレポートへの切替（Issue #51）、はみ出す表に合わせたモーダルの幅（Issue #50）、タスク欄の「run」と「タスク」の行（Issue #52）。
 // bin/takt-dashboard を子プロセスで起動し、/ の HTML と、その中の <script> を node:vm で動かした結果で確認する。
 // ブラウザは使えない（依存ライブラリを入れない）ので、小さな DOM の代わり（test/fake-dom.js の FakeDocument）で動かす。
 // FakeDocument は、ブラウザが行う次の動作だけを真似する:
@@ -416,12 +416,19 @@ test('タスク欄のリポジトリ・Issue・PR のリンクにフォーカス
 // ---------- タスク欄の「Issue」の行 ----------
 
 const ISSUE_REPO_URL = 'https://github.com/example/my-repo';
-// /api/state の応答の currentTask を差し替えて描いたページ（この run の fixture には tasks.yaml が無いため）
-async function pageWithTask(currentTask, { repoUrl = ISSUE_REPO_URL, search = '' } = {}) {
-  const real = JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
+// /api/state の応答の currentTask を差し替えた応答（この run の fixture には tasks.yaml が無いため）。currentTask が null なら、対応するタスクが無い応答。
+// runStatus を渡すと active.meta.status（run の状態）を差し替え、meta は渡した値で上書きする
+function stateWithTask(real, currentTask, { repoUrl = ISSUE_REPO_URL, runStatus, meta } = {}) {
+  const active = { ...real.active, meta: { ...real.active.meta, ...(runStatus ? { status: runStatus } : {}), ...meta } };
+  return JSON.stringify({ ...real, active, repoUrl, currentTask: currentTask && { name: 'task-a11y', summary: 'タスク', branch: '', raw: '', pr: null, ...currentTask } });
+}
+const fetchRunState = async () => JSON.parse(await (await fetch(server.base + '/api/state?run=' + encodeURIComponent(RUN))).text());
+// stateWithTask の応答で描いたページ
+async function pageWithTask(currentTask, { search = '', ...opts } = {}) {
+  const real = await fetchRunState();
   const page = loadPage(undefined, search);
   await waitFor(() => page.document.querySelector('#tl table'), '最初の描画');
-  stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...real, repoUrl, currentTask: { name: 'task-a11y', summary: 'タスク', branch: '', raw: '', pr: null, ...currentTask } })) }));
+  stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(stateWithTask(real, currentTask, opts)) }));
   await page.ctx.tick();
   return page;
 }
@@ -474,6 +481,170 @@ test('?demo=1 では、Issue の番号とリンク先を、件数とリンクの
   const html = page.document.getElementById('app').innerHTML;
   assert.ok(!html.includes('real-owner'), '実際のリポジトリの URL を出さない');
   for (const n of ['#50', '#51', '#52']) assert.ok(!html.includes(n), '実際の番号 ' + n + ' を出さない');
+});
+
+// ---------- タスク欄の「run」と「タスク」の行（Issue #52） ----------
+// run の状態（meta.json の status）は「run」の行、タスクの状態（tasks.yaml の status）は食い違うときだけ「タスク」の行に出す
+
+const appHtml = (page) => page.document.getElementById('app').innerHTML;
+// 項目名が key の行（左に項目名、右に値）。値の中身（inner）と、#app の HTML の中の位置を返す。値に <div> は入らない前提で、最初の </div> までを行とする
+function rowsOf(page, key) {
+  const html = appHtml(page);
+  return [...html.matchAll(new RegExp('<div class="row"><span class="k">' + key + '</span>([\\s\\S]*?)</div>', 'g'))].map((m) => ({ inner: m[1], start: m.index, end: m.index + m[0].length }));
+}
+function oneRow(page, key) {
+  const rows = rowsOf(page, key);
+  assert.equal(rows.length, 1, '「' + key + '」の行は 1つ: ' + rows.map((r) => r.inner).join(' | '));
+  return rows[0];
+}
+const BRANCH = 'takt/52-task-status';
+
+test('タスク欄のバッジの行は、項目名「run」の行になり、run の状態のバッジと最終の判定を値の側に出す', async () => {
+  const page = await pageWithTask({ status: 'completed', branch: BRANCH });
+  const run = oneRow(page, 'run');
+  // 値は項目名の後ろの <span> の中（ほかの行と同じ形）。バッジ・判定が項目名の外の左側に残らない
+  assert.match(run.inner, /^<span[^>]*>[\s\S]*<span class="badge b-completed">completed<\/span>/, run.inner);
+  assert.match(run.inner, /<button[^>]*class="judge[^"]*"[^>]*data-ji=/, '最終の判定が「run」の行の中にある: ' + run.inner);
+  assert.ok(!appHtml(page).includes('style="margin:8px 0"'), '項目名の無いバッジの行は残さない');
+  // 判定のボタンは今までどおりタスク欄から開ける
+  assert.ok(page.document.querySelector('section.c2 .judge[data-ji]'), 'タスク欄の判定のボタン');
+  // 位置は今のバッジの行と同じ（「ブランチ」の後、「ワークフロー」の前）
+  const branch = oneRow(page, 'ブランチ'), wf = oneRow(page, 'ワークフロー');
+  assert.ok(branch.end <= run.start && run.end <= wf.start, '「ブランチ」→「run」→「ワークフロー」の順');
+});
+
+test('「run」の行のバッジは run の状態の文言のまま（中断は「中断」）で、判定は completed のときだけ出す', async () => {
+  const page = await pageWithTask({ status: 'interrupted' }, { runStatus: 'interrupted' });
+  const run = oneRow(page, 'run');
+  assert.match(run.inner, /<span class="badge b-interrupted">中断<\/span>/, run.inner);
+  assert.ok(!/class="judge/.test(run.inner), '完了していない run には最終の判定を出さない: ' + run.inner);
+});
+
+test('「run」の行は、対応するタスクが無い run でも出す', async () => {
+  const page = await pageWithTask(null);
+  assert.match(oneRow(page, 'run').inner, /<span class="badge b-completed">completed<\/span>/);
+});
+
+for (const [runStatus, taskStatus] of [['completed', 'failed'], ['completed', 'pr_failed'], ['completed', 'exceeded'], ['failed', 'completed']]) {
+  test(`run が ${runStatus}・タスクが ${taskStatus} のように食い違うときは、「run」の行の直後に「タスク」の行を足し、タスクの状態のバッジを出す`, async () => {
+    const page = await pageWithTask({ status: taskStatus, branch: BRANCH }, { runStatus });
+    const run = oneRow(page, 'run'), task = oneRow(page, 'タスク');
+    assert.match(run.inner, new RegExp('<span class="badge b-' + runStatus + '">' + runStatus + '</span>'), '「run」の行は run の状態のまま: ' + run.inner);
+    assert.ok(!run.inner.includes('b-' + taskStatus + '"'), '「run」の行のバッジをタスクの状態に書き換えない');
+    assert.match(task.inner, new RegExp('<span class="badge b-' + taskStatus + '">' + taskStatus + '</span>'), task.inner);
+    assert.equal(appHtml(page).slice(run.end, task.start).trim(), '', '「タスク」の行は「run」の行の直後');
+  });
+}
+
+for (const [runStatus, taskStatus] of [['completed', 'completed'], ['failed', 'failed'], ['interrupted', 'interrupted'], ['completed', '']]) {
+  test(`run が ${runStatus}・タスクが ${taskStatus || '（status が空）'} のときは、「タスク」の行を出さない`, async () => {
+    const page = await pageWithTask({ status: taskStatus, failure_error: '' }, { runStatus });
+    oneRow(page, 'run');
+    assert.deepEqual(rowsOf(page, 'タスク'), []);
+  });
+}
+
+test('この run に対応するタスクが tasks.yaml に無いときは、「タスク」の行を出さない', async () => {
+  const page = await pageWithTask(null);
+  assert.deepEqual(rowsOf(page, 'タスク'), []);
+});
+
+test('「タスク」の行の値は、タスクの状態のバッジと、その下に failure_error の理由（エスケープ済み）を出す', async () => {
+  const page = await pageWithTask({ status: 'pr_failed', failure_error: 'PR creation failed: <b>x</b> & "y"' });
+  const task = oneRow(page, 'タスク');
+  // 値の要素は狭い幅で折り返すための class（taskv）を持つ
+  assert.match(task.inner, /^<span class="taskv">/, task.inner);
+  const badgeAt = task.inner.indexOf('<span class="badge b-pr_failed">pr_failed</span>');
+  const reasonAt = task.inner.indexOf('<span class="err">PR creation failed: &lt;b&gt;x&lt;/b&gt; &amp; ');
+  assert.ok(badgeAt >= 0 && reasonAt > badgeAt, 'バッジの後に理由: ' + task.inner);
+  assert.ok(!appHtml(page).includes('<b>x</b>'), 'tasks.yaml の値をそのまま HTML にしない');
+});
+
+test('failure_error が空なら、「タスク」の行に理由の要素を出さない', async () => {
+  const page = await pageWithTask({ status: 'exceeded', failure_error: '' });
+  const task = oneRow(page, 'タスク');
+  assert.match(task.inner, /<span class="badge b-exceeded">exceeded<\/span>/);
+  assert.ok(!task.inner.includes('class="err"'), task.inner);
+});
+
+test('同じページで再描画が続いても、「run」と「タスク」の行は消えず、理由は最新の応答のものになる', async () => {
+  const real = await fetchRunState();
+  const page = loadPage();
+  await waitFor(() => page.document.querySelector('#tl table'), '最初の描画');
+  const respond = (body) => stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(body) }));
+  const check = (reason, what) => {
+    oneRow(page, 'run');
+    const task = oneRow(page, 'タスク');
+    assert.match(task.inner, /<span class="badge b-failed">failed<\/span>/, what);
+    assert.ok(task.inner.includes('<span class="err">' + reason + '</span>'), what + ': ' + task.inner);
+  };
+  respond(stateWithTask(real, { status: 'failed', failure_error: '理由 A' }, { meta: { workflow: 'redrawn-1' } }));
+  await page.ctx.tick();
+  assert.ok(appHtml(page).includes('redrawn-1'), '#app が描き直されている（前提）');
+  check('理由 A', '1回目の描画');
+  // 応答の中身が変わって #app を作り直す
+  const second = stateWithTask(real, { status: 'failed', failure_error: '理由 B' }, { meta: { workflow: 'redrawn-2' } });
+  respond(second);
+  await page.ctx.tick();
+  assert.ok(appHtml(page).includes('redrawn-2'), '#app が描き直されている（前提）');
+  check('理由 B', '中身が変わった後の描画');
+  assert.ok(!appHtml(page).includes('理由 A'), '前の応答の理由を残さない');
+  // 同じ応答（経過時間だけを更新する経路）
+  await page.ctx.tick();
+  check('理由 B', '同じ応答の後');
+});
+
+test('?demo=1 では、「タスク」の行は出し、理由は実際の文字列（タスク名などを含む）を出さず仮の値にする', async () => {
+  const REAL = 'PR creation failed: Command failed: gh pr create --title real-task-name --body ## Summary';
+  const page = await pageWithTask({ status: 'pr_failed', name: 'real-task-name', failure_error: REAL }, { search: '?demo=1' });
+  const task = oneRow(page, 'タスク');
+  assert.match(task.inner, /<span class="badge b-pr_failed">pr_failed<\/span>/);
+  assert.match(task.inner, /<span class="err">[^<]+<\/span>/, '理由のある行は、仮の理由を出す: ' + task.inner);
+  const html = appHtml(page);
+  assert.ok(!html.includes('real-task-name') && !html.includes('gh pr create'), '実際の理由を出さない');
+});
+
+test('?demo=1 でも、failure_error が空なら理由の要素を出さない', async () => {
+  const page = await pageWithTask({ status: 'pr_failed', failure_error: '' }, { search: '?demo=1' });
+  assert.ok(!oneRow(page, 'タスク').inner.includes('class="err"'));
+});
+
+// タスクは worktree で引くので、同じ worktree で再実行した後に古い run を開くと、新しい run のタスク（run_slug が別）が返る
+for (const search of ['', '?demo=1']) {
+  const where = search ? '（?demo=1）' : '';
+  test(`タスクの run_slug が表示中の run と違うときは、状態が食い違っても「タスク」の行を出さない${where}`, async () => {
+    const page = await pageWithTask({ status: 'pr_failed', run_slug: 'run-new', failure_error: '新しい run の理由' }, { meta: { runSlug: 'run-old' }, search });
+    oneRow(page, 'run');
+    assert.deepEqual(rowsOf(page, 'タスク'), []);
+    assert.ok(!appHtml(page).includes('新しい run の理由'), '別の run の理由を出さない');
+  });
+
+  test(`タスクの run_slug が表示中の run と同じときは、「タスク」の行を出す${where}`, async () => {
+    const page = await pageWithTask({ status: 'pr_failed', run_slug: 'run-same', failure_error: '理由' }, { meta: { runSlug: 'run-same' }, search });
+    assert.match(oneRow(page, 'タスク').inner, /<span class="badge b-pr_failed">pr_failed<\/span>/);
+  });
+}
+
+// / の HTML に埋め込まれた CSS の規則（セレクタ → 宣言の空白を除いた文字列）
+function cssRules() {
+  const css = HTML.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((s) => s.trim().replace(/\s+/g, ' ')), decl: m[2].replace(/\s+/g, '') }));
+}
+const declOf = (selector) => cssRules().filter((r) => r.selectors.includes(selector)).map((r) => r.decl).join(';');
+
+test('「タスク」の行の値は、狭い幅でもはみ出さないよう縮んで折り返す（項目名は折り返さないまま）', () => {
+  const v = declOf('.row .taskv');
+  assert.ok(v.includes('min-width:0'), '.row .taskv: ' + v);
+  assert.ok(v.includes('overflow-wrap:anywhere'), '.row .taskv: ' + v);
+  assert.ok(declOf('.row .k').includes('white-space:nowrap'), '項目名の折り返さない指定は残す');
+});
+
+test('pr_failed のバッジは failed と同じ色で出す', () => {
+  const failed = declOf('.b-failed'), prFailed = declOf('.b-pr_failed');
+  for (const d of ['background:rgba(229,124,117,.14)', 'color:var(--err)']) {
+    assert.ok(failed.includes(d), '.b-failed（前提）: ' + failed);
+    assert.ok(prFailed.includes(d), '.b-pr_failed: ' + prFailed);
+  }
 });
 
 test('再描画で前に行が増えて data-ji の添字がずれても、フォーカスは同じ判定・エラーに戻る', async (t) => {

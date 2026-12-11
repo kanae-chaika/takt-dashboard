@@ -759,9 +759,48 @@ function parseTasks(text) {
     name: field(b, 'name'), status: field(b, 'status'), workflow: field(b, 'workflow'), issue: field(b, 'issue'),
     summary: field(b, 'summary').replace(/^#+\s*/, '').split('\n')[0],
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
-    pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'),
+    pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'), failure_error: failureErrorOf(b),
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
   }));
+}
+// 失敗したタスクの理由（failure: の下の error:）の 1行目。無ければ空文字。
+// takt は step の失敗や後始末（コミット・push・PR の作成）の失敗で failure（step・error・last_message・retryable）を書く。
+// pr_failed の error は PR の本文まで含むので、画面には 1行目だけを出す（全文は raw でタスクキューに出る）。
+// 字下げは yaml の stringify のとおり、failure: が 4 スペース（先頭キーなら「  - 」）、その中のキーが 6 スペース、値の継続行が 8 スペース以上。
+// error: をちょうど 6 スペースの行に限るのは、last_message などの本文（8 スペース以上）にある error: の字面を拾わないため。
+// 字下げは \s ではなく半角スペースで数える（\s は改行にも一致し、前の行をまたいで一致する）
+function failureErrorOf(block) {
+  // 行末の \r は落とす（改行が CRLF の tasks.yaml でも、failure: の行と値を読めるように）
+  const lines = block.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^(?: {4}|  - )failure:[ \t]*$/.test(l));
+  if (start < 0) return '';
+  const body = [];
+  for (const l of lines.slice(start + 1)) { if (l.trim() === '' || /^ {6}/.test(l)) body.push(l); else break; }
+  const at = body.findIndex((l) => /^ {6}error:/.test(l));
+  if (at < 0) return '';
+  const v = body[at].replace(/^ {6}error:[ \t]*/, '').trim();
+  // 値の継続行（8 スペース以上、または空行）。6 スペースの次のキーの手前まで
+  const cont = [];
+  for (const l of body.slice(at + 1)) { if (l.trim() === '' || /^ {8}/.test(l)) cont.push(l.trim()); else break; }
+  // 最初の段落（空行の手前まで）を空白 1つでつなぐ。YAML の折り返し（> と引用符なしの値）は改行が空白 1つになる
+  const paragraph = (ls) => { const out = []; for (const l of ls) { if (l === '') { if (out.length) break; } else out.push(l); } return out.join(' '); };
+  // ブロックの見出しは、字下げの指定（1〜9）と末尾の改行の指定（- / +）がどちらの順でも付く（|2-・|-2・>2 など）。
+  // yaml の stringify は、値の 1行目が空白で始まるときに字下げの指定を付ける。指定つきをブロックとして読まないと、見出しと 2行目以降まで理由に入る
+  const header = '(?:[1-9][-+]?|[-+][1-9]?)?$';
+  if (new RegExp('^\\|' + header).test(v)) return cont.find((l) => l !== '') ?? '';
+  if (new RegExp('^>' + header).test(v)) return paragraph(cont);
+  if (/^["']/.test(v)) {
+    // 引用文字列: 閉じ引用符の行までつなぐ（引用符の中の空行は改行になるが、1行目には要らないので見ない）
+    const q = v[0];
+    const parts = [v];
+    if (v.length < 2 || !v.endsWith(q)) for (const l of cont) { if (l === '') break; parts.push(l); if (l.endsWith(q)) break; }
+    const joined = parts.join(' ');
+    let s;
+    if (q === '"') { try { s = JSON.parse(joined); } catch { s = joined.replace(/^"|"$/g, ''); } }
+    else s = joined.replace(/^'|'$/g, '').replace(/''/g, "'");
+    return s.split('\n')[0];
+  }
+  return paragraph([v, ...cont]);
 }
 // takt が PR を作ったタスクに書く pr_url を、画面のリンク用に読む。tasks.yaml の値をそのまま href にしないよう、http(s) だけを通し、
 // 認証情報・query・hash は落とす。番号は URL の末尾の数字（GitHub の /pull/N、GitLab の /merge_requests/N など）。

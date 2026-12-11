@@ -158,6 +158,15 @@ test('tasks.yaml にエントリが無い run（リポジトリで直接実行�
   assert.deepEqual(body.loose.map((x) => x.runDir).sort(), [direct, ui, queued].sort());
 });
 
+test('run が見つからない終わったタスクのタイルは、startTime に tasks.yaml の started_at を入れる', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.task(alpha, { name: 'no-run', status: 'completed', created_at: day(1), started_at: day(6), completed_at: day(6, '00:10:00'), owner_pid: 'null' });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.loose.map((x) => [x.label, x.runDir, x.startTime]), [['no-run', null, day(6)]]);
+});
+
 // ---------- 壊れた goal.json・タスクの無いゴール ----------
 
 test('goal.json が無い・JSON でない・オブジェクトでないゴールでも落ちず、そのゴールのタスクは goalId だけ分かる（objective の無い）ゴールに入る', async (t) => {

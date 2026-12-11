@@ -26,8 +26,9 @@ const FAIL_RUN = path.join(WT_FAIL, '.takt', 'runs', '20261029-120000-fail');
 const WT_DONE = path.join(ROOT, 'wt-done');
 const DONE_RUN = path.join(WT_DONE, '.takt', 'runs', '20261029-130000-done');
 
-// /api/state の currentTask のキーと順番（owner_pid・pr_url・pr_number は応答に含めない。pr_url・pr_number は pr にして返す）
-const TASK_KEYS = ['raw', 'worktree_path', 'branch', 'run_slug', 'name', 'status', 'workflow', 'issue', 'summary', 'created_at', 'completed_at', 'pr', 'issues'];
+// /api/state の currentTask のキーと順番（owner_pid・pr_url・pr_number は応答に含めない。pr_url・pr_number は pr にして返す）。
+// failure_error は failure.error の 1行目（Issue #52）
+const TASK_KEYS = ['raw', 'worktree_path', 'branch', 'run_slug', 'name', 'status', 'workflow', 'issue', 'summary', 'created_at', 'completed_at', 'failure_error', 'pr', 'issues'];
 
 function writeRun(runDir, meta, events) {
   fs.mkdirSync(path.join(runDir, 'logs'), { recursive: true });
