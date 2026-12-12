@@ -356,7 +356,7 @@ test('マネージャーの枠とバラのタイルの両方があるときは�
 const colButton = (page, text) => shown(page.app, 'h2 button').find((b) => textOf(b) === text) ?? null;
 const pressedOf = (page) => shown(page.app, 'h2 button').map((b) => [textOf(b), b.getAttribute('aria-pressed')]);
 
-test('節の見出しはボタンで、押すとその欄だけを出す。片方だけのときは隠した欄の見出しも並べ、押すとそちらに切り替わり、出している欄の見出しを押すと両方に戻る。2秒ごとの再描画でも消えない', async (t) => {
+test('節の見出しはボタンで、押すとその欄だけを出す。片方だけのときは隠した欄の見出しと「両方を表示」も並べ、隠した欄の見出しを押すとそちらに切り替わり、出している欄の見出しを押すと両方に戻る。2秒ごとの再描画でも消えない', async (t) => {
   const w = createWorld(t);
   const alpha = w.repo('alpha');
   w.goal(alpha, uuid('1'), { objective: '目的' });
@@ -368,7 +368,7 @@ test('節の見出しはボタンで、押すとその欄だけを出す。片�
   assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
   colButton(page, 'マネージャーのタスク').click();
   await waitFor(() => shownLabels(page.app, KNOWN).join() === 'ゴールの待機', '「マネージャーのタスク」だけの表示');
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'true'], ['バラのタスク', 'false']]);
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'true'], ['バラのタスク', 'false'], ['両方を表示', null]]);
   assert.equal(colButton(page, 'バラのタスク').getAttribute('class'), 'off');
   assert.equal(page.app.querySelectorAll('.list.two').length, 0, '1カラムになっていない');
   // 応答が変わって描き直されても、選んだ欄のまま
@@ -379,11 +379,29 @@ test('節の見出しはボタンで、押すとその欄だけを出す。片�
   colButton(page, 'バラのタスク').click();
   await waitFor(() => shownLabels(page.app, KNOWN).join() === 'new-loose,バラの完了', '「バラのタスク」だけの表示');
   assert.deepEqual(shown(page.app, '.mgr'), []);
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'true']]);
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'true'], ['両方を表示', null]]);
   // 出している欄の見出しを押すと、両方に戻る
   colButton(page, 'バラのタスク').click();
   await waitFor(() => tiles(page.app).length === 3, '両方の表示');
   assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
+});
+
+test('片方の欄だけのときに「両方を表示」を押すと、両方の欄に戻り、フォーカスは出していた欄の見出しに移る', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'), { objective: '目的' });
+  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
+  await w.start();
+  const page = await openList(w);
+  colButton(page, 'バラのタスク').click();
+  await waitFor(() => shown(page.app, '.mgr').length === 0, '「バラのタスク」だけの表示');
+  const all = colButton(page, '両方を表示');
+  all.focus();
+  all.click();
+  await waitFor(() => tiles(page.app).length === 2, '両方の表示');
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
+  assert.equal(textOf(page.document.activeElement), 'バラのタスク');
 });
 
 test('絞り込みで片方の欄が 0件のときは、見出しをボタンにせず、見出しで選んだ欄にかかわらず、ある方の欄を出す', async (t) => {

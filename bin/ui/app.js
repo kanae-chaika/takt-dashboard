@@ -784,14 +784,16 @@ function mgrHtml(v, cols){
     + (v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="' + v.isDoneOpen + '">終了したゴール ' + v.done.length + '件</button>' : '') + (v.isDoneOpen ? grid(v.done) : '') + '</div>';
 }
 // 節の見出し。両方の欄があるときは、押すとその欄だけを出すボタンにする（もう一度押すと両方に戻る）。
-// 片方だけを出しているときは、隠した欄の見出しもタブのように並べ、押すとそちらに切り替える（両方に戻さずに行き来できるように）
+// 片方だけを出しているときは、隠した欄の見出しもタブのように並べ、押すとそちらに切り替える（両方に戻さずに行き来できるように）。
+// 末尾には両方に戻すボタンも置く（出している欄の見出しを押すと戻ることに気づかなくても戻れるように）
 const COLUMNS = [['mgr', ICON_MGRS, 'マネージャーのタスク'], ['loose', ICON_LOOSE, 'バラのタスク']];
 function columnHeading(view, col){
   const own = COLUMNS.find(([c]) => c === col);
   if (!view.hasBoth) return '<h2 class="lh">' + own[1] + own[2] + '</h2>';
   const button = ([c, icon, text]) => '<button type="button" data-col="' + c + '" aria-pressed="' + (listColumn === c) + '"' + (listColumn && listColumn !== c ? ' class="off"' : '')
     + ' title="' + (listColumn === c ? '両方の欄を表示' : 'この欄だけを表示') + '">' + icon + text + '</button>';
-  return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') : button(own)) + '</h2>';
+  const all = '<button type="button" data-col="all" class="off">両方を表示</button>';
+  return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') + all : button(own)) + '</h2>';
 }
 function listHtml(view, layout){
   const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
@@ -890,8 +892,9 @@ function startListPage(){
     // 閉じたときは、長い並びが消えて画面の外に出ることがあるので、開くボタンへフォーカスを移して、見える位置まで戻す
     let focusTo, isClosing = false;
     const close = () => { isClosing = true; focusTo = 'open ' + open + ' ' + (key ?? ''); };
-    // 見出しは、選んでいる欄を押すと両方に戻り、ほかの欄を押すとその欄だけにする。描き直した後も、押した見出しにフォーカスを残す
-    if (col) { listColumn = listColumn === col ? '' : col; focusTo = 'col ' + col; }
+    // 見出しは、選んでいる欄を押すと両方に戻り、ほかの欄を押すとその欄だけにする。「両方を表示」は両方に戻す。
+    // 描き直した後も、押した見出しにフォーカスを残す（「両方を表示」は両方に戻すと消えるので、出していた欄の見出しへ移す）
+    if (col) { const prev = listColumn; listColumn = col === 'all' || col === listColumn ? '' : col; focusTo = 'col ' + (col === 'all' ? prev : col); }
     else if (filter) {
       // 開いたたたみは、別の絞り込みに移ったら閉じる（残すと、移った先でも全部開いて、カラムの幅まで変わるため）
       if (filter !== listFilter) { openGoals.clear(); openMgrs.clear(); isLooseOpen = false; }
