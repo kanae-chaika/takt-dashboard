@@ -1118,9 +1118,11 @@ function taskList() {
     }
   }
   const list = [...managers.values()];
+  // 中止したゴールは、takt が executionStatus だけを aborted にして status（awaiting_merge など）を残す。takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）と同じく終わったゴールとして、status の件数には入れず「中止」として数える
+  const countKey = (g) => g.executionStatus === 'aborted' ? 'aborted' : g.status;
   for (const m of list) {
     m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
-    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
+    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed', 'aborted'].map((key) => [key, m.goals.filter((g) => countKey(g) === key).length]));
   }
   // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）。
   // 実行中のタスクは、「完了」のゴールの中のものも数える（動いているものを下に埋めない。画面もそのゴールはたたまない）

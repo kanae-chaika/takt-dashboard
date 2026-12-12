@@ -671,6 +671,9 @@ const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '�
 const TILE_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
+// takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）に合わせる。中止したゴールは status（awaiting_merge など）が残るが、終わったゴールとして扱う
+const isGoalAborted = (g) => g.executionStatus === 'aborted';
+const isGoalFinished = (g) => g.status === 'completed' || isGoalAborted(g);
 const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20; // 終わったタスクを最初に出す数
 const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
 const ICON_MGR = iconSvg('<circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c0-3 2.4-4.7 5.5-4.7s5.5 1.7 5.5 4.7"/>');
@@ -711,9 +714,10 @@ function listView(d, isFolded = false){
   for (const m of d.managers) {
     const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, !isFolded && openGoals.has(goalKey(g))) }));
     if (!goals.length) continue;
-    // 「完了」のゴールでも、実行中のタスクが見えていれば「終了したゴール」にたたまない（動いているものを隠さない。絞り込みで隠れているときはたたむ）
+    // 終わったゴールでも、実行中のタスクが見えていれば「終了したゴール」にたたまない（動いているものを隠さない。絞り込みで隠れているときはたたむ）
+    // 中止したゴールにも実行中のタスクは残りうる（takt 0.79.0 の中止（dist/features/mcp/goalExecutionOperations.js → invalidatePendingGoalTasks）は待機中のタスクを failed にするが、実行中のタスクは止めない）
     // やり直したタスクの古い run（isOldRun）は foldTiles が隠すので数えない（running のまま残っていても、見えるタイルが無いのに開いたままにしないため）
-    const isFoldedGoal = ({ g }) => g.status === 'completed' && !pick(g.tasks).some((x) => x.group === 'running' && !x.isOldRun);
+    const isFoldedGoal = ({ g }) => isGoalFinished(g) && !pick(g.tasks).some((x) => x.group === 'running' && !x.isOldRun);
     mgrs.push({ m, goals: goals.filter((x) => !isFoldedGoal(x)), done: goals.filter(isFoldedGoal), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
   }
   return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
@@ -794,7 +798,9 @@ function tileHtml(x, isLoose){
 }
 function goalHtml({ g, tiles, hidden, isClosable }){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
-  const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
+  // 中止したゴールに残っている status の印（マージ待ちなど）は出さない。マージを待っているように見えるため
+  const marks = isGoalAborted(g) ? [[GOAL_EXEC.aborted, 'aborted']] : [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]];
+  const badges = marks.filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
   return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" role="button" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
@@ -802,7 +808,7 @@ function goalHtml({ g, tiles, hidden, isClosable }){
 }
 function mgrHtml(v, cols){
   const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
-  const counts = Object.entries(GOAL_STATUS).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
+  const counts = Object.entries({ ...GOAL_STATUS, aborted: GOAL_EXEC.aborted }).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
   const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
   // 「終了したゴール」を開いたら、終わったゴールを終わっていないゴールの後ろに続けて 1つの並びにする。
   // ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
