@@ -145,7 +145,7 @@ test('/ を ?run= なしで開くと、/api/tasks を取ってタスクの一覧
   assert.equal(page.document.getElementById('tl'), null);
 });
 
-test('タイルのリンク先（/?run=<runDir>）を開くと、今と同じく、その run の詳細を /api/state から描く（一覧は描かない）', async (t) => {
+test('タイルのリンク先（/?run=<runDir>）を開くと、今と同じく、その run の詳細を /api/state から描く（一覧は描かない。/api/tasks はヘッダーの件数のために 1回だけ取る）', async (t) => {
   const { w, runs } = await standardWorld(t);
   const list = await openList(w);
   const a = tileTitled(list.app, 'A 完了');
@@ -154,7 +154,8 @@ test('タイルのリンク先（/?run=<runDir>）を開くと、今と同じく
   const page = await openPage(w, href.slice(1));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
   assert.ok(page.fetched.some((u) => u.startsWith('/api/state?run=' + encodeURIComponent(runs.aDone))), page.fetched.join(' '));
-  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), []);
+  await tick(page, () => page.fetched.filter((u) => u.startsWith('/api/state')).length >= 2, '2秒ごとの取得');
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), ['/api/tasks']);
   assert.deepEqual(tiles(page.app), []);
   assert.ok(has(page.app, 'A 完了'), 'タスク欄にその run のタスク名が出ていない');
 });
@@ -188,12 +189,29 @@ test('一覧のヘッダーは、run のドロップダウン、絞り込み「�
   assert.ok(has(page.document.getElementById('upd'), /最終更新/), textOf(page.document.getElementById('upd')));
 });
 
-test('run の詳細のヘッダーには絞り込みを出さず、run のドロップダウンを今までどおり出す', async (t) => {
+test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンも出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
   const { w, runs } = await standardWorld(t);
   const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
-  assert.deepEqual(FILTERS.filter((l) => filterButton(page, l)), []);
+  await waitFor(() => filterButton(page, '失敗'), '絞り込みの表示');
+  assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
+  assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
   assert.equal(isShown(page.document.getElementById('runsel')), true);
+  filterButton(page, '失敗').click();
+  assert.equal(page.ctx.location.href, '/?filter=failed');
+  filterButton(page, 'すべて').click();
+  assert.equal(page.ctx.location.href, '/');
+});
+
+test('一覧を ?filter= 付きで開くと、その絞り込みで描く。絞り込みを選び直すと、URL の ?filter= も書き換える（「すべて」は / ）', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w, '?filter=failed');
+  assert.equal(filterButton(page, '失敗').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(shownLabels(page.app, LABELS).sort(), [...FAILED_LABELS].sort());
+  filterButton(page, '完了').click();
+  assert.equal(page.urls.at(-1), '/?filter=completed');
+  filterButton(page, 'すべて').click();
+  assert.equal(page.urls.at(-1), '/');
 });
 
 // run のプルダウンの選択肢（value と文字）。先頭は「run を選ぶ」
@@ -213,6 +231,19 @@ test('一覧の run のドロップダウンは、先頭が「run を選ぶ」�
   assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(runs.aDone));
   // 移る前に選択を戻す（戻るボタンでページがそのまま戻ったとき、同じ run を選び直せるように）
   assert.equal(page.document.getElementById('runsel').value, '');
+});
+
+test('run のドロップダウンの選択肢は、タイトルを 30字で切って「…」を付け、開始日時を残し、step は出さない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const long = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめも';
+  w.startedTask(repo, { name: 'long', summary: long, runs: [{ slug: '20261201-000000-long', startTime: day(1), currentStep: 'supervise' }] });
+  w.startedTask(repo, { name: 'short', summary: '短いタイトル', runs: [{ slug: '20261202-000000-short', startTime: day(2), currentStep: 'supervise' }] });
+  await w.start();
+  const page = await openList(w);
+  await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
+  const texts = runOptionsOf(page).slice(1).map(([, text]) => text).sort();
+  assert.deepEqual(texts, ['✅ ' + [...long].slice(0, 30).join('') + '…  (' + localAt(day(1)) + ')', '✅ 短いタイトル  (' + localAt(day(2)) + ')'].sort());
 });
 
 test('一覧の run のドロップダウンで「もっと見る」を選ぶと、/api/state?all=1 を 1回取って全件に差し替える（一覧のページのまま）', async (t) => {

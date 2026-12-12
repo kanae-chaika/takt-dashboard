@@ -617,7 +617,9 @@ function timeline(runDir, events, routing, meta, stepTagsOf) {
 // タスク欄のバーの区切りごとの状態と、いまの step。segs は stepSegmentsFor の結果（null ならバーを出さない）。
 // いまの step は step_start の stack から取る（takt 0.79.0。入れ子のワークフローでは meta.currentStep に最上位の step が入るため）。
 // stack が 1つ目の step を置き換えた区切りなら 2つ目の step と組で、そうでなければ 1つ目の step で探す。stack の無い古いログは step の名前で探す
-// 状態: done（通った）・run（いま。前の step に戻ったときは、戻った先から一番先まで）・pending（まだ）・err / intr（失敗・中断で止まった step）
+// 状態: done（通った）・run（いま。前の step に戻ったときは、戻った先から一番先まで）・pending（まだ）・err / intr（失敗・中断で止まった step）。
+// 一番先まで進んだ step より前で、一度も通っていない step は区切りから外す。yaml の並びとふつうの流れは一致しない（takt 0.79.0 の development-core の replan は、
+// yaml では plan の次だが、implement・peer-review が need_replan を返したときにだけ通る）ので、残すと「飛ばした step」のように見え、全部終わっても灰色が残るため
 function stepProgress(segs, events, meta) {
   const starts = events.filter((e) => e.type === 'step_start');
   const nameOf = (e) => Array.isArray(e.stack) && e.stack.length ? (e.stack[1]?.step ?? e.stack[0]?.step) : e.step;
@@ -647,8 +649,11 @@ function stepProgress(segs, events, meta) {
     else if (i === cur && status !== 'completed') return status === 'interrupted' ? 'intr' : 'err'; // completed 以外の終わり方は経路のカードと同じく失敗の扱い
     return visited.has(i) ? 'done' : 'pending';
   };
-  const segments = segs.map((s, i) => ({ name: s.sub ?? s.step, state: stateOf(i) }));
-  return cur >= 0 ? { segments, stepName: segments[cur].name, stepIndex: cur + 1 } : { segments, stepName: fallbackName, stepIndex: null };
+  const all = segs.map((s, i) => ({ i, name: s.sub ?? s.step, state: stateOf(i) }));
+  const shown = all.filter((s) => !(s.state === 'pending' && s.i < far));
+  const segments = shown.map(({ name, state }) => ({ name, state }));
+  // stepIndex は、外した後の区切りでの番目（1 始まり。画面がいまの step の名前に印を付けるのに使う）
+  return cur >= 0 ? { segments, stepName: all[cur].name, stepIndex: shown.findIndex((s) => s.i === cur) + 1 } : { segments, stepName: fallbackName, stepIndex: null };
 }
 
 // ---------- レポート ----------

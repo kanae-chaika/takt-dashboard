@@ -515,7 +515,14 @@ function selectRun(v){
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
 function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
-function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' ')); const info = [startAt(r.startTime), r.step].filter(Boolean).join(' '); return mark + (r.label || slugTitle(r.slug)) + (info ? '  (' + info + ')' : ''); }
+// プルダウンの選択肢の文字。タイトルは RUN_TITLE_MAX 字で切る（長いタイトルでプルダウンが広がり、ヘッダーが折り返すため）。
+// step は出さない（meta.currentStep は最上位の step で、maintenance なら develop のままタスク欄と食い違い、終わった run では最後の step が残るため）
+const RUN_TITLE_MAX = 30;
+function runLabel(r){
+  const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' '));
+  const title = [...(r.label || slugTitle(r.slug))], at = startAt(r.startTime);
+  return mark + (title.length > RUN_TITLE_MAX ? title.slice(0, RUN_TITLE_MAX).join('') + '…' : title.join('')) + (at ? '  (' + at + ')' : '');
+}
 // run のプルダウンの選択肢。cur は選んでいる run の runDir。
 // 一覧は新しい 20件。残りがあるときは末尾に「もっと見る」を置き、選ぶと全件に切り替える
 function runOptions(st, cur){
@@ -582,9 +589,10 @@ async function tick(){
   // step ごとの区切り（サーバーが yaml とログから作る。作れないときは空で、バーを出さず文字だけにする）。
   // 名前を黄にするのは進行中の run のいまの step だけ（前の step に戻ったときに黄になるほかの区切りの名前は灰。終わった run では黄にしない）
   const segs = a.segments ?? [];
-  // 名前がまだ無い run（step_start も currentStep も無い）は「N回目」だけにする（区切りの「·」を先頭に出さない）
-  const stepHead = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : (a.stepName ? ' ' : ''));
-  const stepVal = stepHead + (m.currentIteration != null ? (stepHead ? '· ' : '') + esc(m.currentIteration) + '回目' : '');
+  // 「step」の行。currentIteration は run 全体で何個目の step の実行か（plan#1 → write_tests#2 → … と、step をまたいで通しで増える）なので「N step経過」と書く。
+  // 完了した run は、最後の step の名前を出さず「N stepで完了」にする（最後の step を「いま」のように見せないため）。失敗・中断は、止まった step が分かるよう名前を残す
+  const n = m.currentIteration;
+  const stepVal = m.status === 'completed' && n != null ? esc(n) + 'stepで完了' : [a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : ''].filter(Boolean).join(' · ');
   const stepBar = segs.length ? '<div class="bar">' + segs.map((s) => '<div class="seg-' + escA(s.state) + '"></div>').join('') + '</div>'
     + '<div class="seg-names">' + segs.map((s, i) => '<span' + (m.status === 'running' && i + 1 === a.stepIndex ? ' class="now"' : '') + '>' + esc(s.name) + '</span>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
@@ -833,11 +841,13 @@ function listFocusKey(el){
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
+// ヘッダーの絞り込みのボタン。current は選んでいる絞り込み（run の詳細のページでは null）
+const filtersHtml = (counts, current) => FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === current) + '">' + text + ' ' + counts[key] + '</button>').join('');
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
 function renderList(focusTo){
   const app = document.getElementById('app'), filters = document.getElementById('filters'), winY = window.scrollY;
   const fa = document.activeElement, focused = focusTo ?? (fa && (app.contains(fa) || filters.contains(fa)) ? listFocusKey(fa) : null);
-  filters.innerHTML = FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + listData.counts[key] + '</button>').join('');
+  filters.innerHTML = filtersHtml(listData.counts, listFilter);
   listKeys = { goal: [], mgr: [] };
   const view = listView(listData), folded = listView(listData, true), layout = listLayout(window.innerWidth, folded);
   app.innerHTML = listHtml(view, layout);
@@ -895,8 +905,13 @@ async function loadListRuns(){
   sel.innerHTML = '<option value="" selected disabled>run を選ぶ</option>' + runOptions(st, '');
   sel.hidden = !(st.runs || []).length;
 }
+// 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
+const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
+function showFilterUrl(key){ history.replaceState(null, '', filterUrl(key)); }
 function startListPage(){
   document.body.classList.add('list-page');
+  const initialFilter = new URLSearchParams(location.search).get('filter');
+  if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
   document.getElementById('runsel').hidden = true;
   loadListRuns();
   document.getElementById('filters').hidden = false;
@@ -914,6 +929,7 @@ function startListPage(){
       // 開いたたたみは、別の絞り込みに移ったら閉じる（残すと、移った先でも全部開いて、カラムの幅まで変わるため）
       if (filter !== listFilter) { openGoals.clear(); openMgrs.clear(); isLooseOpen = false; }
       listFilter = filter;
+      showFilterUrl(filter);
     }
     else if (open === 'goal') { if (openGoals.delete(key)) close(); else { openGoals.add(key); focusTo = frameFocusKey('goal', key); } }
     else if (open === 'mgr') { if (!openMgrs.delete(key)) openMgrs.add(key); }
@@ -924,6 +940,20 @@ function startListPage(){
   });
   window.addEventListener('resize', () => { if (listData) renderList(); });
 }
+// run の詳細のページにも、一覧と同じ絞り込みのボタンを出す。押すと、その絞り込みで一覧を開く。
+// 件数は、開いたときに /api/tasks から 1回だけ取る（詳細のページの 2秒ごとの処理は /api/state だけを取る）。
+// <run_dir> で起動したときは、/ が一覧ではなくこの run の詳細なので出さない
+async function startDetailFilters(){
+  const filters = document.getElementById('filters');
+  filters.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-filter]'); if (b) location.href = filterUrl(b.dataset.filter); });
+  try {
+    const res = await fetch('/api/tasks');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    filters.innerHTML = filtersHtml((await res.json()).counts, null);
+    filters.hidden = false;
+  } catch {}
+}
 if (isListPage) startListPage();
+else if (!document.getElementById('app').hasAttribute('data-fixed-run')) startDetailFilters();
 const poll = isListPage ? tickTasks : tick;
 poll(); setInterval(poll, 2000);

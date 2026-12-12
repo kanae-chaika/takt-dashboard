@@ -160,7 +160,10 @@
   /* タスクの一覧（/ のページ）。タイル・枠の幅と余白・高さを変えたら、カラムの幅の見積もり（app.js の SZ）も合わせる */
   /* 左右の間の線をページの下端まで伸ばすため、body を縦の flex にして main に残りの高さを渡す */
   body.list-page { display:flex; flex-direction:column; min-height:100vh; }
-  body.list-page header { flex-wrap:wrap; }
+  /* 一覧と run の詳細で、ヘッダーを同じ並び（ロゴ・絞り込み・run のプルダウン・最終更新）にする。狭い幅では折り返す */
+  header { flex-wrap:wrap; }
+  /* run のプルダウンは残りの幅を埋める。幅の元を 0 にして、長い選択肢の幅で折り返さないようにし、広い画面では上限で止める */
+  #runsel { flex:1 1 0; min-width:160px; max-width:480px; }
   body.list-page main { display:flex; flex:1; padding:0; gap:0; min-width:0; }
   .filters { display:flex; flex-wrap:wrap; gap:6px; }
   .filters[hidden] { display:none; }

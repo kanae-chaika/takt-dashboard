@@ -2026,9 +2026,9 @@ function stepBar(page) {
 }
 const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 7 } };
 
-test('タスク欄の「step」の行は「いまの step の名前（何番目 / 区切りの数）· N回目」で、上限（max_steps）は出さない', async () => {
+test('タスク欄の「step」の行は「いまの step の名前 · Nstep経過」（N は run 全体の通し番号）で、何番目・上限（max_steps）は出さない', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
-  assert.equal(stepRowText(page), 'peer-review（5 / 5）· 7回目');
+  assert.equal(stepRowText(page), 'peer-review · 7step経過');
   assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
 });
 
@@ -2061,34 +2061,34 @@ test('名前を黄（now）にするのは進行中の run のいまの step だ
   }
 });
 
-test('完了した run も、「step」の行の値は「いまの step の名前（何番目 / 区切りの数）· N回目」', async () => {
+test('完了した run の「step」の行は、最後の step の名前を出さず「Nstepで完了」', async () => {
   const page = await pageWithSteps({ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'completed', currentIteration: 7 } });
-  assert.equal(stepRowText(page), 'peer-review（5 / 5）· 7回目');
+  assert.equal(stepRowText(page), '7stepで完了');
 });
 
-test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · N回目」', async () => {
+test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · Nstep経過」', async () => {
   const page = await pageWithSteps({ segments: [], stepName: 'plan', stepIndex: null, meta: { status: 'running', currentStep: 'develop', currentIteration: 1 } });
   assert.deepEqual(stepBar(page), { bar: null, names: null });
-  assert.equal(stepRowText(page), 'plan · 1回目');
+  assert.equal(stepRowText(page), 'plan · 1step経過');
 });
 
-test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「N回目」だけにする（先頭に「·」を出さない）', async () => {
+test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「Nstep経過」だけにする（先頭に「·」を出さない）', async () => {
   const page = await pageWithSteps({ segments: [], stepName: null, stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
-  assert.equal(stepRowText(page), '1回目');
+  assert.equal(stepRowText(page), '1step経過');
 });
 
-test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · N回目」', async () => {
+test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · Nstep経過」', async () => {
   const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
   const b = stepBar(page);
   assert.deepEqual(b.bar, ['pending', 'pending', 'pending']);
   assert.deepEqual(b.now, []);
-  assert.equal(stepRowText(page), 'zzz · 1回目');
+  assert.equal(stepRowText(page), 'zzz · 1step経過');
 });
 
 test('step の名前（yaml・ログ由来）は HTML として解釈せず、文字のまま出す', async () => {
   const page = await pageWithSteps({ segments: [{ name: '<i>x</i>', state: 'run' }], stepName: '<i>x</i>', stepIndex: 1, meta: { status: 'running', currentIteration: 1 } });
   assert.equal(page.document.querySelectorAll('section.c2 i').length, 0, '<i> の要素ができていない');
-  assert.equal(stepRowText(page), '<i>x</i>（1 / 1）· 1回目');
+  assert.equal(stepRowText(page), '<i>x</i> · 1step経過');
   assert.deepEqual(stepBar(page).names, ['<i>x</i>']);
 });
 
@@ -2102,5 +2102,5 @@ test('2秒ごとの再描画で区切りの状態が変わっても、バーと�
   assert.deepEqual(b.bar, ['done', 'run', 'run', 'run', 'run']);
   assert.deepEqual(b.names, SEGS_5);
   assert.deepEqual(b.now, ['replan']);
-  assert.equal(stepRowText(page), 'replan（2 / 5）· 8回目');
+  assert.equal(stepRowText(page), 'replan · 8step経過');
 });

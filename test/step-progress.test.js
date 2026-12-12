@@ -3,6 +3,7 @@
 // 応答の形: active.segments は区切りの [{ name, state }]（バーを出さないときは []）。state は
 //   done（通った）・run（いま）・pending（まだ）・err（失敗で止まった）・intr（中断で止まった）。
 //   active.stepName はいまの step の名前、active.stepIndex はその区切りの番目（1 始まり。どの区切りにも当たらなければ null）。
+//   一番先まで進んだ step より前で、一度も通っていない step は区切りから外す（番目も外した後の並びで数える）。
 // 区切りは workflow yaml の最上位の steps: から作り、呼び出しの step（kind: workflow_call で call: が名前）は呼ばれた側の steps: に置き換える（1段だけ）。
 // いまの step は step_start の stack（takt 0.79.0。入れ子は 2つ目）から取る。
 // bin/takt-dashboard を子プロセスで起動する。HOME と cwd は一時ディレクトリにし、PATH を空にして手元の takt 本体の builtins を読ませない
@@ -211,27 +212,35 @@ test('並列の子・引数で呼ぶ先が決まる呼び出し・2段目の呼�
 
 test('steps: と同じ字下げで「- name:」を書いた yaml でも区切りを作る（並列の子は区切りにしない）', async () => {
   const run = runPath('20261102-102000-noindent');
-  writeRun(run, { status: 'running', workflow: 'noindentwf', currentStep: 'check', currentIteration: 1 }, [stepStart('check', 'noindentwf', 1, [['noindentwf', 'check', 'agent']])]);
+  // 区切りを外さないよう、先頭の step（develop が呼ぶ inner の plan）にいる run で確かめる
+  writeRun(run, { status: 'running', workflow: 'noindentwf', currentStep: 'develop', currentIteration: 1 }, [stepStart('plan', 'inner', 1, [['noindentwf', 'develop', 'workflow_call'], ['inner', 'plan', 'agent']])]);
   const a = await getState(run);
   assert.deepEqual(names(a), ['plan', 'review', 'implement', 'check', 'finish']);
-  assert.equal(a.stepIndex, 4);
+  assert.equal(a.stepIndex, 1);
 });
 
 // ---------- 進行中の色・戻り・再前進 ----------
 
-test('進行中の run: 通った step は done、まだ通っていない step は pending、いまの step は run。戻ると戻った先から一番先までが run になり、また進むと通り過ぎた step から done に戻る', async () => {
+test('進行中の run: 通った step は done、まだ通っていない step は pending、いまの step は run。一番先より前で通っていない step は区切りから外す。戻ると戻った先から一番先までが run になり、また進むと通り過ぎた step から done に戻る', async () => {
   const run = runPath('20261102-100200-color');
-  writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 4 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('implement', 3), devStep('peer-review', 4)]);
+  writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 1 }, [devStep('plan', 1)]);
   let a = await getState(run);
+  // まだ一番先が plan なので、その先の replan は外さない
   assert.deepEqual(names(a), ['plan', 'replan', 'write_tests', 'implement', 'peer-review']);
-  // replan は通っていないので、いまより前でも done にしない
-  assert.deepEqual(states(a), ['done', 'pending', 'done', 'done', 'run']);
-  assert.equal(a.stepName, 'peer-review', 'meta.currentStep（develop）ではなく stack の 2つ目');
-  assert.equal(a.stepIndex, 5);
+  assert.deepEqual(states(a), ['run', 'pending', 'pending', 'pending', 'pending']);
 
-  // peer-review から replan に戻った
+  appendEvents(run, [devStep('write_tests', 2), devStep('implement', 3), devStep('peer-review', 4)]);
+  a = await getState(run);
+  // replan は通っていないまま一番先（peer-review）より前になったので、区切りから外す
+  assert.deepEqual(names(a), ['plan', 'write_tests', 'implement', 'peer-review']);
+  assert.deepEqual(states(a), ['done', 'done', 'done', 'run']);
+  assert.equal(a.stepName, 'peer-review', 'meta.currentStep（develop）ではなく stack の 2つ目');
+  assert.equal(a.stepIndex, 4, '外した後の並びでの番目');
+
+  // peer-review から replan に戻った: 通ったので区切りに戻る
   appendEvents(run, [devStep('replan', 5)]);
   a = await getState(run);
+  assert.deepEqual(names(a), ['plan', 'replan', 'write_tests', 'implement', 'peer-review']);
   assert.deepEqual(states(a), ['done', 'run', 'run', 'run', 'run']);
   assert.equal(a.stepName, 'replan');
   assert.equal(a.stepIndex, 2);
@@ -256,16 +265,19 @@ test('置き換えていない呼び出しの step（call: が引数）に入っ
     stepStart('x', 'fixer', 2, [['mixwf', 'fix', 'workflow_call'], ['fixer', 'x', 'agent']]),
   ]);
   const a = await getState(run);
-  assert.deepEqual(states(a), ['done', 'pending', 'pending', 'run']);
-  assert.equal(a.stepIndex, 4);
+  // 間の 2つは通っていないので外す
+  assert.deepEqual(states(a), ['done', 'run']);
+  assert.equal(a.stepIndex, 2);
 });
 
 // ---------- 終わった run の色 ----------
 
-test('完了した run は、通った step が全部 done で、run の区切りが無い', async () => {
+test('完了した run は、通った step が全部 done で、run の区切りが無い（通らなかった replan は外す）', async () => {
   const run = runPath('20261102-100400-done');
   writeRun(run, { status: 'completed', workflow: 'devwf', currentStep: 'develop', currentIteration: 4 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('implement', 3), devStep('peer-review', 4)]);
-  assert.deepEqual(states(await getState(run)), ['done', 'pending', 'done', 'done', 'done']);
+  const a = await getState(run);
+  assert.deepEqual(names(a), ['plan', 'write_tests', 'implement', 'peer-review']);
+  assert.deepEqual(states(a), ['done', 'done', 'done', 'done']);
 });
 
 test('失敗・中止で終わった run は、止まった step が err になり、ほかは完了と同じく通った step が done', async (t) => {
@@ -274,7 +286,8 @@ test('失敗・中止で終わった run は、止まった step が err にな�
       const run = runPath(slug);
       // 止まったのは最後の区切りではない implement
       writeRun(run, { status, workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('implement', 3)]);
-      assert.deepEqual(states(await getState(run)), ['done', 'pending', 'done', 'err', 'pending']);
+      // 止まった先（peer-review）は外さない
+      assert.deepEqual(states(await getState(run)), ['done', 'done', 'err', 'pending']);
     });
   }
 });
@@ -302,7 +315,7 @@ test('stack の無い step_start は、step の名前で区切りを探す（呼
     const run = runPath('20261102-101100-nostack-call');
     writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 2 }, [stepStart('plan', 'core', 1), stepStart('write_tests', 'core', 2)]);
     const a = await getState(run);
-    assert.deepEqual(states(a), ['done', 'pending', 'run', 'pending', 'pending']);
+    assert.deepEqual(states(a), ['done', 'run', 'pending', 'pending']);
     assert.equal(a.stepName, 'write_tests');
   });
 });
@@ -324,7 +337,7 @@ test('最後の step_start がどの区切りにも当たらなければ、1つ�
       const run = runPath(slug);
       writeRun(run, { status, workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, events);
       const a = await getState(run);
-      assert.deepEqual(states(a), ['done', 'pending', 'done', 'pending', 'pending']);
+      assert.deepEqual(states(a), ['done', 'done', 'pending', 'pending']);
       assert.equal(a.stepName, 'hotfix');
       assert.equal(a.stepIndex, null);
     });
