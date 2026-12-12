@@ -705,7 +705,7 @@ test('「完了」のゴールでも、実行中のタスクがあれば「終�
 
 // ---------- 吹き出し ----------
 
-test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所やページの外へ出ると消え、スクロールするとカーソルの下の要素に出し直す', async (t) => {
+test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所へ出ると少し待って消え、ページの外へ出るとすぐ消え、スクロールするとカーソルの下の要素に出し直す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: 'ゴールの目的の全文' });
@@ -724,7 +724,7 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   over(tile.querySelector('.tt'));
   assert.equal(tip.querySelector('.tipt').textContent, tile.getAttribute('data-tip'));
   over(page.app);
-  assert.equal(isTipShown(), false);
+  await waitFor(() => !isTipShown(), '吹き出しの無い所へ出た後に消える');
   over(page.app.querySelector('.go'));
   page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
   assert.equal(isTipShown(), false);
@@ -747,34 +747,59 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   assert.equal(isTipShown(), true);
 });
 
-test('ゴールの目的を押す（Enter でも）と、全文を表示窓に出す。閉じると、描き直しで作り直された目的にフォーカスが戻る', async (t) => {
+test('ゴールの目的は、押しても表示窓を開かない（全文は吹き出しの中でスクロールして読む）。Tab でも止まらない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const go = page.app.querySelector('.go');
+  assert.equal(go.hasAttribute('role'), false);
+  assert.equal(go.hasAttribute('tabindex'), false);
+  go.click();
+  go.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
+  assert.equal(page.document.getElementById('viewer').open, false);
+});
+
+test('吹き出しにカーソルを入れても消えない（要素との隙間を渡るあいだも消さない）。中にいるあいだは、描き直し・ページのスクロールでもそのまま。出ると少し待って消える', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const full = 'ゴールの目的の1行目\n' + Array.from({ length: 30 }, (_, i) => '- 項目' + (i + 1)).join('\n');
   w.goal(repo, uuid('1'), { objective: full });
+  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
   await w.start();
   const page = await openList(w);
-  const viewer = page.document.getElementById('viewer');
-  page.app.querySelector('.go').click();
-  assert.equal(viewer.open, true);
-  assert.equal(page.document.getElementById('vtitle').textContent, 'ゴールの目的');
-  assert.equal(page.document.getElementById('vbody').textContent, full);
-  // 開いている間に描き直されて、目的の要素が作り直される
-  const before = page.app.querySelector('.go');
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  const isTipShown = () => tip.hidden === false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  over(page.app.querySelector('.go'));
+  assert.equal(tipt.textContent, full);
+  // 目的から吹き出しへ移るあいだに、吹き出しの無い所（隙間）を通る
+  over(page.app);
+  assert.equal(isTipShown(), true, '隙間を通っただけで消えた');
+  over(tipt);
+  await sleep(500);
+  assert.equal(isTipShown(), true, '吹き出しの中へ入った後に消えた');
+  // 中にいるあいだに描き直されても、ページがスクロールしても、出したまま（中でスクロールした位置も変えない）
+  page.document.elementFromPoint = () => tipt;
+  tipt.scrollTop = 120;
   const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '開いている間の描き直し');
-  assert.notEqual(page.app.querySelector('.go'), before);
-  viewer.close();
-  await waitFor(() => page.document.activeElement === page.app.querySelector('.go'), '閉じた後に目的へフォーカスが戻る');
-  // キーボードでも開ける
-  page.app.querySelector('.go').dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
-  assert.equal(viewer.open, true);
-  assert.equal(page.document.getElementById('vbody').textContent, full);
-  viewer.close();
-  // 目的の文字をドラッグで選んだ後の click では開かない（選択が消えないように）
-  page.ctx.getSelection = () => ({ toString: () => 'ゴールの目的' });
-  page.app.querySelector('.go').click();
-  assert.equal(viewer.open, false);
+  await tick(page, () => tileOfRun(page.app, added), '吹き出しの中にいるあいだの描き直し');
+  page.scroll();
+  assert.equal(isTipShown(), true);
+  assert.equal(tipt.textContent, full);
+  assert.equal(tipt.scrollTop, 120);
+  // 吹き出しからタイルへ移ると、すぐタイルの吹き出しに替え、中のスクロールの位置は先頭に戻す
+  const tile = tileOfRun(page.app, run);
+  over(tile);
+  assert.equal(tipt.textContent, tile.getAttribute('data-tip'));
+  assert.equal(tipt.scrollTop, 0);
+  // 吹き出しから吹き出しの無い所へ出ると、少し待って消える
+  over(tipt);
+  over(page.app);
+  assert.equal(isTipShown(), true);
+  await waitFor(() => !isTipShown(), '吹き出しから出た後に消える');
 });
 
 test('吹き出しを出したまま描き直されたら、カーソルの下に同じ文言の要素があれば出したまま、なければ消す', async (t) => {
