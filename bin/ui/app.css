@@ -66,6 +66,9 @@
   /* <dialog> の既定（中央の小さな箱・枠・余白・白背景）を消し、今までどおり画面全体を覆う。背景のクリックは dialog 自身に当たる */
   #viewer { width:auto; height:auto; max-width:none; max-height:none; margin:0; border:none; color:var(--fg); }
   #viewer[open] { display:flex; }
+  /* 開いている間は後ろのページをスクロールさせない（中身がスクロールしない短い表示でも、ホイールがページに抜けてしまうため）。
+     スクロールバーが消えて横にずれないよう、その幅は残す */
+  html:has(#viewer[open]) { overflow:hidden; scrollbar-gutter:stable; }
   #viewer::backdrop { background:transparent; }
   #viewer .box { background:#161d18; border:1px solid rgba(233,245,238,.22); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.6); width:min(1000px,100%); max-height:100%; display:flex; flex-direction:column; }
   #viewer .head { display:flex; justify-content:space-between; padding:10px 16px; border-bottom:1px solid var(--line); }
