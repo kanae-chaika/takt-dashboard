@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import vm from 'node:vm';
-import { FakeDocument, cssEscape } from './fake-dom.js';
+import { FakeDocument, FakeEvent, cssEscape } from './fake-dom.js';
 import { waitFor } from './helpers.js';
 import { createWorld, deadPid } from './task-list-world.js';
 
@@ -25,7 +25,7 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 async function openPage(w, search = '') {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()) };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()) };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
@@ -33,7 +33,7 @@ async function openPage(w, search = '') {
     fetch: (u) => { page.fetched.push(u); return fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -66,8 +66,8 @@ const isHidden = (el) => typeof el.hidden === 'boolean' ? el.hidden : el.hasAttr
 const isShown = (el) => { for (let n = el; n; n = n.parentElement) if (isHidden(n)) return false; return true; };
 const shown = (root, sel) => root.querySelectorAll(sel).filter(isShown);
 const tiles = (root) => shown(root, '.tile');
-// タイル・枠の中の title 属性の値（タイトル・目的の全文はここに出る）
-const titlesIn = (el) => [el, ...el.descendants()].filter((x) => x.hasAttribute('title')).map((x) => x.getAttribute('title'));
+// タイル・枠の中の吹き出しの文言（data-tip。タイトル・目的の全文はここに出る）
+const titlesIn = (el) => [el, ...el.descendants()].filter((x) => x.hasAttribute('data-tip')).map((x) => x.getAttribute('data-tip'));
 const tilesTitled = (root, label) => tiles(root).filter((x) => titlesIn(x).includes(label));
 const tileTitled = (root, label) => { const hits = tilesTitled(root, label); assert.equal(hits.length, 1, '「' + label + '」のタイルが 1枚でない（' + hits.length + '枚）'); return hits[0]; };
 // known のうち、出ているタイルのタイトル（出ている順）
@@ -204,7 +204,7 @@ test('絞り込みを選ぶと、その状態のタイルだけを出し、「�
 
 // ---------- タイル ----------
 
-test('タイルは、状態のバッジ（待機中・実行中・完了・失敗・中断。pr_failed は値のまま）を出し、タイトルの全文を title 属性に出す', async (t) => {
+test('タイルは、状態のバッジ（待機中・実行中・完了・失敗・中断。pr_failed は値のまま）を出し、タイトルの全文を吹き出し（data-tip）に出す', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   const badges = Object.fromEntries(['A 待機', 'A 実行', 'A 完了', 'B 失敗', 'バラ 中断', 'G pr'].map((l) => [l, textOf(tileTitled(page.app, l).querySelector('.badge'))]));
@@ -253,7 +253,7 @@ test('マネージャーの枠は、ワークスペースごと・リポジト�
   assert.equal(goalFrames(own).length, 1);
 });
 
-test('ゴールの枠の見出しは、目的（全文は title 属性）・状態（進行中・マージ待ち）・リポジトリ名・「完了した数 / タスクの数」・PR の番号のリンクを出す', async (t) => {
+test('ゴールの枠の見出しは、目的（全文は吹き出し（data-tip））・状態（進行中・マージ待ち）・リポジトリ名・「完了した数 / タスクの数」・PR の番号のリンクを出す', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   const ga = goalFrame(page.app, OBJ.ga);
@@ -400,6 +400,61 @@ test('completed のゴールは出さず、マネージャーの枠に「終了�
   await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 2, '終了したゴールの表示');
   assert.equal(tilesTitled(mgrFrame(page.app, 'm1'), 'm1 の完了').length, 1);
   assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
+});
+
+// ---------- 吹き出し ----------
+
+test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所やページの外へ出ると消え、スクロールでも消える', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的の全文' });
+  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip');
+  const isTipShown = () => tip.hidden === false;
+  const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  assert.equal(isTipShown(), false);
+  over(page.app.querySelector('.go'));
+  assert.equal(isTipShown(), true);
+  assert.equal(tip.textContent, 'ゴールの目的の全文');
+  // タイルの中の要素（タイトルの行）に入っても、タイルの吹き出しが出る
+  const tile = tileOfRun(page.app, run);
+  over(tile.querySelector('.tt'));
+  assert.equal(tip.textContent, tile.getAttribute('data-tip'));
+  over(page.app);
+  assert.equal(isTipShown(), false);
+  over(page.app.querySelector('.go'));
+  page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
+  assert.equal(isTipShown(), false);
+  over(page.app.querySelector('.go'));
+  page.scroll();
+  assert.equal(isTipShown(), false);
+});
+
+test('吹き出しを出したまま描き直されたら、カーソルの下に同じ文言の要素があれば出したまま、なければ消す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴール A' });
+  w.goal(repo, uuid('2'), { objective: 'ゴール B', createdAt: day(1) });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip');
+  const goText = (objective) => goalFrame(page.app, objective).querySelector('.go');
+  let under = () => goText('ゴール A');
+  page.document.elementFromPoint = () => under();
+  goText('ゴール A').dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  assert.equal(tip.hidden, false);
+  // 描き直しで要素は作り直されるが、カーソルの下には同じ文言の要素がある
+  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
+  await tick(page, () => tileOfRun(page.app, added), '1回目の描き直し');
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.textContent, 'ゴール A');
+  // カーソルの下が別の要素に変わったら消す
+  under = () => goText('ゴール B');
+  const added2 = w.run(repo, '20261212-000000-c', { startTime: day(12) });
+  await tick(page, () => tileOfRun(page.app, added2), '2回目の描き直し');
+  assert.equal(tip.hidden, true);
 });
 
 // ---------- 2秒ごとの再描画 ----------

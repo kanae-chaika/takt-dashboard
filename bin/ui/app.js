@@ -752,7 +752,7 @@ function tileSub(x, isLoose){
 }
 function tileHtml(x, isLoose){
   const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug);
-  const attrs = ' class="tile t-' + escA(x.group) + '" title="' + escA(label) + '"';
+  const attrs = ' class="tile t-' + escA(x.group) + '" data-tip="' + escA(label) + '"';
   const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TILE_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + tileSub(x, isLoose) + '</span>';
   return x.runDir ? '<a href="' + escA(runHref(x.runDir)) + '"' + attrs + '>' + body + '</a>' : '<div' + attrs + '>' + body + '</div>';
 }
@@ -760,7 +760,7 @@ function goalHtml({ g, tiles, hidden, isClosable }){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
   const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
-  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" title="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
@@ -812,6 +812,7 @@ function renderList(focusTo){
   app.innerHTML = listHtml(view, layout);
   packFrames(view, folded, layout.left);
   window.scrollTo(0, winY);
+  refreshTip();
   if (focused) { const el = [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === focused); if (el) el.focus({ preventScroll: true }); }
 }
 // 取得の順序の守り方・失敗の表示は tick() と同じ
@@ -836,7 +837,33 @@ async function tickTasks(){
   listData = DEMO ? demoizeList(parsed) : parsed;
   renderList();
 }
+// 一覧のゴールの目的・タイルのタイトルの全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
+// 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない
+const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
+let tipFor = null; // いま吹き出しを出している要素
+function showTip(el){
+  const tip = document.getElementById('tip'), gap = 6, margin = 8;
+  tipFor = el; tip.querySelector('.tipt').textContent = el.dataset.tip; tip.hidden = false;
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth || 0, h = tip.offsetHeight || 0, H = window.innerHeight || 0;
+  // 要素の下に出す。下に入らないときは上に出す。左右は画面からはみ出さないようにずらす
+  tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
+  tip.style.top = (r.bottom + gap + h <= H ? r.bottom + gap : Math.max(margin, r.top - gap - h)) + 'px';
+}
+function hideTip(){ tipFor = null; const tip = document.getElementById('tip'); if (tip) tip.hidden = true; }
+// 描き直した後に呼ぶ。出していた要素は作り直されているので、カーソルの下に同じ文言の要素があれば、そこに出し直す。なければ消す
+function refreshTip(){
+  if (!tipFor) return;
+  const el = document.elementFromPoint?.(tipAt.x, tipAt.y)?.closest('[data-tip]');
+  if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
+}
 function startListPage(){
+  document.addEventListener('mouseover', (e) => {
+    tipAt.x = e.clientX; tipAt.y = e.clientY;
+    const el = e.target.closest?.('[data-tip]') ?? null;
+    if (el !== tipFor) { if (el) showTip(el); else hideTip(); }
+  });
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) hideTip(); }); // ページの外へ出た
+  window.addEventListener('scroll', hideTip, { passive: true }); // 吹き出しは画面に固定なので、スクロールすると要素からずれる
   document.body.classList.add('list-page');
   document.getElementById('runsel').hidden = true;
   document.getElementById('filters').hidden = false;

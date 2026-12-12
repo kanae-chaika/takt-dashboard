@@ -187,6 +187,11 @@
   .gm a:hover { text-decoration:underline; }
   .gt { display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
   .loose { display:grid; gap:12px; }
+  /* 一覧のゴールの目的・タイルのタイトルの全文の吹き出し（標準の title より大きい文字で読めるように）。
+     暗い画面のタイルに紛れないよう明るい地にし、長い目的で縦に伸びすぎないよう幅を広げて 16行で打ち切る。
+     打ち切りは内側の .tipt で行う（外側の余白の中に 17行目の上半分が見えて、続きがありそうに見えないように） */
+  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,.6); }
+  .tipt { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:16; line-clamp:16; overflow:hidden; }
   .tile { display:block; min-width:0; height:106px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--fg); text-decoration:none; overflow:hidden; }
   .gt .tile { background:#0d110f; }
   a.tile:hover { border-color:var(--dim); }
