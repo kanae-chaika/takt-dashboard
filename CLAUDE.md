@@ -16,7 +16,7 @@
 | `.github/workflows/ci.yml` | CI。push / PR ごとに `npm run lint` と `npm test` を ubuntu / windows / macos × Node 20 / 22 で回す |
 | `.github/workflows/dismiss-stale-coderabbit-approval.yml` | PR に push されたら、CodeRabbit が古いコミットに出した Approved を取り消す（最新のコミットへの Approved は残す） |
 
-`bin/takt-dashboard` と `bin/ui/app.js` の中は `// ---------- 見出し ----------` でセクション分けされている（サーバー: 設定 / run 探索 / 中断判定 / routing / タイムライン / レポート / tasks.yaml / state / HTML / サーバー）。コードを足すときは該当セクションに入れる。
+`bin/takt-dashboard` と `bin/ui/app.js` の中は `// ---------- 見出し ----------` でセクション分けされている（サーバー: 設定 / run 探索 / 中断判定 / routing / タイムライン / レポート / tasks.yaml / state / タスクの一覧 / HTML / サーバー）。コードを足すときは該当セクションに入れる。
 
 ## 前提
 
@@ -37,7 +37,7 @@
 - 読んでいるイベント種別: `step_start` / `step_complete` / `phase_start` / `phase_complete` / `phase_judge_stage`
 - 「タスク」欄のいまの step は `step_start` の `stack`（`[{ workflow, step, kind }, …]`。takt 0.79.0 で確認。入れ子のワークフローの step は 2つ目）から取る。`meta.json` の `currentStep` には最上位の step（`maintenance` なら `develop`）が入るため。`stack` の無い古いログは `step` の名前で探す
 - `logs/` には `type` の無い jsonl（`*-usage-events.jsonl` など）も書かれる。イベントとして読むのは `type` が文字列の記録だけ。`*-usage-events.jsonl`（takt の `logging.usage_events` が有効なときだけ書かれる）は、並列の子の実際の provider / model として別に読む
-- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0**・**0.78.0**・**0.79.0** で確認したもの（実際の run のログで確認。0.77.0・0.78.0 は完了した run だけ、0.79.0 は実行中の run だけ。0.78.0 の失敗・provider の切替は mock provider の run で確認）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
+- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0**・**0.78.0**・**0.79.0** で確認したもの（実際の run のログで確認。0.77.0・0.78.0 は完了した run だけ、0.79.0 は実行中の run だけ。0.78.0 の失敗・provider の切替は mock provider の run で確認）。一覧で読むゴール（`goal.json`）・ワークスペース（`workspace.json`）・`tasks.yaml` の `goal_id` は、takt **0.79.0** のコードで確認した形（実際のファイルでは未確認）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
 
 ## 設計方針（変えない）
 
@@ -51,10 +51,12 @@
 
 ## 画面（`bin/ui/`）の前提
 
-- **2秒ごとに `/api/state` を取り、応答が前回と違えば画面全体を描き直す**（`tick()`）。UI を足すときは、2秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
+- ページは2つ。`/` はタスクの一覧（`/api/tasks`。`tickTasks()`）、`/?run=` と `<run_dir>` で起動したときの `/` は run の詳細（`/api/state`。`tick()`）。どちらかは読み込み時に1回だけ決める（`isListPage`）
+- 一覧のカラムの幅は、`app.css` の寸法を写した定数（`app.js` の `SZ`）から見積もる。タイル・枠の寸法を変えたら両方を直す
+- **2秒ごとに応答を取り、前回と違えば画面全体を描き直す**（`tick()` / `tickTasks()`）。UI を足すときは、2秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
 - `app.js` は `index.html` の `onclick` から呼ぶ関数があるので、モジュールではなくグローバルな script として読まれる（ESLint の設定もそれに合わせている）
 - `app.css` も「既存のスタイルを勝手に変えない」の対象。見た目が変わる変更は、手を動かす前にユーザーに確認する
-- `?demo=1` を付けると `demoize()` がリポジトリ名・タスク名・ブランチをサンプル値に置き換える。README のスクリーンショットを撮るときはこれを使い、実名を写さない
+- `?demo=1` を付けると `demoize()`（一覧では `demoizeList()`）がリポジトリ名・タスク名・ブランチなどをサンプル値に置き換える。README のスクリーンショットを撮るときはこれを使い、実名を写さない
 
 ## 開発
 

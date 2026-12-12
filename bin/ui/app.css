@@ -1,4 +1,4 @@
-  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#e6e9ef; --dim:#8b93a3; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --acc:#7cc4e8; }
+  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#f3f5f8; --dim:#b3bac6; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --acc:#7cc4e8; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif; }
   header { position:sticky; top:0; z-index:5; background:var(--bg); padding:14px 24px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; }
@@ -162,3 +162,51 @@
   svg.edges { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
   svg.edges path { fill:none; stroke:var(--dim); stroke-width:1.2; }
   svg.edges path.e-done { stroke:rgba(115,205,162,.7); }
+  /* タスクの一覧（/ のページ）。タイル・枠の幅と余白・高さを変えたら、カラムの幅の見積もり（app.js の SZ）も合わせる */
+  /* 左右の間の線をページの下端まで伸ばすため、body を縦の flex にして main に残りの高さを渡す */
+  body.list-page { display:flex; flex-direction:column; min-height:100vh; }
+  body.list-page header { flex-wrap:wrap; }
+  body.list-page main { display:flex; flex:1; padding:0; gap:0; min-width:0; }
+  .filters { display:flex; flex-wrap:wrap; gap:6px; }
+  .filters[hidden] { display:none; }
+  .filters button { border-radius:999px; font-size:12px; color:var(--dim); white-space:nowrap; }
+  .filters button[aria-pressed="true"] { color:var(--fg); background:rgba(115,205,162,.12); border-color:var(--ok); }
+  .list { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .list.two { flex-direction:row; }
+  .lcol { padding:20px 24px; min-width:0; }
+  .list.two .lcol { flex:1; }
+  .list.two .lmgr { flex:none; border-right:1px solid var(--line); }
+  .lh { display:flex; align-items:center; gap:6px; text-transform:none; }
+  .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
+  .mgrs { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
+  .mgr { max-width:100%; background:rgba(233,245,238,.12); border:1px solid rgba(233,245,238,.22); border-radius:10px; padding:10px; }
+  .mh { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:6px; margin-bottom:10px; overflow-wrap:anywhere; }
+  .mh .ic { align-self:center; color:var(--dim); }
+  .goals { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(222px, 100%), 222px)); align-items:start; gap:12px; }
+  .goal { min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .go { font-weight:600; font-size:13px; line-height:1.45; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden; }
+  .gm { margin-top:6px; overflow-wrap:anywhere; }
+  .gm .muted { display:inline-block; max-width:100%; }
+  .gm .pr { white-space:nowrap; }
+  .gm a { color:var(--acc); text-decoration:none; }
+  .gm a:hover { text-decoration:underline; }
+  .gt { display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
+  .loose { display:grid; gap:12px; }
+  .tile { display:block; min-width:0; height:106px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--fg); text-decoration:none; overflow:hidden; }
+  .gt .tile { background:#0d110f; }
+  a.tile:hover { border-color:var(--dim); }
+  .tile.t-running { border:2px solid var(--run); padding:7px 9px; }
+  .tile.t-pending, .gt .tile.t-pending { border-style:dashed; background:none; }
+  .tile .badge { font-size:11px; padding:0 8px; }
+  .tile .tt { font-size:13px; line-height:1.45; height:2.9em; margin-top:4px; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+  .tile .ts { display:block; margin-top:3px; font-size:11.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile .b-pending, .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
+  .tile .b-exceeded, .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }
+  .g-created { background:rgba(124,196,232,.14); color:var(--acc); }
+  .g-awaiting_merge, .g-completed { background:rgba(115,205,162,.12); color:var(--ok); }
+  .more { display:block; width:100%; margin-top:10px; border:none; color:var(--dim); font-size:12px; text-align:center; scroll-margin:110px 0 20px; } /* scroll-margin は、閉じて位置を戻したときに、上に固定したヘッダー（狭い幅では折り返して高くなる）に隠れないため */
+  .more:hover { color:var(--fg); }
+  .mdone { text-align:left; padding-left:2px; }
+  .mdone::before { content:'› '; }
+  .mdone[aria-expanded="true"]::before { content:'⌄ '; }
+  .mdone + .goals { margin-top:10px; }
