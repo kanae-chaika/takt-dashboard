@@ -342,6 +342,12 @@ test('一覧の「直近の run」は、run が 1つも無いときは出さな�
   page.failFetch = () => true;
   await Promise.all(page.intervals.map((fn) => fn()));
   assert.ok(has(upd, '直近の run を取得できません') && has(upd, 'サーバーから取得できません'), textOf(upd));
+  // その後に押して失敗しても、一覧の取得の失敗を消さず、取り直していない時刻の「最終更新」も出さない
+  latest.click();
+  await waitFor(() => page.fetched.filter((u) => u.startsWith('/api/state')).length === 3, '押し直した分の取得');
+  await new Promise((r) => setImmediate(r));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, 'サーバーから取得できません'), textOf(upd));
+  assert.ok(!has(upd, '最終更新'), textOf(upd));
   page.failFetch = (u) => u.startsWith('/api/state');
   // 続けて押し、先に押した分の失敗が届いてから後に押した分の成功が届いたら、後に押した分で移る
   let releaseSecond;
