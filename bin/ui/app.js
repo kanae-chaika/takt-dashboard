@@ -668,6 +668,9 @@ const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
 // takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）に合わせる。中止したゴールは status（awaiting_merge など）が残るが、終わったゴールとして扱う
 const isGoalAborted = (g) => g.executionStatus === 'aborted';
 const isGoalFinished = (g) => g.status === 'completed' || isGoalAborted(g);
+// 「終了したゴール N件」にたたむか。中止したゴールでも、実行中のタスクが残っているあいだはたたまない
+// （takt 0.79.0 の中止（dist/features/mcp/goalExecutionOperations.js → invalidatePendingGoalTasks）は待機中のタスクを failed にするが、実行中のタスクは止めないので、たたむと「実行中」で絞り込んでも見えなくなるため）
+const isGoalFolded = (g) => isGoalFinished(g) && !g.tasks.some((x) => x.group === 'running');
 const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20; // 終わったタスクを最初に出す数
 const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
 const ICON_MGR = iconSvg('<circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c0-3 2.4-4.7 5.5-4.7s5.5 1.7 5.5 4.7"/>');
@@ -708,7 +711,7 @@ function listView(d, isFolded = false){
   for (const m of d.managers) {
     const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, !isFolded && openGoals.has(goalKey(g))) }));
     if (!goals.length) continue;
-    mgrs.push({ m, goals: goals.filter(({ g }) => !isGoalFinished(g)), done: goals.filter(({ g }) => isGoalFinished(g)), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
+    mgrs.push({ m, goals: goals.filter(({ g }) => !isGoalFolded(g)), done: goals.filter(({ g }) => isGoalFolded(g)), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
   }
   return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
 }

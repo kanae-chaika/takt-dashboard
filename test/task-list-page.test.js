@@ -306,6 +306,19 @@ test('中止したゴールは、status が created でも awaiting_merge でも
   assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), Object.values(ABORT_OBJ).sort());
 });
 
+test('中止したゴールでも、実行中のタスクが残っているあいだはたたまない（takt の中止は実行中のタスクを止めないため）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('m1');
+  const G = uuid('1');
+  w.goal(repo, G, { objective: ABORT_OBJ.mergeAborted, status: 'awaiting_merge', executionStatus: 'aborted' });
+  w.startedTask(repo, { name: 'ab-running', summary: '中止後も実行中', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261212-000000-ab-running', status: 'running', currentStep: 'implement', startTime: day(12) }] });
+  await w.start();
+  const page = await openList(w);
+  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), [ABORT_OBJ.mergeAborted]);
+  assert.equal(mgrFrame(page.app, 'm1').querySelector('.mdone'), null, '「終了したゴール」のボタンを出さない');
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.mergeAborted)), [['中止', 'badge g-aborted']]);
+});
+
 test('中止したゴールの枠の印は「中止」（class は g-aborted）だけで、status の印は出さない。一時停止のゴールは status の印と「一時停止」の両方を出す', async (t) => {
   const w = await abortedGoalWorld(t);
   const page = await openList(w);
