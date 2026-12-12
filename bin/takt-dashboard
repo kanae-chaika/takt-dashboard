@@ -1104,7 +1104,8 @@ function taskList() {
 
   const workspaces = readWorkspaces(), managers = new Map();
   const hasRunning = (goal) => goal.tasks.some((x) => x.group === 'running');
-  const byRunningThenNew = (isRunning, createdMs) => (a, b) => Number(isRunning(b)) - Number(isRunning(a)) || createdMs(b) - createdMs(a);
+  const byFlag = (has) => (a, b) => Number(has(b)) - Number(has(a)); // has が true のものを先に
+  const byRunningThenNew = (isRunning, createdMs) => (a, b) => byFlag(isRunning)(a, b) || createdMs(b) - createdMs(a);
   for (const repo of repos) {
     if (!repo.goals.size) continue;
     const ws = workspaces.find((w) => w.repoDirs.has(repo.dir));
@@ -1121,10 +1122,12 @@ function taskList() {
     m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
     m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
   }
-  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）
-  const hasOpenGoal = (m) => m.goals.some((g) => g.status !== 'completed');
-  const isRunningMgr = (m) => m.goals.some(hasRunning), newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
-  list.sort((a, b) => Number(isRunningMgr(b)) - Number(isRunningMgr(a)) || Number(hasOpenGoal(b)) - Number(hasOpenGoal(a)) || newestGoalMs(b) - newestGoalMs(a));
+  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）。
+  // 実行中のタスクも、終わっていないゴールの中だけを数える（画面は「完了」のゴールを、実行中のタスクがあっても「終了したゴール」にたたむため）
+  const isOpenGoal = (g) => g.status !== 'completed';
+  const hasRunningOpenGoal = (m) => m.goals.some((g) => isOpenGoal(g) && hasRunning(g)), hasOpenGoal = (m) => m.goals.some(isOpenGoal);
+  const newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
+  list.sort((a, b) => byFlag(hasRunningOpenGoal)(a, b) || byFlag(hasOpenGoal)(a, b) || newestGoalMs(b) - newestGoalMs(a));
   const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
   const counts = { all: all.length };
   for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;
