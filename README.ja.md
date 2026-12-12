@@ -12,7 +12,7 @@ TAKT の公式ツールではなく、TAKT プロジェクトとは関係のな�
 
 ![失敗した run: レビュー → 裁定 → 修正ループを 2周したあと、裁定ステップで失敗](docs/screenshot-failed.png)
 
-## 5 分で試す
+## 5分で試す
 
 前提: Node.js 20 以上と、[TAKT](https://github.com/nrslib/takt) を使っているリポジトリ。
 

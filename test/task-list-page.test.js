@@ -21,16 +21,17 @@ const WS_ID = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
 // 画面はブラウザのタイムゾーンで日時を出す（MM/DD HH:mm）
 const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
 
-// / の HTML を読み込んだ 1枚のページ。search は URL の ? 以降（'?run=…'・'?demo=1'）
-async function openPage(w, search = '') {
+// / の HTML を読み込んだ 1枚のページ。search は URL の ? 以降（'?run=…'・'?demo=1'）。
+// failFetch(u) が true を返す取得は失敗させる（ページの script が最初に取るものから効くよう、script を動かす前に渡す。後から page.failFetch を差し替えてもよい）
+async function openPage(w, search = '', { failFetch = () => false } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()) };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    fetch: (u) => { page.fetched.push(u); return fetch(w.server.base + u); },
+    fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
     innerWidth: 1400, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); }, removeEventListener() {},
@@ -210,6 +211,8 @@ test('一覧の run のドロップダウンは、先頭が「run を選ぶ」�
   assert.equal(hits.length, 1, opts.map(([, text]) => text).join(' / '));
   page.ctx.selectRun(hits[0][0]);
   assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(runs.aDone));
+  // 移る前に選択を戻す（戻るボタンでページがそのまま戻ったとき、同じ run を選び直せるように）
+  assert.equal(page.document.getElementById('runsel').value, '');
 });
 
 test('一覧の run のドロップダウンで「もっと見る」を選ぶと、/api/state?all=1 を 1回取って全件に差し替える（一覧のページのまま）', async (t) => {
@@ -219,12 +222,34 @@ test('一覧の run のドロップダウンで「もっと見る」を選ぶと
   await w.start();
   const page = await openList(w);
   await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
-  assert.deepEqual(runOptionsOf(page).at(-1), ['__more__', '… もっと見る（残り 2 件）']);
+  assert.deepEqual(runOptionsOf(page).at(-1), ['__more__', '… もっと見る（残り 2件）']);
   page.ctx.selectRun('__more__');
   await waitFor(() => runOptionsOf(page).length === 1 + all.length, '全件の表示');
   assert.deepEqual(runOptionsOf(page).slice(1).map(([, text]) => text.match(/r\d+/)[0]).sort(), all.map((d) => path.basename(d).replace(/^.*-/, '')).sort());
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state?all=1']);
   assert.equal(page.ctx.location.href, undefined);
+});
+
+test('一覧の run のドロップダウンは、開いたときの取得に失敗しても、2秒ごとの処理で取り直して出す。「もっと見る」の取得に失敗したら、選び直せるように戻す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  Array.from({ length: 22 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-r${i + 1}`, { startTime: day(i + 1) }));
+  await w.start();
+  let isStateDown = true;
+  const page = await openPage(w, '', { failFetch: (u) => isStateDown && u.startsWith('/api/state') });
+  await waitFor(() => page.app.querySelector('.tile'), '一覧の最初の描画');
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state']);
+  assert.equal(isShown(page.document.getElementById('runsel')), false);
+  isStateDown = false;
+  await tick(page, () => isShown(page.document.getElementById('runsel')), '取り直したプルダウンの表示');
+  // 「もっと見る」の取得に失敗したら、全件に切り替えず、選択を戻す
+  isStateDown = true;
+  page.ctx.selectRun('__more__');
+  await waitFor(() => page.document.getElementById('runsel').value === '', '選択を戻す');
+  assert.equal(runOptionsOf(page).length, 1 + 20 + 1);
+  isStateDown = false;
+  page.ctx.selectRun('__more__');
+  await waitFor(() => runOptionsOf(page).length === 1 + 22, '全件の表示');
 });
 
 test('絞り込みを選ぶと、その状態のタイルだけを出し、「すべて」で元に戻る', async (t) => {

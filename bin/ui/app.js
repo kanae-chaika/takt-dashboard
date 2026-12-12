@@ -502,8 +502,14 @@ function selectRun(v){
     (isListPage ? loadListRuns() : tick()).then(() => { try { document.getElementById('runsel').showPicker(); } catch {} });
     return;
   }
-  // 一覧のページで選んだら、その run の詳細のページへ移る（タイルのリンクと同じ URL）
-  if (isListPage) { if (listRunDirs[v]) location.href = runHref(listRunDirs[v]) + (DEMO ? '&demo=1' : ''); return; }
+  // 一覧のページで選んだら、その run の詳細のページへ移る（タイルのリンクと同じ URL）。
+  // 移る前に選択を「run を選ぶ」に戻す（戻るボタンでこのページがそのまま戻ると、選んだ run が残り、同じ run を選び直しても change が起きないため）
+  if (isListPage) {
+    if (!listRunDirs[v]) return;
+    document.getElementById('runsel').value = '';
+    location.href = runHref(listRunDirs[v]) + (DEMO ? '&demo=1' : '');
+    return;
+  }
   if (v) isRunMissing = false;
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
@@ -513,7 +519,7 @@ function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status===
 // run のプルダウンの選択肢。cur は選んでいる run の runDir。
 // 一覧は新しい 20件。残りがあるときは末尾に「もっと見る」を置き、選ぶと全件に切り替える
 function runOptions(st, cur){
-  const more = (!SHOW_ALL && st.runsTotal > (st.runs||[]).length) ? '<option value="__more__">… もっと見る（残り '+(st.runsTotal - st.runs.length)+' 件）</option>' : '';
+  const more = (!SHOW_ALL && st.runsTotal > (st.runs||[]).length) ? '<option value="__more__">… もっと見る（残り '+(st.runsTotal - st.runs.length)+'件）</option>' : '';
   return (st.runs||[]).map(r => '<option value="'+escA(r.runDir)+'"'+(r.runDir===cur?' selected':'')+'>'+esc(runLabel(r))+'</option>').join('') + more;
 }
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
@@ -841,6 +847,7 @@ function renderList(focusTo){
 }
 // 取得の順序の守り方・失敗の表示は tick() と同じ
 async function tickTasks(){
+  if (isListRunsFailed && !isListRunsLoading) loadListRuns(); // 開いたときに run の一覧を取れなかったら、取れるまで取り直す（プルダウンが出ないままにしない）
   const seq = ++tickSeq;
   let raw, parsed;
   try {
@@ -863,16 +870,24 @@ async function tickTasks(){
 }
 // 一覧のページの run のプルダウン。run の一覧は、ページを開いたとき（と「もっと見る」を選んだとき）に 1回だけ取る。
 // /api/state は最新の run の詳細まで読むので、2秒ごとの tickTasks では取らない。取れなかったとき・run が無いときはプルダウンを出さない。
-// 選択肢の value には添字だけを書き、runDir は listRunDirs に持つ（runDir はリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
-let listRunDirs = [];
+// 選択肢の value には添字だけを書き、runDir は listRunDirs に持つ（runDir はリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）。
+// isListRunsFailed は、開いたときの取得に失敗したか（tickTasks が取り直す）
+let listRunDirs = [], isListRunsFailed = false, isListRunsLoading = false;
 async function loadListRuns(){
   const sel = document.getElementById('runsel');
   let st;
+  isListRunsLoading = true;
   try {
     const res = await fetch('/api/state' + (SHOW_ALL ? '?all=1' : ''));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     st = await res.json();
-  } catch { return; }
+  } catch {
+    // 「もっと見る」の取得に失敗したら、全件に切り替える前に戻す（「もっと見る」を選んだままだと、選び直しても change が起きず、ページを読み込み直すまで全件を出せないため）
+    if (SHOW_ALL) { SHOW_ALL = false; sel.value = ''; }
+    else isListRunsFailed = true;
+    return;
+  } finally { isListRunsLoading = false; }
+  isListRunsFailed = false;
   if (DEMO) demoize(st);
   listRunDirs = (st.runs || []).map((r) => r.runDir);
   (st.runs || []).forEach((r, i) => { r.runDir = String(i); });
