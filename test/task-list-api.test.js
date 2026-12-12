@@ -245,6 +245,22 @@ test('マネージャーは、実行中のタスクがあるものが先、そ�
   assert.deepEqual(body.managers[1].goals.map((g) => g.goalId), [uuid('2'), uuid('1')]);
 });
 
+test('ゴールが全部「完了」のマネージャーは、終わっていないゴールのあるマネージャーより下。実行中のタスクがあるマネージャーはその上', async (t) => {
+  const w = createWorld(t);
+  // 期待する順: r3（実行中） → r2（マージ待ちのゴールあり） → r4（進行中のゴールあり） → r1（全部完了。ゴールは一番新しい）
+  const r1 = w.repo('r1'), r2 = w.repo('r2'), r3 = w.repo('r3'), r4 = w.repo('r4');
+  w.goal(r1, uuid('1'), { createdAt: day(9), status: 'completed' });
+  w.goal(r1, uuid('2'), { createdAt: day(8), status: 'completed' });
+  w.goal(r2, uuid('3'), { createdAt: day(6), status: 'awaiting_merge' });
+  w.goal(r2, uuid('4'), { createdAt: day(7), status: 'completed' });
+  w.goal(r3, uuid('5'), { createdAt: day(1), status: 'completed' });
+  w.startedTask(r3, { name: 'running', goal_id: uuid('5'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-running', status: 'running', startTime: day(10) }] });
+  w.goal(r4, uuid('6'), { createdAt: day(5) });
+  await w.start();
+  const body = await getTasks(w);
+  assert.deepEqual(body.managers.map((m) => m.key), [r3, r2, r4, r1]);
+});
+
 // ---------- やり直したタスク ----------
 
 test('やり直したタスクは、run_slug の run の状態と runDir を持つタイルになり、同じ worktree の古い run は isOldRun のタイルとして同じゴールに入る（タスクの数には数えない）', async (t) => {

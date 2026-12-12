@@ -1121,7 +1121,10 @@ function taskList() {
     m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
     m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
   }
-  list.sort(byRunningThenNew((m) => m.goals.some(hasRunning), (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)))));
+  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）
+  const hasOpenGoal = (m) => m.goals.some((g) => g.status !== 'completed');
+  const isRunningMgr = (m) => m.goals.some(hasRunning), newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
+  list.sort((a, b) => Number(isRunningMgr(b)) - Number(isRunningMgr(a)) || Number(hasOpenGoal(b)) - Number(hasOpenGoal(a)) || newestGoalMs(b) - newestGoalMs(a));
   const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
   const counts = { all: all.length };
   for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;
