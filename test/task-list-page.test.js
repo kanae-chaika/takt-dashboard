@@ -335,9 +335,27 @@ test('一覧の「直近の run」は、run が 1つも無いときは出さな�
   const upd = page.document.getElementById('upd');
   await waitFor(() => has(upd, '直近の run を取得できません'), '取得の失敗の表示');
   assert.equal(page.ctx.location.href, undefined);
-  // 一覧の 2秒ごとの処理（/api/tasks は取れる）の後も消さない
-  await tick(page, () => has(upd, '最終更新'), '2秒ごとの処理');
+  // 一覧の 2秒ごとの処理（/api/tasks は取れる）を終わりまで待っても消さない（押したときに「最終更新」も書くので、文言では終わりを待てない）
+  await Promise.all(page.intervals.map((fn) => fn()));
   assert.ok(has(upd, '直近の run を取得できません'), textOf(upd));
+  // 続けて押し、先に押した分の失敗が届いてから後に押した分の成功が届いたら、後に押した分で移る
+  let releaseSecond;
+  const secondHeld = new Promise((r) => { releaseSecond = r; });
+  let stateCalls = 0;
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (!u.startsWith('/api/state')) return realFetch(u);
+    page.fetched.push(u);
+    return ++stateCalls === 1 ? Promise.reject(new Error('取得の失敗（テスト）')) : secondHeld.then(() => fetch(w.server.base + u));
+  };
+  latest.click();
+  latest.click();
+  await new Promise((r) => setImmediate(r)); // 先に押した分の失敗を届ける
+  releaseSecond();
+  await waitFor(() => page.ctx.location.href, '後に押した分での移動');
+  assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(run));
+  page.ctx.fetch = realFetch;
+  page.ctx.location.href = undefined;
   // 押した後に run が消されていたら、移らずに見つからないと出す
   page.failFetch = () => false;
   fs.rmSync(run, { recursive: true, force: true });

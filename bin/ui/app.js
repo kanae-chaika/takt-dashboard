@@ -978,17 +978,21 @@ async function loadListRuns(){
 // 開けなかった理由は、押し直すまで #upd に出し続ける（一覧の 2秒ごとの処理は /api/tasks を取れれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
 let latestRunError = '';
 const listUpdHtml = () => (latestRunError ? '<span class="err">' + esc(latestRunError) + '</span> ' : '') + esc('最終更新 ' + jst(Date.now()));
+// 続けて押したときは、最後に押した分の応答だけを使う（先に押した分の失敗が後から届いて、後に押した分の成功を打ち消さないように）
+let latestRunSeq = 0;
 async function openLatestRun(){
+  const seq = ++latestRunSeq;
   latestRunError = '';
-  let st;
+  let st, err = '';
   try {
     const res = await fetch('/api/state');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     st = await res.json();
-  } catch { latestRunError = '直近の run を取得できません'; }
+  } catch { err = '直近の run を取得できません'; }
+  if (seq !== latestRunSeq) return;
   // ボタンはページを開いたときの run の一覧で出しているので、その後に run が消されていると、run が無い応答が返る
-  if (st && !st.active) latestRunError = '直近の run が見つかりません';
-  if (latestRunError) { document.getElementById('upd').innerHTML = listUpdHtml(); return; }
+  if (!err && !st.active) err = '直近の run が見つかりません';
+  if (err) { latestRunError = err; document.getElementById('upd').innerHTML = listUpdHtml(); return; }
   location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
