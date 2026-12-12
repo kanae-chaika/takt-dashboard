@@ -306,7 +306,7 @@ function markCutSteps(cutBefore){
     if (n.scrollWidth > n.clientWidth) el.setAttribute('tabindex', '0'); else el.removeAttribute('tabindex');
   }
 }
-window.addEventListener('resize', markCutSteps);
+window.addEventListener('resize', () => markCutSteps()); // resize のイベントを cutBefore として渡さない
 const stepOf = (t) => t && t.closest ? t.closest('.bar .step') : null;
 document.addEventListener('pointerover', (e) => { const s = stepOf(e.target); hoveredStep = s ? s.dataset.step : null; });
 document.addEventListener('pointerout', (e) => { const s = stepOf(e.target); if (s && stepOf(e.relatedTarget) !== s) { hoveredStep = null; markCutSteps(); } });

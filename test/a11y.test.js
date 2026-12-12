@@ -253,7 +253,8 @@ function loadPage(localStorage = { getItem: () => null, setItem() {}, removeItem
     fetch: (u) => fetch(server.base + u),
     // 2 秒ごとの tick はテストが rerender() で明示的に呼ぶ
     setInterval: () => 0, setTimeout,
-    scrollY: 0, scrollTo() {}, addEventListener() {},
+    // resize などの window のイベントは、テストが listeners.fire で起こす
+    scrollY: 0, scrollTo() {}, listeners: new Listeners(), addEventListener(t, fn) { this.listeners.add(t, fn); },
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -2266,7 +2267,7 @@ test('カーソルを置いた区切りは、名前を全部出している間�
   const fire = (type, target, relatedTarget = null) => d.listeners.fire(type, { target, relatedTarget }, d);
   fire('pointerover', cells()[1].querySelector('.seg-name'));
   setWidths([30, 60, 50]); // 折り返して全部出しているので、はみ出していないように見える
-  page.ctx.markCutSteps();
+  page.ctx.listeners.fire('resize', { type: 'resize' }, page.ctx); // 画面の幅が変わった（イベントが markCutSteps の引数に渡っても落ちない）
   assert.equal(cells()[1].getAttribute('tabindex'), '0', 'カーソルの下の区切りは Tab で止まるまま');
   await page.ctx.tick();
   setWidths([30, 60, 50]);
