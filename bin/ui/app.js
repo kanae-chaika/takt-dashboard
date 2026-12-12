@@ -96,6 +96,7 @@ let TL_H = 460; try { TL_H = clampRowH(Number(localStorage.getItem('tlH')) || 46
 function applyRowH(){
   for (const el of document.querySelectorAll('section.toprow')) el.style.height = TL_H + 'px'; const tl = document.getElementById('tl'); if (tl) tl.style.height = (TL_H - 62) + 'px';
   const rz = document.getElementById('tlrz'); if (rz) { rz.setAttribute('aria-valuenow', String(TL_H)); rz.setAttribute('aria-valuetext', TL_H + 'px'); } // 読み上げに今の高さを伝える
+  markCutSteps(); // 高さを縮めてタスク欄にスクロールバーが出ると、幅が狭まって step の名前が「…」になることがある（window の resize は起きない）
 }
 function resetRowH(){ TL_H = 460; applyRowH(); try { localStorage.removeItem('tlH'); } catch {} drawEdges(); }
 document.addEventListener('dblclick', (e) => { if (e.target.id === 'tlrz') resetRowH(); }); // ダブルクリックで既定の高さに戻す

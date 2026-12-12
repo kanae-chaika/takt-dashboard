@@ -2065,6 +2065,10 @@ test('画面の幅で「…」になったかを測り直し、短い名前で�
   const measure = (widths) => { cells.forEach((c, i) => { const n = c.querySelector('.seg-name'); n.clientWidth = 60; n.scrollWidth = widths[i]; }); page.ctx.markCutSteps(); return cells.map((c) => c.getAttribute('tabindex')); };
   assert.deepEqual(measure([30, 60, 70]), [null, null, '0']);
   assert.deepEqual(measure([30, 90, 50]), [null, '0', null]);
+  // 上段の高さを変えたときも測り直す（スクロールバーが出て幅が狭まっても、window の resize は起きない）
+  cells.forEach((c, i) => { c.querySelector('.seg-name').scrollWidth = [70, 90, 50][i]; });
+  page.ctx.applyRowH();
+  assert.deepEqual(cells.map((c) => c.getAttribute('tabindex')), ['0', '0', null]);
 });
 
 test('カーソルを置いた区切りは、名前を全部出している間は測らずに Tab の止まり方を保ち、離れたら測り直す', async () => {
