@@ -932,7 +932,14 @@ async function tickTasks(){
     if (!res.ok) throw new Error('HTTP ' + res.status);
     raw = await res.text();
     if (raw !== lastRaw) parsed = JSON.parse(raw);
-  } catch { if (seq > shownSeq) { shownSeq = seq; showStateError(); } return; }
+  } catch {
+    if (seq > shownSeq) {
+      shownSeq = seq; showStateError();
+      // 「直近の run」を開けなかった理由は、一覧を取れないあいだも消さない（押し直すまで出し続ける）
+      if (latestRunError) { const upd = document.getElementById('upd'); upd.innerHTML = '<span class="err">' + esc(latestRunError) + '</span> ' + upd.innerHTML; }
+    }
+    return;
+  }
   if (seq < shownSeq) return;
   shownSeq = seq;
   // 応答に時刻を入れると毎回違う応答になって描き直すことになるので、取得できた時刻を画面側で出す

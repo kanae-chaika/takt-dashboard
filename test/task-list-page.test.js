@@ -338,6 +338,11 @@ test('一覧の「直近の run」は、run が 1つも無いときは出さな�
   // 一覧の 2秒ごとの処理（/api/tasks は取れる）を終わりまで待っても消さない（押したときに「最終更新」も書くので、文言では終わりを待てない）
   await Promise.all(page.intervals.map((fn) => fn()));
   assert.ok(has(upd, '直近の run を取得できません'), textOf(upd));
+  // 一覧の取得に失敗しているあいだも、取得の失敗と一緒に出す
+  page.failFetch = () => true;
+  await Promise.all(page.intervals.map((fn) => fn()));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, 'サーバーから取得できません'), textOf(upd));
+  page.failFetch = (u) => u.startsWith('/api/state');
   // 続けて押し、先に押した分の失敗が届いてから後に押した分の成功が届いたら、後に押した分で移る
   let releaseSecond;
   const secondHeld = new Promise((r) => { releaseSecond = r; });
