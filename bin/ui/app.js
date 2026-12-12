@@ -296,13 +296,20 @@ function drawEdges(){
 }
 window.addEventListener('resize', drawEdges);
 // 実際に「…」になった step の名前だけ Tab で止まるようにする。幅は描画と画面の幅で変わるので、そのたびに測り直す（測れない＝幅が 0 のときは描画時の見積もりのまま）
+// カーソルを置いた・フォーカスした区切りは名前を折り返して全部出しているので、省略の有無を測れない。測らずに今の状態のままにし、離れたときに測り直す
+// （カーソルの下の区切りは再描画で作り直されるので、要素ではなく何番目か（data-step）で覚える）
+let hoveredStep = null;
 function markCutSteps(){
   for (const el of document.querySelectorAll('.bar .step')) {
-    const n = el.querySelector('.seg-name'); if (!n || !n.clientWidth) continue;
-    if (n.scrollWidth > n.clientWidth) el.setAttribute('tabindex', '0'); else if (document.activeElement !== el) el.removeAttribute('tabindex');
+    const n = el.querySelector('.seg-name'); if (!n || !n.clientWidth || document.activeElement === el || el.dataset.step === hoveredStep) continue;
+    if (n.scrollWidth > n.clientWidth) el.setAttribute('tabindex', '0'); else el.removeAttribute('tabindex');
   }
 }
 window.addEventListener('resize', markCutSteps);
+const stepOf = (t) => t && t.closest ? t.closest('.bar .step') : null;
+document.addEventListener('pointerover', (e) => { const s = stepOf(e.target); hoveredStep = s ? s.dataset.step : null; });
+document.addEventListener('pointerout', (e) => { const s = stepOf(e.target); if (s && stepOf(e.relatedTarget) !== s) { hoveredStep = null; markCutSteps(); } });
+document.addEventListener('focusout', (e) => { if (stepOf(e.target)) setTimeout(markCutSteps); }); // focusout の時点ではまだフォーカスが残っているので、移った後に測る
 // 判定のあるノードは判定を、判定が無くレポートだけあるノードは最初のレポートを開く（どちらも下の並びでその step のレポートに切り替えられる）
 function openNode(n){
   noteOpener(n);

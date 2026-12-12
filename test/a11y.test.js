@@ -2257,6 +2257,26 @@ test('画面の幅で「…」になったかを測り直し、短い名前で�
   assert.deepEqual(measure([30, 90, 50]), [null, '0', null]);
 });
 
+test('カーソルを置いた区切りは、名前を全部出している間は測らずに Tab の止まり方を保ち、離れたら測り直す', async () => {
+  const names = ['plan', 'follow-up-review', 'implement'];
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 });
+  const d = page.document;
+  const cells = () => d.querySelector('.bar').children;
+  const setWidths = (widths) => cells().forEach((c, i) => { const n = c.querySelector('.seg-name'); n.clientWidth = 60; n.scrollWidth = widths[i]; });
+  const fire = (type, target, relatedTarget = null) => d.listeners.fire(type, { target, relatedTarget }, d);
+  fire('pointerover', cells()[1].querySelector('.seg-name'));
+  setWidths([30, 60, 50]); // 折り返して全部出しているので、はみ出していないように見える
+  page.ctx.markCutSteps();
+  assert.equal(cells()[1].getAttribute('tabindex'), '0', 'カーソルの下の区切りは Tab で止まるまま');
+  await page.ctx.tick();
+  setWidths([30, 60, 50]);
+  page.ctx.markCutSteps();
+  assert.equal(cells()[1].getAttribute('tabindex'), '0', '再描画で作り直されても、カーソルの下の区切りは測らない');
+  setWidths([30, 90, 50]); // 離れると「…」に戻る
+  fire('pointerout', cells()[1], d.body);
+  assert.deepEqual(cells().map((c) => c.getAttribute('tabindex')), [null, '0', null]);
+});
+
 test('タスク欄は、再描画してもスクロール位置が残る', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
   const sec = () => page.document.getElementById('tasksec');
