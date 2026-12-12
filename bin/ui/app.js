@@ -300,6 +300,20 @@ window.addEventListener('resize', drawEdges);
 // カーソルを置いた・フォーカスした区切りは名前を折り返して全部出しているので、省略の有無を測れない。測らずに今の状態（描き直した直後は cutBefore の結果）のままにし、離れたときに測り直す
 // （カーソルの下の区切りは再描画で作り直されるので、要素ではなく何番目か（data-step）で覚える）
 let hoveredStep = null;
+// step のバーの 1列の幅を、一番長い名前の実際の幅（px）に詰める。描画のときの ch での見積もりは「0」の幅で数えるので、英字の名前では実際より広く、早く折り返すため。
+// 列の幅はそろえたまま（折り返した行の step も同じ幅）にする。名前は .seg-name ではなく data-name から測る（カーソルを置いた step は名前を折り返して出しているため）。
+// 測れない（canvas が無い）ときは見積もりのまま
+let measureCtx = null;
+function fitStepColumns(){
+  const bar = document.querySelector('.bar'), name = bar && bar.querySelector('.seg-name');
+  if (!name || typeof document.createElement !== 'function') return;
+  measureCtx ??= document.createElement('canvas').getContext?.('2d') ?? null;
+  if (!measureCtx) return;
+  measureCtx.font = getComputedStyle(name).font;
+  const cap = measureCtx.measureText('0'.repeat(SEG_NAME_MAX)).width; // SEG_NAME_MAX 文字（ch）まで。見積もりと同じ頭打ち
+  const w = Math.ceil(Math.min(cap, Math.max(0, ...[...bar.querySelectorAll('.step')].map((s) => measureCtx.measureText(s.dataset.name ?? '').width))));
+  bar.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%,' + w + 'px),1fr))';
+}
 function markCutSteps(cutBefore){
   for (const el of document.querySelectorAll('.bar .step')) {
     if (document.activeElement === el || el.dataset.step === hoveredStep) { if (cutBefore) { if (cutBefore.has(el.dataset.step)) el.setAttribute('tabindex', '0'); else el.removeAttribute('tabindex'); } continue; }
@@ -616,9 +630,9 @@ async function tick(){
   const stepVal = m.status === 'completed' && n != null ? esc(n) + 'stepで完了' : [a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : ''].filter(Boolean).join(' · ');
   // SEG_NAME_MAX より長い名前は「…」になるので、Tab でフォーカスして全部の名前を出せるようにする（短い名前まで Tab の止まる所を増やさない）。
   // 狭い幅で短い名前まで「…」になったときは、描画の後に markCutSteps が測って足す
-  // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）
+  // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）。ここでは文字数で見積もり、描画の後に fitStepColumns が実際の幅に詰める
   const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => halfWidths(s.name))));
-  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0"' : '') + ' data-step="' + i + '"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
+  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0"' : '') + ' data-step="' + i + '" data-name="' + escA(s.name) + '"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
     <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>
@@ -656,6 +670,7 @@ async function tick(){
       <pre id="tasks" class="scroll" style="max-height:none">${esc(st.currentTask ? st.currentTask.raw : '(この run に対応するキューはありません)')}</pre>
     </section>`}`;
   shownRun = cur;
+  fitStepColumns();
   markCutSteps(cutBefore);
   restoreScroll(keep, winY);
   drawEdges();
