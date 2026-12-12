@@ -1117,9 +1117,11 @@ function taskList() {
     }
   }
   const list = [...managers.values()];
+  // 中止したゴールは、takt が executionStatus だけを aborted にして status（awaiting_merge など）を残す。takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）と同じく終わったゴールとして、status の件数には入れず「中止」として数える
+  const countKey = (g) => g.executionStatus === 'aborted' ? 'aborted' : g.status;
   for (const m of list) {
     m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
-    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
+    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed', 'aborted'].map((key) => [key, m.goals.filter((g) => countKey(g) === key).length]));
   }
   list.sort(byRunningThenNew((m) => m.goals.some(hasRunning), (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)))));
   const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];

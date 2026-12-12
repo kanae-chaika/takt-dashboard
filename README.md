@@ -31,7 +31,7 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
 - **Task list**: `/` shows every task and run found, as tiles, including tasks that are still waiting. Click a tile to open the run's details (`/?run=<run_dir>`); click the logo in the header to return to the list.
   - "マネージャーのタスク" (manager's tasks) on the left are the tasks that belong to takt goals, nested as manager → goal → task. There is one manager per takt workspace, or one per repository for repositories that are not in a workspace. "バラのタスク" (loose tasks) on the right are all other tasks and runs.
   - Filter with "すべて" (all), "待機中" (waiting), "実行中" (running), "失敗" (failed) and "完了" (completed) in the header. "失敗" also includes interrupted runs and `exceeded`, `pr_failed` and `aborted`. The counts include folded items.
-  - When many tasks have finished, only the newest are shown (3 per goal, 20 loose tasks). The rest are folded under "ほか N件を表示" (show N more) or "すべて表示（ほか N件）" (show all, N more). Completed goals are folded under "終了したゴール N件" (N completed goals). Earlier runs of a retried task are folded too. "閉じる" (close) folds them again, and so does switching to another filter.
+  - When many tasks have finished, only the newest are shown (3 per goal, 20 loose tasks). The rest are folded under "ほか N件を表示" (show N more) or "すべて表示（ほか N件）" (show all, N more). Finished goals (completed or aborted) are folded under "終了したゴール N件" (N finished goals). Earlier runs of a retried task are folded too. "閉じる" (close) folds them again, and so does switching to another filter.
   - When started with `<run_dir>`, the dashboard opens that run's details instead of the list. Clicking the logo then opens the same run's details, not the list.
 - **Timeline**: step starts and ends in time order. A parallel step is shown as a tree with one branch per child, listing the end times of execute / report / judge.
 - **Judge results**: the judge result of each step and child (`approved` / `needs_fix` / the name of the matched rule) is shown on its row. Click it to open the judge's reason (the `reason` of the structured output).
@@ -144,7 +144,7 @@ The dashboard is read-only. Creating tasks and actions such as PRs and merges ar
 
 ## Caveats
 
-- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0**, **0.78.0** and **0.79.0**. For the task list, the format of goals and workspaces was checked against the code of takt **0.79.0**, but not yet against real files. Keeping up with future takt versions is not promised.
+- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0**, **0.78.0** and **0.79.0**. For the task list, the format of goals was checked against the code and real files of takt **0.79.0**. The format of workspaces was checked against the code of takt **0.79.0**, but not yet against real files. Keeping up with future takt versions is not promised.
 - Run data lives in each worktree's `.takt/runs/`. Deleting a task in `takt list` removes its run from the dashboard too.
 - Local use only (it binds to `localhost` only). There is no authentication.
 - The UI is Japanese only. English is planned.

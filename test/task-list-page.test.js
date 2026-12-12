@@ -115,7 +115,7 @@ async function standardWorld(t) {
   w.startedTask(beta, { name: 'b-failed', summary: 'B 失敗', goal_id: GB, status: 'failed', runs: [{ slug: '20261209-000000-b-failed', status: 'failed', startTime: day(9) }] });
   w.goal(beta, GB_DONE, { objective: OBJ.gbDone, status: 'completed', createdAt: day(1) });
   w.startedTask(beta, { name: 'b-done', summary: 'B 済', goal_id: GB_DONE, runs: [{ slug: '20261202-000000-b-done', startTime: day(2) }] });
-  w.goal(gamma, GG, { objective: OBJ.gg, executionStatus: 'aborted', createdAt: day(3) });
+  w.goal(gamma, GG, { objective: OBJ.gg, createdAt: day(3) });
   w.startedTask(gamma, { name: 'g-pr', summary: 'G pr', goal_id: GG, status: 'pr_failed', runs: [{ slug: '20261208-000000-g-pr', startTime: day(8) }] });
   w.pendingTask(alpha, { name: 'l-waiting', summary: 'バラ 待機', created_at: day(11) });
   const looseDone = w.startedTask(alpha, { name: 'l-done', summary: 'バラ 完了', runs: [{ slug: '20261210-050200-l-done', startTime: DONE_START, updatedAt: DONE_END }] }).runDirs[0];
@@ -271,13 +271,62 @@ test('ゴールの枠の見出しは、目的（全文は title 属性）・状�
   assert.ok(has(gb, /(?<![\d/])0\s*\/\s*1(?![\d/])/), textOf(gb));
 });
 
-test('executionStatus が paused のゴールは「一時停止」、aborted のゴールは「中止」を出し、active のゴールはどちらも出さない', async (t) => {
+test('executionStatus が paused のゴールは「一時停止」を出し、active のゴールは「一時停止」も「中止」も出さない', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   const flags = (objective) => ['一時停止', '中止'].filter((s) => has(goalFrame(page.app, objective), s));
   assert.deepEqual(flags(OBJ.gb), ['一時停止']);
-  assert.deepEqual(flags(OBJ.gg), ['中止']);
   assert.deepEqual(flags(OBJ.ga), []);
+});
+
+// 中止したゴール（executionStatus が aborted）。takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）は、status が completed か executionStatus が aborted のゴールを終わったゴールとする。
+// 1つのリポジトリに、マージ待ちで中止・進行中で中止・進行中・マージ待ちで一時停止・完了のゴールを 1つずつ置く
+const ABORT_OBJ = { mergeAborted: 'マージ待ちで中止', createdAborted: '進行中で中止', active: '進行中のまま', paused: '一時停止のまま', completed: '完了したゴール' };
+async function abortedGoalWorld(t) {
+  const w = createWorld(t);
+  const repo = w.repo('m1');
+  w.goal(repo, uuid('1'), { objective: ABORT_OBJ.mergeAborted, status: 'awaiting_merge', executionStatus: 'aborted' });
+  w.goal(repo, uuid('2'), { objective: ABORT_OBJ.createdAborted, executionStatus: 'aborted' });
+  w.goal(repo, uuid('3'), { objective: ABORT_OBJ.active });
+  w.goal(repo, uuid('4'), { objective: ABORT_OBJ.paused, status: 'awaiting_merge', executionStatus: 'paused' });
+  w.goal(repo, uuid('5'), { objective: ABORT_OBJ.completed, status: 'completed' });
+  await w.start();
+  return w;
+}
+const abortObjectivesIn = (frame) => Object.values(ABORT_OBJ).filter((o) => goalFrames(frame).some((g) => titlesIn(g).includes(o))).sort();
+// ゴールの枠の見出しの印（タイルの中のバッジは除く）。[文言, class]
+const goalBadges = (frame) => frame.querySelectorAll('.badge').filter((b) => !b.closest('.tile')).map((b) => [textOf(b), b.getAttribute('class')]);
+
+test('中止したゴールは、status が created でも awaiting_merge でも、completed のゴールと一緒に「終了したゴール N件」にたたむ。一時停止のゴールはたたまない', async (t) => {
+  const w = await abortedGoalWorld(t);
+  const page = await openList(w);
+  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), [ABORT_OBJ.active, ABORT_OBJ.paused].sort());
+  press(mgrFrame(page.app, 'm1'), '終了したゴール 3件');
+  await waitFor(() => abortObjectivesIn(mgrFrame(page.app, 'm1')).length === 5, '終了したゴールの表示');
+  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), Object.values(ABORT_OBJ).sort());
+});
+
+test('中止したゴールの枠の印は「中止」（class は g-aborted）だけで、status の印は出さない。一時停止のゴールは status の印と「一時停止」の両方を出す', async (t) => {
+  const w = await abortedGoalWorld(t);
+  const page = await openList(w);
+  press(mgrFrame(page.app, 'm1'), '終了したゴール 3件');
+  await waitFor(() => goalFrames(page.app).length === 5, '終了したゴールの表示');
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.mergeAborted)), [['中止', 'badge g-aborted']]);
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.createdAborted)), [['中止', 'badge g-aborted']]);
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.paused)), [['マージ待ち', 'badge g-awaiting_merge'], ['一時停止', 'badge g-paused']]);
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.active)), [['進行中', 'badge g-created']]);
+  assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.completed)), [['完了', 'badge g-completed']]);
+});
+
+test('マネージャーの枠の見出しの件数は、中止したゴールを「中止 N」として数え、進行中・マージ待ちには数えない', async (t) => {
+  const w = await abortedGoalWorld(t);
+  const page = await openList(w);
+  // 件数の行（「進行中 1 · マージ待ち 1」のような文字だけの要素）。並び順は確かめない
+  const COUNT_ITEM = '(?:進行中|マージ待ち|完了|中止) \\d+';
+  const countLine = new RegExp('^' + COUNT_ITEM + '(?: · ' + COUNT_ITEM + ')*$');
+  const lines = mgrFrame(page.app, 'm1').descendants().filter((x) => countLine.test(textOf(x))).map(textOf);
+  assert.equal(lines.length, 1, '件数の行が 1つでない: ' + JSON.stringify(lines));
+  assert.deepEqual(lines[0].split(' · ').sort(), ['進行中 1', 'マージ待ち 1', '完了 1', '中止 2'].sort());
 });
 
 test('goal.json が無いゴールは goal_id を見出しにした枠になり、pullRequest の URL が http(s) でないゴールは PR をリンクにしない', async (t) => {
