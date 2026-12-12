@@ -301,18 +301,20 @@ window.addEventListener('resize', drawEdges);
 // （カーソルの下の区切りは再描画で作り直されるので、要素ではなく何番目か（data-step）で覚える）
 let hoveredStep = null;
 // step のバーの 1列の幅を、一番長い名前の実際の幅（px）に詰める。描画のときの ch での見積もりは「0」の幅で数えるので、英字の名前では実際より広く、早く折り返すため。
-// 列の幅はそろえたまま（折り返した行の step も同じ幅）にする。名前は .seg-name ではなく data-name から測る（カーソルを置いた step は名前を折り返して出しているため）。
-// 測れない（canvas が無い）ときは見積もりのまま
-let measureCtx = null;
+// 列の幅はそろえたまま（折り返した行の step も同じ幅）にする。名前は .seg-name ではなく data-name を、バーの中の見えない span に入れて測る
+// （カーソルを置いた step は名前を折り返して出しているため。canvas で測ると、画面の拡大率によっては描いた幅とずれ、一番長い名前が「…」になりうるため）。
+// 測れない（幅が 0）ときは見積もりのまま
 function fitStepColumns(){
-  const bar = document.querySelector('.bar'), name = bar && bar.querySelector('.seg-name');
-  if (!name || typeof document.createElement !== 'function') return;
-  measureCtx ??= document.createElement('canvas').getContext?.('2d') ?? null;
-  if (!measureCtx) return;
-  measureCtx.font = getComputedStyle(name).font;
-  const cap = measureCtx.measureText('0'.repeat(SEG_NAME_MAX)).width; // SEG_NAME_MAX 文字（ch）まで。見積もりと同じ頭打ち
-  const w = Math.ceil(Math.min(cap, Math.max(0, ...[...bar.querySelectorAll('.step')].map((s) => measureCtx.measureText(s.dataset.name ?? '').width))));
-  bar.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%,' + w + 'px),1fr))';
+  const bar = document.querySelector('.bar');
+  if (!bar || typeof document.createElement !== 'function') return;
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap';
+  bar.appendChild(probe);
+  const widthOf = (text) => { probe.textContent = text; return probe.getBoundingClientRect().width; };
+  const cap = widthOf('0'.repeat(SEG_NAME_MAX)); // SEG_NAME_MAX 文字（ch）まで。見積もりと同じ頭打ち
+  const w = Math.ceil(Math.min(cap, Math.max(0, ...[...bar.querySelectorAll('.step')].map((s) => widthOf(s.dataset.name ?? '')))));
+  probe.remove();
+  if (w) bar.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%,' + w + 'px),1fr))';
 }
 function markCutSteps(cutBefore){
   for (const el of document.querySelectorAll('.bar .step')) {
