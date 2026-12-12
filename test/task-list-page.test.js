@@ -417,11 +417,11 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   assert.equal(isTipShown(), false);
   over(page.app.querySelector('.go'));
   assert.equal(isTipShown(), true);
-  assert.equal(tip.textContent, 'ゴールの目的の全文');
+  assert.equal(tip.querySelector('.tipt').textContent, 'ゴールの目的の全文');
   // タイルの中の要素（タイトルの行）に入っても、タイルの吹き出しが出る
   const tile = tileOfRun(page.app, run);
   over(tile.querySelector('.tt'));
-  assert.equal(tip.textContent, tile.getAttribute('data-tip'));
+  assert.equal(tip.querySelector('.tipt').textContent, tile.getAttribute('data-tip'));
   over(page.app);
   assert.equal(isTipShown(), false);
   over(page.app.querySelector('.go'));
@@ -430,6 +430,31 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   over(page.app.querySelector('.go'));
   page.scroll();
   assert.equal(isTipShown(), false);
+});
+
+test('ゴールの目的を押す（Enter でも）と、全文を表示窓に出す。閉じると、描き直しで作り直された目的にフォーカスが戻る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const full = 'ゴールの目的の1行目\n' + Array.from({ length: 30 }, (_, i) => '- 項目' + (i + 1)).join('\n');
+  w.goal(repo, uuid('1'), { objective: full });
+  await w.start();
+  const page = await openList(w);
+  const viewer = page.document.getElementById('viewer');
+  page.app.querySelector('.go').click();
+  assert.equal(viewer.open, true);
+  assert.equal(page.document.getElementById('vtitle').textContent, 'ゴールの目的');
+  assert.equal(page.document.getElementById('vbody').textContent, full);
+  // 開いている間に描き直されて、目的の要素が作り直される
+  const before = page.app.querySelector('.go');
+  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
+  await tick(page, () => tileOfRun(page.app, added), '開いている間の描き直し');
+  assert.notEqual(page.app.querySelector('.go'), before);
+  viewer.close();
+  await waitFor(() => page.document.activeElement === page.app.querySelector('.go'), '閉じた後に目的へフォーカスが戻る');
+  // キーボードでも開ける
+  page.app.querySelector('.go').dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
+  assert.equal(viewer.open, true);
+  assert.equal(page.document.getElementById('vbody').textContent, full);
 });
 
 test('吹き出しを出したまま描き直されたら、カーソルの下に同じ文言の要素があれば出したまま、なければ消す', async (t) => {
@@ -449,7 +474,7 @@ test('吹き出しを出したまま描き直されたら、カーソルの下�
   const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
   await tick(page, () => tileOfRun(page.app, added), '1回目の描き直し');
   assert.equal(tip.hidden, false);
-  assert.equal(tip.textContent, 'ゴール A');
+  assert.equal(tip.querySelector('.tipt').textContent, 'ゴール A');
   // カーソルの下が別の要素に変わったら消す
   under = () => goText('ゴール B');
   const added2 = w.run(repo, '20261212-000000-c', { startTime: day(12) });

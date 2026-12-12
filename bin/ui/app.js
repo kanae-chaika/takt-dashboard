@@ -452,7 +452,7 @@ function closeViewer(){ const v = document.getElementById('viewer'); if (v.open)
 // Esc（dialog 標準）・×・背景のどれで閉じてもここを通る
 document.getElementById('viewer').addEventListener('close', () => {
   const o = viewerOpener; viewerOpener = null; if (!o) return;
-  const el = o.el.isConnected ? o.el : relocate(o);
+  const el = o.el.isConnected ? o.el : o.listKey ? listElOf(o.listKey) : relocate(o); // 一覧の要素は描き直しで作り直されるので、listFocusKey で探し直す
   if (el) el.focus();
 });
 // 背景（モーダルの外側）クリックで閉じる。box 内で文字選択して外で離した場合は閉じない（mousedown も背景のときだけ）
@@ -760,7 +760,7 @@ function goalHtml({ g, tiles, hidden, isClosable }){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
   const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
-  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" role="button" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
@@ -798,11 +798,14 @@ function packFrames(view, folded, cols){
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 function listFocusKey(el){
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
+  if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
+// listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
+const listElOf = (key) => [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
 function renderList(focusTo){
   const app = document.getElementById('app'), filters = document.getElementById('filters'), winY = window.scrollY;
   const fa = document.activeElement, focused = focusTo ?? (fa && (app.contains(fa) || filters.contains(fa)) ? listFocusKey(fa) : null);
@@ -813,7 +816,7 @@ function renderList(focusTo){
   packFrames(view, folded, layout.left);
   window.scrollTo(0, winY);
   refreshTip();
-  if (focused) { const el = [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === focused); if (el) el.focus({ preventScroll: true }); }
+  if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
 }
 // 取得の順序の守り方・失敗の表示は tick() と同じ
 async function tickTasks(){
@@ -844,6 +847,8 @@ let tipFor = null; // いま吹き出しを出している要素
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8;
   tipFor = el; tip.querySelector('.tipt').textContent = el.dataset.tip; tip.hidden = false;
+  const t = tip.querySelector('.tipt');
+  tip.querySelector('.tiph').hidden = !(el.matches('.go') && t.scrollHeight > t.clientHeight); // 打ち切ったゴールの目的だけ、押すと全文が出ることを書く
   const r = el.getBoundingClientRect(), w = tip.offsetWidth || 0, h = tip.offsetHeight || 0, H = window.innerHeight || 0;
   // 要素の下に出す。下に入らないときは上に出す。左右は画面からはみ出さないようにずらす
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
@@ -856,7 +861,19 @@ function refreshTip(){
   const el = document.elementFromPoint?.(tipAt.x, tipAt.y)?.closest('[data-tip]');
   if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
 }
+// ゴールの目的の全文を、レポートと同じ表示窓に出す（吹き出しは 16行で打ち切るため）
+function openObjective(el){
+  hideTip();
+  viewerOpener = { el, listKey: listFocusKey(el) }; viewerGen++;
+  setViewerTitle('ゴールの目的');
+  setViewerStep(null);
+  fillViewer(el.dataset.tip, '');
+  showViewer();
+}
 function startListPage(){
+  document.addEventListener('click', (e) => { const go = e.target.closest?.('.go[data-tip]'); if (go) openObjective(go); });
+  // role="button" の <div> は Enter / Space で click にならないので自分で開く（Space の既定動作のスクロールは止める）
+  document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.go[data-tip]')) { e.preventDefault(); openObjective(e.target); } });
   document.addEventListener('mouseover', (e) => {
     tipAt.x = e.clientX; tipAt.y = e.clientY;
     const el = e.target.closest?.('[data-tip]') ?? null;
