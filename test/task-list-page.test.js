@@ -404,7 +404,7 @@ test('completed のゴールは出さず、マネージャーの枠に「終了�
 
 // ---------- 吹き出し ----------
 
-test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所やページの外へ出ると消え、スクロールでも消える', async (t) => {
+test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所やページの外へ出ると消え、スクロールするとカーソルの下の要素に出し直す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: 'ゴールの目的の全文' });
@@ -427,7 +427,13 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   over(page.app.querySelector('.go'));
   page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
   assert.equal(isTipShown(), false);
+  // スクロールで、カーソルの下がタイルに変わったら、タイルの吹き出しに出し直す。吹き出しの無い所に変わったら消す
   over(page.app.querySelector('.go'));
+  page.document.elementFromPoint = () => tile.querySelector('.tt');
+  page.scroll();
+  assert.equal(isTipShown(), true);
+  assert.equal(tip.querySelector('.tipt').textContent, tile.getAttribute('data-tip'));
+  page.document.elementFromPoint = () => page.app;
   page.scroll();
   assert.equal(isTipShown(), false);
 });
@@ -455,6 +461,11 @@ test('ゴールの目的を押す（Enter でも）と、全文を表示窓に�
   page.app.querySelector('.go').dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
   assert.equal(viewer.open, true);
   assert.equal(page.document.getElementById('vbody').textContent, full);
+  viewer.close();
+  // 目的の文字をドラッグで選んだ後の click では開かない（選択が消えないように）
+  page.ctx.getSelection = () => ({ toString: () => 'ゴールの目的' });
+  page.app.querySelector('.go').click();
+  assert.equal(viewer.open, false);
 });
 
 test('吹き出しを出したまま描き直されたら、カーソルの下に同じ文言の要素があれば出したまま、なければ消す', async (t) => {
