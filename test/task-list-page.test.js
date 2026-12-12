@@ -439,18 +439,30 @@ test('「完了」のゴールでも、実行中のタスクがあれば「終�
   w.startedTask(repo, { name: 'first', goal_id: uuid('1'), status: 'completed', runs: [{ slug: '20261209-000000-first', status: 'completed', startTime: day(9) }] });
   w.goal(repo, uuid('2'), { objective: '完了して止まっている', createdAt: day(1), status: 'completed' });
   w.startedTask(repo, { name: 'second', goal_id: uuid('2'), status: 'completed', runs: [{ slug: '20261208-000000-second', status: 'completed', startTime: day(8) }] });
+  // やり直したタスクの古い run が running のまま残っている。同じ worktree で、run_slug がまだ無い別のタスクが実行中なので、中断とは読まれない。
+  // running の run が 2つあると、片方はその別のタスクの run になり、もう片方はこのタスクの古い run になる。古い run のタイルはたたまれて見えないので、実行中には数えない
+  w.goal(repo, uuid('3'), { objective: '古い run だけ running', createdAt: day(0), status: 'completed' });
+  const { worktree } = w.startedTask(repo, { name: 'retried', goal_id: uuid('3'), status: 'completed', runs: [
+    { slug: '20261205-000000-retried', status: 'running', startTime: day(5) },
+    { slug: '20261206-000000-retried', status: 'running', startTime: day(6) },
+    { slug: '20261207-000000-retried', status: 'completed', startTime: day(7) },
+  ] });
+  w.task(repo, { name: 'sharing', status: 'running', worktree_path: worktree, created_at: day(7), started_at: day(7), completed_at: 'null', owner_pid: process.pid });
   await w.start();
   const page = await openList(w);
   const frame = mgrFrame(page.app, 'm1');
-  assert.deepEqual(goalFrames(frame).map((g) => titlesIn(g)).filter((x) => x.includes('完了して止まっている')), []);
+  const isShown = (root, objective) => goalFrames(root).some((g) => titlesIn(g).includes(objective));
+  assert.equal(isShown(frame, '完了して止まっている'), false);
+  assert.equal(isShown(frame, '古い run だけ running'), false);
   assert.ok(goalFrame(frame, '完了だが動いている'));
-  assert.ok(byText(frame, '終了したゴール 1件'));
+  assert.ok(byText(frame, '終了したゴール 2件'));
   filterButton(page, '実行中').click();
   assert.ok(goalFrame(mgrFrame(page.app, 'm1'), '完了だが動いている'));
+  assert.equal(isShown(mgrFrame(page.app, 'm1'), '古い run だけ running'), false);
   // 「完了」の絞り込みでは実行中のタイルが隠れるので、ほかの「完了」のゴールと同じくたたむ
   filterButton(page, '完了').click();
   assert.deepEqual(goalFrames(mgrFrame(page.app, 'm1')), []);
-  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 2件'));
+  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 3件'));
 });
 
 // ---------- 2秒ごとの再描画 ----------
@@ -763,9 +775,14 @@ test('「終了したゴール N件」をフォーカスして押すと、フォ
   w.goal(repo, uuid('2'), { objective: '終わったゴール', status: 'completed' });
   await w.start();
   const page = await openList(w);
+  // 開いた後、移した先（終わったゴール）を見える位置まで動かす（並びの右に、枠の上端の高さで出て、画面の上に隠れることがあるため）
+  const scrolled = [];
+  Object.getPrototypeOf(page.app).scrollIntoView = function (opts) { scrolled.push([this, opts]); };
+  t.after(() => { delete Object.getPrototypeOf(page.app).scrollIntoView; });
   focusAndPress(page, page.app, '終了したゴール 1件');
   await waitFor(() => goalFrames(page.app).length === 2, '終了したゴールの表示');
   assert.equal(activeOf(page), goalFrame(page.app, '終わったゴール'));
+  assert.deepEqual(scrolled.map(([el, opts]) => [el === goalFrame(page.app, '終わったゴール'), opts?.block]), [[true, 'nearest']]);
   const added = w.run(repo, '20261211-000000-added', { startTime: day(11) });
   await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
   assert.ok(byText(page.app, 'ほか 1件を表示'), '「ほか 1件を表示」が出ていない（fixture の誤り）');

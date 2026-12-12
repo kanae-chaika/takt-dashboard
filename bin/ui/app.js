@@ -681,7 +681,8 @@ function listView(d, isFolded = false){
     const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, !isFolded && openGoals.has(goalKey(g))) }));
     if (!goals.length) continue;
     // 「完了」のゴールでも、実行中のタスクが見えていれば「終了したゴール」にたたまない（動いているものを隠さない。絞り込みで隠れているときはたたむ）
-    const isFoldedGoal = ({ g }) => g.status === 'completed' && !pick(g.tasks).some((x) => x.group === 'running');
+    // やり直したタスクの古い run（isOldRun）は foldTiles が隠すので数えない（running のまま残っていても、見えるタイルが無いのに開いたままにしないため）
+    const isFoldedGoal = ({ g }) => g.status === 'completed' && !pick(g.tasks).some((x) => x.group === 'running' && !x.isOldRun);
     mgrs.push({ m, goals: goals.filter((x) => !isFoldedGoal(x)), done: goals.filter(isFoldedGoal), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
   }
   return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
@@ -868,7 +869,8 @@ function startListPage(){
     else if (isLooseOpen) { isLooseOpen = false; close(); }
     else { isLooseOpen = true; focusTo = frameFocusKey('loose', ''); }
     renderList(focusTo);
-    if (isClosing) document.activeElement?.scrollIntoView?.({ block: 'nearest' });
+    // 「終了したゴール」を開いたときも、移した先（終わったゴール）が画面の上に隠れることがある（同じ並びの右に、枠の上端の高さで出るため）ので、見える位置まで動かす
+    if (isClosing || (open === 'mgr' && focusTo)) document.activeElement?.scrollIntoView?.({ block: 'nearest' });
   });
   window.addEventListener('resize', () => { if (listData) renderList(); });
 }
