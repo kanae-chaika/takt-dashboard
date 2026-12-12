@@ -9,6 +9,7 @@
 // レイアウトは計算しないので、枠の線・点線・行の切り方は確かめない（カラムの幅は、枚数を決める関数を直接呼んで確かめる）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { FakeDocument, FakeEvent, cssEscape } from './fake-dom.js';
@@ -314,7 +315,7 @@ test('一覧の「直近の run」は、run があるときだけ出す。押す
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
 });
 
-test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れなければ、移らずに取得の失敗を出す', async (t) => {
+test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れないか、run が無くなっていれば、移らずに理由を出し、2秒ごとの再描画でも消さない', async (t) => {
   const empty = createWorld(t);
   empty.pendingTask(empty.repo('alpha'), { name: 'waiting', summary: '待機', created_at: day(1) });
   await empty.start();
@@ -324,14 +325,25 @@ test('一覧の「直近の run」は、run が 1つも無いときは出さな�
   assert.equal(isShown(emptyPage.document.getElementById('latest')), false);
 
   const w = createWorld(t);
-  w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
+  const run = w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
   await w.start();
   const page = await openList(w);
   const latest = page.document.getElementById('latest');
   await waitFor(() => isShown(latest), '「直近の run」の表示');
   page.failFetch = (u) => u.startsWith('/api/state');
   latest.click();
-  await waitFor(() => has(page.document.getElementById('upd'), 'サーバーから取得できません'), '取得の失敗の表示');
+  const upd = page.document.getElementById('upd');
+  await waitFor(() => has(upd, '直近の run を取得できません'), '取得の失敗の表示');
+  assert.equal(page.ctx.location.href, undefined);
+  // 一覧の 2秒ごとの処理（/api/tasks は取れる）の後も消さない
+  await tick(page, () => has(upd, '最終更新'), '2秒ごとの処理');
+  assert.ok(has(upd, '直近の run を取得できません'), textOf(upd));
+  // 押した後に run が消されていたら、移らずに見つからないと出す
+  page.failFetch = () => false;
+  fs.rmSync(run, { recursive: true, force: true });
+  latest.click();
+  await waitFor(() => has(upd, '直近の run が見つかりません'), 'run が無いことの表示');
+  assert.ok(!has(upd, '直近の run を取得できません'), textOf(upd));
   assert.equal(page.ctx.location.href, undefined);
 });
 

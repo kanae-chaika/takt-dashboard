@@ -936,7 +936,7 @@ async function tickTasks(){
   if (seq < shownSeq) return;
   shownSeq = seq;
   // 応答に時刻を入れると毎回違う応答になって描き直すことになるので、取得できた時刻を画面側で出す
-  document.getElementById('upd').textContent = '最終更新 ' + jst(Date.now());
+  document.getElementById('upd').innerHTML = listUpdHtml();
   if (raw === lastRaw) {
     for (const el of document.querySelectorAll('.lelapsed')) el.textContent = elapsedText({ startTime: el.dataset.start });
     return;
@@ -975,14 +975,21 @@ async function loadListRuns(){
 }
 // 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）の詳細のページへ移る。
 // 一覧のページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
+// 開けなかった理由は、押し直すまで #upd に出し続ける（一覧の 2秒ごとの処理は /api/tasks を取れれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
+let latestRunError = '';
+const listUpdHtml = () => (latestRunError ? '<span class="err">' + esc(latestRunError) + '</span> ' : '') + esc('最終更新 ' + jst(Date.now()));
 async function openLatestRun(){
+  latestRunError = '';
   let st;
   try {
     const res = await fetch('/api/state');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     st = await res.json();
-  } catch { showStateError(); return; }
-  if (st.active) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
+  } catch { latestRunError = '直近の run を取得できません'; }
+  // ボタンはページを開いたときの run の一覧で出しているので、その後に run が消されていると、run が無い応答が返る
+  if (st && !st.active) latestRunError = '直近の run が見つかりません';
+  if (latestRunError) { document.getElementById('upd').innerHTML = listUpdHtml(); return; }
+  location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
 const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
