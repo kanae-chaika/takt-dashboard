@@ -31,7 +31,7 @@
 
 - **run**: takt の 1回の実行。`<root>/.takt/runs/<slug>/` に `meta.json`（status・currentStep・startTime など）・`logs/*.jsonl`（イベント）・`reports/*.md` が入る。`takt ui` から起動した run は `~/.takt/state/projects/<id>/runs/` にある
 - **takt の設定ディレクトリ**: `~/.takt`。環境変数 `TAKT_CONFIG_DIR` があればそのディレクトリ（takt の `getGlobalConfigDir()` と同じ決め方。サーバーでは `TAKT_DIR`）。この文書の `~/.takt` はこれを指す。`path.join(HOME, '.takt')` を直接書かず `TAKT_DIR` を使う
-- **step / iteration**: ワークフローのステップ（plan・implement など）と、その何周目か。タイムラインのキーは `step#iteration`
+- **step / iteration**: ワークフローのステップ（plan・implement など）と、run 全体で何個目の step の実行か（`plan#1` → `write_tests#2` → … と、step をまたいで通しで増える。`meta.json` の `currentIteration` も同じ数）。タイムラインのキーは `step#iteration`
 - **phase**: step の中の execute → report → judge。judge の結果は `phase_complete`（phaseName が judge）の `content` に一致した rule のラベル（`approved` / `needs_fix` など）、理由は `phase_judge_stage` の `response`（structured output の JSON）に入る
 - **並列の子（sub）**: 並列ステップの子。イベントに provider / model が無いので、usage_events のログがあればそこから、無ければ run 開始時点の routing から引く（`ladder` / `pool` / `assignments` / `personas` のように設定から決まらないものは null）
 - 読んでいるイベント種別: `step_start` / `step_complete` / `phase_start` / `phase_complete` / `phase_judge_stage`
@@ -52,6 +52,8 @@
 ## 画面（`bin/ui/`）の前提
 
 - ページは2つ。`/` はタスクの一覧（`/api/tasks`。`tickTasks()`）、`/?run=` と `<run_dir>` で起動したときの `/` は run の詳細（`/api/state`。`tick()`）。どちらかは読み込み時に1回だけ決める（`isListPage`）
+  - 一覧のヘッダーの run のプルダウンは、開いたときに `/api/state` を1回だけ取って作る（`loadListRuns()`）。`/api/state` は最新の run の詳細まで読むので、`tickTasks()` には足さない。取得に失敗したときだけ、取れるまで `tickTasks()` から取り直す（失敗が続いても、run の詳細のページが 2秒ごとに取るのと同じ負荷で済む）
+  - run の詳細のヘッダーの絞り込みは、開いたときに `/api/tasks` を1回だけ取って作る（`startDetailFilters()`）。`tick()` には足さない
 - 一覧のカラムの幅は、`app.css` の寸法を写した定数（`app.js` の `SZ`）から見積もる。タイル・枠の寸法を変えたら両方を直す
 - **2秒ごとに応答を取り、前回と違えば画面全体を描き直す**（`tick()` / `tickTasks()`）。UI を足すときは、2秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
 - `app.js` は `index.html` の `onclick` から呼ぶ関数があるので、モジュールではなくグローバルな script として読まれる（ESLint の設定もそれに合わせている）

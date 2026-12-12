@@ -158,13 +158,13 @@ test('tasks.yaml にエントリが無い run（リポジトリで直接実行�
   assert.deepEqual(body.loose.map((x) => x.runDir).sort(), [direct, ui, queued].sort());
 });
 
-test('run が見つからない終わったタスクのタイルは、startTime に tasks.yaml の started_at を入れる', async (t) => {
+test('run が見つからない終わったタスクのタイルは、startTime に tasks.yaml の started_at、endTime に completed_at を入れる', async (t) => {
   const w = createWorld(t);
   const alpha = w.repo('alpha');
   w.task(alpha, { name: 'no-run', status: 'completed', created_at: day(1), started_at: day(6), completed_at: day(6, '00:10:00'), owner_pid: 'null' });
   await w.start();
   const body = await getTasks(w);
-  assert.deepEqual(body.loose.map((x) => [x.label, x.runDir, x.startTime]), [['no-run', null, day(6)]]);
+  assert.deepEqual(body.loose.map((x) => [x.label, x.runDir, x.startTime, x.endTime]), [['no-run', null, day(6), day(6, '00:10:00')]]);
 });
 
 // ---------- 壊れた goal.json・タスクの無いゴール ----------
@@ -199,29 +199,32 @@ test('タスクがまだ無いゴールも、tasks が空のゴールとして�
 
 // ---------- 並び順 ----------
 
-test('タイルは、待機中（追加が新しい順）→ 実行中 → 失敗・中断（pr_failed を含む）→ 完了（開始が新しい順）で並ぶ。ゴールの tasks もバラのタスクも同じ', async (t) => {
+test('タイルは、待機中（追加が新しい順）→ 実行中 → 終わったもの（失敗・中断・pr_failed と完了を分けず、終わった時刻が新しい順。同じなら開始が新しい順）で並ぶ。ゴールの tasks もバラのタスクも同じ', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const G = uuid('1');
   w.goal(repo, G);
   // tasks.yaml の並びは、期待する順とも開始の順とも違う
-  w.startedTask(repo, { name: 'c-old', goal_id: G, runs: [{ slug: '20261208-000000-c-old', startTime: day(8) }] });
-  w.startedTask(repo, { name: 'f-failed', goal_id: G, status: 'failed', runs: [{ slug: '20261209-050000-f-failed', status: 'failed', startTime: day(9, '05:00:00') }] });
+  // c-old は開始が一番古いが、終わったのは一番新しい。開始の時刻で並べると最後に来る
+  w.startedTask(repo, { name: 'c-old', goal_id: G, runs: [{ slug: '20261208-000000-c-old', startTime: day(8), endTime: day(10, '08:00:00'), updatedAt: day(10, '08:00:00') }] });
+  w.startedTask(repo, { name: 'f-failed', goal_id: G, status: 'failed', runs: [{ slug: '20261209-050000-f-failed', status: 'failed', startTime: day(9, '05:00:00'), endTime: day(9, '06:00:00'), updatedAt: day(9, '06:00:00') }] });
   w.pendingTask(repo, { name: 'p-old', goal_id: G, created_at: day(10, '01:00:00') });
-  // 完了のうち開始が一番新しい。開始の時刻だけで並べると、失敗より前に来る
-  w.startedTask(repo, { name: 'c-new', goal_id: G, runs: [{ slug: '20261210-050000-c-new', startTime: day(10, '05:00:00') }] });
+  w.startedTask(repo, { name: 'c-new', goal_id: G, runs: [{ slug: '20261210-050000-c-new', startTime: day(10, '05:00:00'), endTime: day(10, '06:00:00'), updatedAt: day(10, '06:00:00') }] });
   w.startedTask(repo, { name: 'running', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-030000-running', status: 'running', startTime: day(10, '03:00:00') }] });
   w.pendingTask(repo, { name: 'p-new', goal_id: G, created_at: day(10, '02:00:00') });
   // pr_failed は tasks.yaml にだけある状態（run の meta.json は completed）
-  w.startedTask(repo, { name: 'f-pr', goal_id: G, status: 'pr_failed', runs: [{ slug: '20261210-040000-f-pr', startTime: day(10, '04:00:00') }] });
-  w.startedTask(repo, { name: 'l-done', runs: [{ slug: '20261210-060000-l-done', startTime: day(10, '06:00:00') }] });
-  w.startedTask(repo, { name: 'l-failed', status: 'failed', runs: [{ slug: '20261201-000000-l-failed', status: 'failed', startTime: day(1) }] });
+  w.startedTask(repo, { name: 'f-pr', goal_id: G, status: 'pr_failed', runs: [{ slug: '20261210-040000-f-pr', startTime: day(10, '04:00:00'), endTime: day(10, '07:00:00'), updatedAt: day(10, '07:00:00') }] });
+  // f-failed と終わった時刻が同じ。開始が古いので f-failed の後
+  w.startedTask(repo, { name: 'c-tie', goal_id: G, runs: [{ slug: '20261207-000000-c-tie', startTime: day(7), endTime: day(9, '06:00:00'), updatedAt: day(9, '06:00:00') }] });
+  w.startedTask(repo, { name: 'l-done', runs: [{ slug: '20261210-060000-l-done', startTime: day(10, '06:00:00'), endTime: day(10, '06:30:00'), updatedAt: day(10, '06:30:00') }] });
+  // 中断した run は meta.endTime が書かれないので、最後に書かれた時刻（updatedAt）で並ぶ
+  w.startedTask(repo, { name: 'l-failed', status: 'failed', runs: [{ slug: '20261201-000000-l-failed', status: 'interrupted', startTime: day(1), updatedAt: day(11) }] });
   w.pendingTask(repo, { name: 'l-waiting' });
   await w.start();
   const body = await getTasks(w);
   const tasks = findGoal(body, G).tasks;
-  assert.deepEqual(labels(tasks), ['p-new', 'p-old', 'running', 'f-pr', 'f-failed', 'c-new', 'c-old']);
-  assert.deepEqual(tasks.map((x) => x.status), ['pending', 'pending', 'running', 'pr_failed', 'failed', 'completed', 'completed']);
+  assert.deepEqual(labels(tasks), ['p-new', 'p-old', 'running', 'c-old', 'f-pr', 'c-new', 'f-failed', 'c-tie']);
+  assert.deepEqual(tasks.map((x) => x.status), ['pending', 'pending', 'running', 'completed', 'pr_failed', 'completed', 'failed', 'completed']);
   assert.deepEqual(labels(body.loose), ['l-waiting', 'l-failed', 'l-done']);
 });
 
@@ -295,12 +298,12 @@ test('やり直したタスクは、run_slug の run の状態と runDir を持�
 
 // ---------- run は完了・タスクは失敗 ----------
 
-test('run が completed でタスクが failed のタイルは failed になり、件数・並び順・ゴールの完了した数も失敗の扱いになる。runDir・開始・更新の時刻は run の値のまま。ゴールの tasks もバラのタスクも同じ', async (t) => {
+test('run が completed でタスクが failed のタイルは failed になり、件数・ゴールの完了した数も失敗の扱いになる。runDir・開始・更新の時刻は run の値のまま。ゴールの tasks もバラのタスクも同じ', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const G = uuid('1');
   w.goal(repo, G);
-  // 対象のタスクの開始は、完了のタスクより古く、失敗のタスクより新しい。完了の扱いのままだと、並び順が期待と違う
+  // 並びは終わった時刻の順（失敗と完了を分けない）。対象のタスクだけ終わった時刻（run の updatedAt）が新しい
   const add = (prefix, goal_id) => {
     w.startedTask(repo, { name: prefix + '-done', goal_id, runs: [{ slug: `20261208-000000-${prefix}-done`, startTime: day(8) }] });
     w.startedTask(repo, { name: prefix + '-run-failed', goal_id, status: 'failed', runs: [{ slug: `20261203-000000-${prefix}-run-failed`, status: 'failed', startTime: day(3) }] });
@@ -314,8 +317,8 @@ test('run が completed でタスクが failed のタイルは failed になり�
   for (const [prefix, tiles, runDir] of [['g', goal.tasks, goalRunDir], ['l', body.loose, looseRunDir]]) {
     assert.deepEqual(tiles.map((x) => [x.label, x.status, x.group]), [
       [prefix + '-task-failed', 'failed', 'failed'],
-      [prefix + '-run-failed', 'failed', 'failed'],
       [prefix + '-done', 'completed', 'completed'],
+      [prefix + '-run-failed', 'failed', 'failed'],
     ]);
     assert.deepEqual([tiles[0].runDir, tiles[0].startTime, tiles[0].updatedAt], [runDir, day(5), day(5, '00:10:00')]);
   }

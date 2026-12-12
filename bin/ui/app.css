@@ -169,7 +169,10 @@
   /* タスクの一覧（/ のページ）。タイル・枠の幅と余白・高さを変えたら、カラムの幅の見積もり（app.js の SZ）も合わせる */
   /* 左右の間の線をページの下端まで伸ばすため、body を縦の flex にして main に残りの高さを渡す */
   body.list-page { display:flex; flex-direction:column; min-height:100vh; }
-  body.list-page header { flex-wrap:wrap; }
+  /* 一覧と run の詳細で、ヘッダーを同じ並び（ロゴ・絞り込み・run のプルダウン・最終更新）にする。狭い幅では折り返す */
+  header { flex-wrap:wrap; }
+  /* run のプルダウンは残りの幅を埋める。幅の元を 0 にして、長い選択肢の幅で折り返さないようにし、広い画面では上限で止める */
+  #runsel { flex:1 1 0; min-width:160px; max-width:480px; }
   body.list-page main { display:flex; flex:1; padding:0; gap:0; min-width:0; }
   .filters { display:flex; flex-wrap:wrap; gap:6px; }
   .filters[hidden] { display:none; }
@@ -181,6 +184,12 @@
   .list.two .lcol { flex:1; }
   .list.two .lmgr { flex:none; border-right:1px solid var(--line); }
   .lh { display:flex; align-items:center; gap:6px; text-transform:none; }
+  /* 節の見出しは、押すとその欄だけを出すボタン（キーボードでも押せるよう <button>）。button の既定の枠・背景・余白・フォントを消して、見出しの見た目のままにする */
+  .lh button { font:inherit; color:inherit; letter-spacing:inherit; margin:0; padding:0; border:none; border-radius:0; background:none; display:inline-flex; align-items:center; gap:6px; }
+  .lh button:hover { text-decoration:underline; }
+  /* 片方の欄だけを出しているときは、見出しをタブのように並べる。隠した欄の見出しは薄くする（h2 は元から --dim なので、さらに薄く） */
+  .lh button + button { margin-left:18px; }
+  .lh button.off { opacity:.5; }
   .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
   .mgrs { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
   .mgr { max-width:100%; background:rgba(233,245,238,.12); border:1px solid rgba(233,245,238,.22); border-radius:10px; padding:10px; }
