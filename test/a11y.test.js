@@ -2058,6 +2058,20 @@ test('「…」になりうる長い名前の区切りだけ Tab でフォーカ
   assertSameElement(d.activeElement, cells()[3], '再描画後のフォーカス');
 });
 
+test('通らなかった step が区切りから外れて並びがずれても、フォーカスは同じ step の区切りに残る（data-step はサーバーの key）', async () => {
+  const names = ['plan', 'replan', 'write_tests', 'long-implementation-step', 'long-review-step'];
+  const segOf = (key) => ({ key, name: names[key], state: 'done' });
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: [0, 1, 2, 3, 4].map(segOf), stepName: 'plan', stepIndex: 1 });
+  const d = page.document;
+  const cells = () => d.querySelector('.bar').children;
+  cells()[3].focus();
+  assert.equal(d.activeElement.getAttribute('data-name'), 'long-implementation-step', 'フォーカスした（前提）');
+  page.setSteps({ ...RUNNING_AT_REVIEW, segments: [0, 2, 3, 4].map(segOf), stepName: 'write_tests', stepIndex: 2 });
+  await page.ctx.tick();
+  assert.equal(cells().length, 4, 'replan が外れた（前提）');
+  assert.equal(d.activeElement.getAttribute('data-name'), 'long-implementation-step');
+});
+
 test('画面の幅で「…」になったかを測り直し、短い名前でも「…」になれば Tab で止まり、収まれば止まらない', async () => {
   const names = ['plan', 'follow-up-review', 'implement'];
   const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 });

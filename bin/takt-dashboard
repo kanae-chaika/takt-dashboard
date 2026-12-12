@@ -654,7 +654,8 @@ function stepProgress(segs, events, meta) {
   // 進行中・失敗・中断の run の一番先より後ろは、これから・その先で通るかもしれないので残す。step_start が区切りに当たらなかった run（far が -1）は外さない
   const isCompleted = status === 'completed' && far >= 0;
   const shown = all.filter((s) => visited.has(s.i) || (s.i > far && !isCompleted));
-  const segments = shown.map(({ name, state }) => ({ name, state }));
+  // key は yaml の並びでの番目（外す前）。外した step が後で区切りに戻ると、外した後の番目はずれるので、画面はフォーカス・カーソルの下の区切りを key で覚える
+  const segments = shown.map(({ i, name, state }) => ({ key: i, name, state }));
   // stepIndex は、外した後の区切りでの番目（1 始まり。画面がいまの step の名前に印を付けるのに使う）
   return cur >= 0 ? { segments, stepName: all[cur].name, stepIndex: shown.findIndex((s) => s.i === cur) + 1 } : { segments, stepName: fallbackName, stepIndex: null };
 }

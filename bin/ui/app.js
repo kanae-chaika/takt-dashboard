@@ -298,7 +298,7 @@ function drawEdges(){
 window.addEventListener('resize', drawEdges);
 // 実際に「…」になった step の名前だけ Tab で止まるようにする。幅は描画と画面の幅で変わるので、そのたびに測り直す（測れない＝幅が 0 のときは描画時の見積もりのまま）
 // カーソルを置いた・フォーカスした区切りは名前を折り返して全部出しているので、省略の有無を測れない。測らずに今の状態（描き直した直後は cutBefore の結果）のままにし、離れたときに測り直す
-// （カーソルの下の区切りは再描画で作り直されるので、要素ではなく何番目か（data-step）で覚える）
+// （カーソルの下の区切りは再描画で作り直されるので、要素ではなく data-step（サーバーの key。yaml の並びでの番目で、通らなかった step を外しても変わらない）で覚える）
 let hoveredStep = null;
 // step のバーの 1列の幅を、一番長い名前の実際の幅（px）に詰める。描画のときの ch での見積もりは「0」の幅で数えるので、英字の名前では実際より広く、早く折り返すため。
 // 列の幅はそろえたまま（折り返した行の step も同じ幅）にする。名前は .seg-name ではなく data-name を、バーの中の見えない span に入れて測る
@@ -634,7 +634,7 @@ async function tick(){
   // 狭い幅で短い名前まで「…」になったときは、描画の後に markCutSteps が測って足す
   // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）。ここでは文字数で見積もり、描画の後に fitStepColumns が実際の幅に詰める
   const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => halfWidths(s.name))));
-  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0"' : '') + ' data-step="' + i + '" data-name="' + escA(s.name) + '"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
+  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0"' : '') + ' data-step="' + escA(s.key ?? i) + '" data-name="' + escA(s.name) + '"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
     <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>

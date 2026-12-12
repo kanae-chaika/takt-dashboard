@@ -1,6 +1,6 @@
 // 実行: node --test test/step-progress.test.js
 // 「タスク」欄の step ごとの区切り（Issue #60）。/api/state の active に返す区切りと、いまの step を確認する。
-// 応答の形: active.segments は区切りの [{ name, state }]（バーを出さないときは []）。state は
+// 応答の形: active.segments は区切りの [{ key, name, state }]（バーを出さないときは []。key は外す前の yaml の並びでの番目）。state は
 //   done（通った）・run（いま）・pending（まだ）・err（失敗で止まった）・intr（中断で止まった）。
 //   active.stepName はいまの step の名前、active.stepIndex はその区切りの番目（1 始まり。どの区切りにも当たらなければ null）。
 //   一度も通っていない step は、一番先まで進んだ step より前なら区切りから外す。完了した run では後ろも外す（番目も外した後の並びで数える）。
@@ -236,6 +236,7 @@ test('進行中の run: 通った step は done、まだ通っていない step 
   assert.deepEqual(states(a), ['done', 'done', 'done', 'run']);
   assert.equal(a.stepName, 'peer-review', 'meta.currentStep（develop）ではなく stack の 2つ目');
   assert.equal(a.stepIndex, 4, '外した後の並びでの番目');
+  assert.deepEqual(a.segments.map((s) => s.key), [0, 2, 3, 4], 'key は外す前の yaml の並びでの番目');
 
   // peer-review から replan に戻った: 通ったので区切りに戻る
   appendEvents(run, [devStep('replan', 5)]);
