@@ -402,6 +402,20 @@ test('completed のゴールは出さず、マネージャーの枠に「終了�
   assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
 });
 
+test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('m1');
+  w.goal(repo, uuid('1'), { objective: '完了だが動いている', createdAt: day(2), status: 'completed' });
+  w.startedTask(repo, { name: 'rerun', goal_id: uuid('1'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-rerun', status: 'running', startTime: day(10) }] });
+  w.goal(repo, uuid('2'), { objective: '完了して止まっている', createdAt: day(1), status: 'completed' });
+  await w.start();
+  const page = await openList(w);
+  const frame = mgrFrame(page.app, 'm1');
+  assert.deepEqual(goalFrames(frame).map((g) => titlesIn(g)).filter((x) => x.includes('完了して止まっている')), []);
+  assert.ok(goalFrame(frame, '完了だが動いている'));
+  assert.ok(byText(frame, '終了したゴール 1件'));
+});
+
 // ---------- 2秒ごとの再描画 ----------
 
 test('絞り込みを選んだ後に応答が変わって描き直されても、絞り込みは選んだまま（増えたタイルも絞り込まれる）', async (t) => {

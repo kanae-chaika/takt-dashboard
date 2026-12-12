@@ -245,17 +245,17 @@ test('マネージャーは、実行中のタスクがあるものが先、そ�
   assert.deepEqual(body.managers[1].goals.map((g) => g.goalId), [uuid('2'), uuid('1')]);
 });
 
-test('ゴールが全部「完了」のマネージャーは、終わっていないゴールのあるマネージャーより下。終わっていないゴールに実行中のタスクがあるマネージャーはその上', async (t) => {
+test('ゴールが全部「完了」のマネージャーは、終わっていないゴールのあるマネージャーより下。実行中のタスクがあるマネージャーは、そのゴールが「完了」でもその上', async (t) => {
   const w = createWorld(t);
-  // 期待する順: r3（進行中のゴールに実行中のタスク） → r2（マージ待ちのゴールあり。日付が r4 より新しい） → r4（進行中のゴールあり） → r5（状態の読めないゴールは終わっていない側）
-  //   → r1（全部完了。ゴールは一番新しい） → r6（全部完了。実行中のタスクがあっても、完了したゴールの中なので上げない）
+  // 期待する順: r3（進行中のゴールに実行中のタスク。ゴールが r6 より新しい） → r6（全部完了だが、実行中のタスクがある）
+  //   → r2（マージ待ちのゴールあり。日付が r4 より新しい） → r4（進行中のゴールあり） → r5（状態の読めないゴールは終わっていない側） → r1（全部完了。ゴールは一番新しい）
   const r1 = w.repo('r1'), r2 = w.repo('r2'), r3 = w.repo('r3'), r4 = w.repo('r4'), r5 = w.repo('r5'), r6 = w.repo('r6');
   const running = (repo, name, goalId) => w.startedTask(repo, { name, goal_id: goalId, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-' + name, status: 'running', startTime: day(10) }] });
   w.goal(r1, uuid('1'), { createdAt: day(9), status: 'completed' });
   w.goal(r1, uuid('2'), { createdAt: day(8), status: 'completed' });
   w.goal(r2, uuid('3'), { createdAt: day(6), status: 'awaiting_merge' });
   w.goal(r2, uuid('4'), { createdAt: day(7), status: 'completed' });
-  w.goal(r3, uuid('5'), { createdAt: day(1) });
+  w.goal(r3, uuid('5'), { createdAt: day(3) });
   running(r3, 'running', uuid('5'));
   w.goal(r4, uuid('6'), { createdAt: day(5) });
   w.goalFile(r5, uuid('7'), '{');
@@ -263,7 +263,7 @@ test('ゴールが全部「完了」のマネージャーは、終わってい�
   running(r6, 'rerun', uuid('8'));
   await w.start();
   const body = await getTasks(w);
-  assert.deepEqual(body.managers.map((m) => m.key), [r3, r2, r4, r5, r1, r6]);
+  assert.deepEqual(body.managers.map((m) => m.key), [r3, r6, r2, r4, r5, r1]);
 });
 
 // ---------- やり直したタスク ----------

@@ -680,7 +680,9 @@ function listView(d, isFolded = false){
   for (const m of d.managers) {
     const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, !isFolded && openGoals.has(goalKey(g))) }));
     if (!goals.length) continue;
-    mgrs.push({ m, goals: goals.filter(({ g }) => g.status !== 'completed'), done: goals.filter(({ g }) => g.status === 'completed'), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
+    // 「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまない（動いているものを隠さない）
+    const isFoldedGoal = ({ g }) => g.status === 'completed' && !g.tasks.some((x) => x.group === 'running');
+    mgrs.push({ m, goals: goals.filter((x) => !isFoldedGoal(x)), done: goals.filter(isFoldedGoal), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
   }
   return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
 }

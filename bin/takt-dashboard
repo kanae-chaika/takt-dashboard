@@ -1123,11 +1123,10 @@ function taskList() {
     m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed'].map((st) => [st, m.goals.filter((g) => g.status === st).length]));
   }
   // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）。
-  // 実行中のタスクも、終わっていないゴールの中だけを数える（画面は「完了」のゴールを、実行中のタスクがあっても「終了したゴール」にたたむため）
-  const isOpenGoal = (g) => g.status !== 'completed';
-  const hasRunningOpenGoal = (m) => m.goals.some((g) => isOpenGoal(g) && hasRunning(g)), hasOpenGoal = (m) => m.goals.some(isOpenGoal);
+  // 実行中のタスクは、「完了」のゴールの中のものも数える（動いているものを下に埋めない。画面もそのゴールはたたまない）
+  const hasRunningGoal = (m) => m.goals.some(hasRunning), hasOpenGoal = (m) => m.goals.some((g) => g.status !== 'completed');
   const newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
-  list.sort((a, b) => byFlag(hasRunningOpenGoal)(a, b) || byFlag(hasOpenGoal)(a, b) || newestGoalMs(b) - newestGoalMs(a));
+  list.sort((a, b) => byFlag(hasRunningGoal)(a, b) || byFlag(hasOpenGoal)(a, b) || newestGoalMs(b) - newestGoalMs(a));
   const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
   const counts = { all: all.length };
   for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;
