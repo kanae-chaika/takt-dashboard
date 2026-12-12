@@ -2248,6 +2248,15 @@ test('「…」になりうる長い名前の区切りだけ Tab でフォーカ
   assertSameElement(d.activeElement, cells()[3], '再描画後のフォーカス');
 });
 
+test('画面の幅で「…」になったかを測り直し、短い名前でも「…」になれば Tab で止まり、収まれば止まらない', async () => {
+  const names = ['plan', 'follow-up-review', 'implement'];
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 });
+  const cells = page.document.querySelector('.bar').children;
+  const measure = (widths) => { cells.forEach((c, i) => { const n = c.querySelector('.seg-name'); n.clientWidth = 60; n.scrollWidth = widths[i]; }); page.ctx.markCutSteps(); return cells.map((c) => c.getAttribute('tabindex')); };
+  assert.deepEqual(measure([30, 60, 70]), [null, null, '0']);
+  assert.deepEqual(measure([30, 90, 50]), [null, '0', null]);
+});
+
 test('タスク欄は、再描画してもスクロール位置が残る', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
   const sec = () => page.document.getElementById('tasksec');
