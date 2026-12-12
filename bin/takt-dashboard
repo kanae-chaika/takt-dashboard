@@ -1104,7 +1104,8 @@ function taskList() {
 
   const workspaces = readWorkspaces(), managers = new Map();
   const hasRunning = (goal) => goal.tasks.some((x) => x.group === 'running');
-  const byRunningThenNew = (isRunning, createdMs) => (a, b) => Number(isRunning(b)) - Number(isRunning(a)) || createdMs(b) - createdMs(a);
+  const byFlag = (has) => (a, b) => Number(has(b)) - Number(has(a)); // has が true のものを先に
+  const byRunningThenNew = (isRunning, createdMs) => (a, b) => byFlag(isRunning)(a, b) || createdMs(b) - createdMs(a);
   for (const repo of repos) {
     if (!repo.goals.size) continue;
     const ws = workspaces.find((w) => w.repoDirs.has(repo.dir));
@@ -1123,7 +1124,11 @@ function taskList() {
     m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
     m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed', 'aborted'].map((key) => [key, m.goals.filter((g) => countKey(g) === key).length]));
   }
-  list.sort(byRunningThenNew((m) => m.goals.some(hasRunning), (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)))));
+  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）。
+  // 実行中のタスクは、「完了」のゴールの中のものも数える（動いているものを下に埋めない。画面もそのゴールはたたまない）
+  const hasRunningGoal = (m) => m.goals.some(hasRunning), hasOpenGoal = (m) => m.goals.some((g) => g.status !== 'completed');
+  const newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
+  list.sort((a, b) => byFlag(hasRunningGoal)(a, b) || byFlag(hasOpenGoal)(a, b) || newestGoalMs(b) - newestGoalMs(a));
   const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
   const counts = { all: all.length };
   for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;

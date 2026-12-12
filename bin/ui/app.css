@@ -66,6 +66,10 @@
   /* <dialog> の既定（中央の小さな箱・枠・余白・白背景）を消し、今までどおり画面全体を覆う。背景のクリックは dialog 自身に当たる */
   #viewer { width:auto; height:auto; max-width:none; max-height:none; margin:0; border:none; color:var(--fg); }
   #viewer[open] { display:flex; }
+  /* 開いている間は後ろのページをスクロールさせない（中身がスクロールしない短い表示でも、ホイールがページに抜けてしまうため）。
+     幅のあるスクロールバーが出ていたとき（has-vbar。showViewer で付ける）だけ、消えて横にずれないよう、その幅を残す */
+  html:has(#viewer[open]) { overflow:hidden; }
+  html.has-vbar:has(#viewer[open]) { scrollbar-gutter:stable; }
   #viewer::backdrop { background:transparent; }
   #viewer .box { background:#161d18; border:1px solid rgba(233,245,238,.22); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.6); width:min(1000px,100%); max-height:100%; display:flex; flex-direction:column; }
   #viewer .head { display:flex; justify-content:space-between; padding:10px 16px; border-bottom:1px solid var(--line); }
@@ -192,6 +196,13 @@
   .gm a:hover { text-decoration:underline; }
   .gt { display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
   .loose { display:grid; gap:12px; }
+  /* 一覧のゴールの目的・タイルのタイトルの全文の吹き出し（標準の title より大きい文字で読めるように）。
+     暗い画面のタイルに紛れないよう明るい地にし、長い目的で縦に伸びすぎないよう幅を広げる。
+     打ち切る行数（--tip-lines）は showTip で決める。打ち切りは内側の .tipt で行う（外側の余白の中に次の行の上半分が見えて、続きがありそうに見えないように） */
+  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,.6); }
+  .tiph { margin-top:6px; font-size:12px; opacity:.7; }
+  .go[role="button"] { cursor:pointer; }
+  .tipt { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--tip-lines, 16); line-clamp:var(--tip-lines, 16); overflow:hidden; }
   .tile { display:block; min-width:0; height:106px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--fg); text-decoration:none; overflow:hidden; }
   .gt .tile { background:#0d110f; }
   a.tile:hover { border-color:var(--dim); }
