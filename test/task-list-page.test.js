@@ -402,18 +402,26 @@ test('completed のゴールは出さず、マネージャーの枠に「終了�
   assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
 });
 
-test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す', async (t) => {
+test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('m1');
   w.goal(repo, uuid('1'), { objective: '完了だが動いている', createdAt: day(2), status: 'completed' });
   w.startedTask(repo, { name: 'rerun', goal_id: uuid('1'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-rerun', status: 'running', startTime: day(10) }] });
+  w.startedTask(repo, { name: 'first', goal_id: uuid('1'), status: 'completed', runs: [{ slug: '20261209-000000-first', status: 'completed', startTime: day(9) }] });
   w.goal(repo, uuid('2'), { objective: '完了して止まっている', createdAt: day(1), status: 'completed' });
+  w.startedTask(repo, { name: 'second', goal_id: uuid('2'), status: 'completed', runs: [{ slug: '20261208-000000-second', status: 'completed', startTime: day(8) }] });
   await w.start();
   const page = await openList(w);
   const frame = mgrFrame(page.app, 'm1');
   assert.deepEqual(goalFrames(frame).map((g) => titlesIn(g)).filter((x) => x.includes('完了して止まっている')), []);
   assert.ok(goalFrame(frame, '完了だが動いている'));
   assert.ok(byText(frame, '終了したゴール 1件'));
+  filterButton(page, '実行中').click();
+  assert.ok(goalFrame(mgrFrame(page.app, 'm1'), '完了だが動いている'));
+  // 「完了」の絞り込みでは実行中のタイルが隠れるので、ほかの「完了」のゴールと同じくたたむ
+  filterButton(page, '完了').click();
+  assert.deepEqual(goalFrames(mgrFrame(page.app, 'm1')), []);
+  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 2件'));
 });
 
 // ---------- 2秒ごとの再描画 ----------
