@@ -2,18 +2,18 @@
 # CodeRabbit の Approved は push 後も残り、再レビューが済むまで「最新のコミットがレビュー済み」に見えるため。
 # GitHub 標準の「新しいコミットで approve を取り消す」設定はブランチ保護の一部で、
 # 全ブランチに掛けると作業ブランチへ直接 push できなくなるので、ワークフローで行う。
-# pull_request_target にするのは、fork からの PR でも書き込みできるトークンで動かすため
-# （pull_request だと fork からの PR では読み取り専用になり取り消せない）。
-# PR のコードは checkout も実行もしない（pull_request_target で PR のコードを動かすとトークンを盗まれうる）
+# pull_request で動かす。公開リポジトリでは GitHub が pull_request_target を既定で止め、起動に失敗するため。
+# pull_request のトークンは、fork からの PR では読み取り専用になり取り消せないので、同じリポジトリのブランチからの PR だけで動かす。
 name: CodeRabbit の古い approve を取り消す
 on:
-  pull_request_target:
+  pull_request:
     types: [synchronize]
 # レビューの取り消しに要る権限だけにする
 permissions:
   pull-requests: write
 jobs:
   dismiss:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: 最新のコミットより前に出た CodeRabbit の Approved を取り消す
