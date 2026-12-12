@@ -464,12 +464,18 @@ document.getElementById('vsteps').addEventListener('click', (e) => {
 });
 function noteOpener(el){ viewerOpener = locate(el); viewerGen++; }
 // showModal で背景を操作できなくし（Tab・クリックとも）、フォーカスを中へ移す。開いたまま別の内容に切り替えるときは呼び直さない
-function showViewer(){ const v = document.getElementById('viewer'); if (!v.open) v.showModal(); scrollShownToTop(); }
+function showViewer(){
+  const v = document.getElementById('viewer'), html = document.documentElement;
+  // 開いている間はページのスクロールを止める（app.css）。幅のあるスクロールバーが出ていたときだけ、消えた分で横にずれないよう、その幅を残す
+  if (!v.open && html) html.classList.toggle('has-vbar', window.innerWidth > html.clientWidth);
+  if (!v.open) v.showModal();
+  scrollShownToTop();
+}
 function closeViewer(){ const v = document.getElementById('viewer'); if (v.open) v.close(); }
 // Esc（dialog 標準）・×・背景のどれで閉じてもここを通る
 document.getElementById('viewer').addEventListener('close', () => {
   const o = viewerOpener; viewerOpener = null; if (!o) return;
-  const el = o.el.isConnected ? o.el : relocate(o);
+  const el = o.el.isConnected ? o.el : o.listKey ? listElOf(o.listKey) : relocate(o); // 一覧の要素は描き直しで作り直されるので、listFocusKey で探し直す
   if (el) el.focus();
 });
 // 背景（モーダルの外側）クリックで閉じる。box 内で文字選択して外で離した場合は閉じない（mousedown も背景のときだけ）
@@ -782,7 +788,7 @@ function tileSub(x, isLoose){
 }
 function tileHtml(x, isLoose){
   const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug);
-  const attrs = ' class="tile t-' + escA(x.group) + '" title="' + escA(label) + '"';
+  const attrs = ' class="tile t-' + escA(x.group) + '" data-tip="' + escA(label) + '"';
   const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TILE_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + tileSub(x, isLoose) + '</span>';
   return x.runDir ? '<a href="' + escA(runHref(x.runDir)) + '"' + attrs + '>' + body + '</a>' : '<div' + attrs + '>' + body + '</div>';
 }
@@ -790,7 +796,7 @@ function goalHtml({ g, tiles, hidden, isClosable }){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
   const badges = [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]].filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
-  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" title="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" role="button" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
@@ -832,10 +838,13 @@ function packFrames(view, folded, cols){
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 function listFocusKey(el){
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
+  if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
+// listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
+const listElOf = (key) => [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
 function renderList(focusTo){
   const app = document.getElementById('app'), filters = document.getElementById('filters'), winY = window.scrollY;
@@ -846,7 +855,8 @@ function renderList(focusTo){
   app.innerHTML = listHtml(view, layout);
   packFrames(view, folded, layout.left);
   window.scrollTo(0, winY);
-  if (focused) { const el = [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === focused); if (el) el.focus({ preventScroll: true }); }
+  refreshTip();
+  if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
 }
 // 取得の順序の守り方・失敗の表示は tick() と同じ
 async function tickTasks(){
@@ -870,7 +880,65 @@ async function tickTasks(){
   listData = DEMO ? demoizeList(parsed) : parsed;
   renderList();
 }
+// 一覧のゴールの目的・タイルのタイトルの全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
+// 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない
+const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
+let tipFor = null; // いま吹き出しを出している要素
+function showTip(el){
+  const tip = document.getElementById('tip'), gap = 6, margin = 8;
+  const t = tip.querySelector('.tipt'), hint = tip.querySelector('.tiph'), isGoal = el.matches('.go');
+  tipFor = el; t.textContent = el.dataset.tip;
+  // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
+  tip.style.left = '0px'; tip.style.top = '0px';
+  // 打ち切る行数。画面に入る行数まで（吹き出しの中はスクロールできないので、画面の外にはみ出さないように）。ゴールの目的は、さらに 16行まで（押すと全文が出る）
+  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、56 は上下の余白（margin 8 × 2・padding 8 × 2）とヒントの 1行の分
+  const fit = Math.max(3, Math.floor(((window.innerHeight || 0) - 56) / 21));
+  tip.style.setProperty?.('--tip-lines', String(isGoal ? Math.min(16, fit) : fit));
+  tip.hidden = false;
+  // 打ち切ったときの、全文の読み方。タイルは押すと run の詳細へ移り、タスクの全文はそこの「タスクキュー」に出る
+  hint.textContent = isGoal ? 'クリックで全文を表示' : '全文は、押して開く run の詳細の「タスクキュー」に出る';
+  hint.hidden = !((isGoal || el.matches('a')) && t.scrollHeight > t.clientHeight);
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth || 0, h = tip.offsetHeight || 0, H = window.innerHeight || 0;
+  // 要素の下に出す。下に入らないときは上に出す。左右は画面からはみ出さないようにずらす
+  tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
+  tip.style.top = (r.bottom + gap + h <= H ? r.bottom + gap : Math.max(margin, r.top - gap - h)) + 'px';
+}
+function hideTip(){ tipFor = null; const tip = document.getElementById('tip'); if (tip) tip.hidden = true; }
+// スクロールした後に呼ぶ。吹き出しは画面に固定なので、カーソルの下の要素（スクロールで変わる）に出し直す。無ければ消す
+function followTip(){
+  if (!tipFor) return;
+  const el = document.elementFromPoint?.(tipAt.x, tipAt.y)?.closest('[data-tip]');
+  if (el) showTip(el); else hideTip();
+}
+// 描き直した後に呼ぶ。出していた要素は作り直されているので、カーソルの下に同じ文言の要素があれば、そこに出し直す。なければ消す
+function refreshTip(){
+  if (!tipFor) return;
+  const el = document.elementFromPoint?.(tipAt.x, tipAt.y)?.closest('[data-tip]');
+  if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
+}
+// ゴールの目的の全文を、レポートと同じ表示窓に出す（吹き出しは 16行で打ち切るため）
+function openObjective(el){
+  hideTip();
+  viewerOpener = { el, listKey: listFocusKey(el) }; viewerGen++;
+  setViewerTitle('ゴールの目的');
+  setViewerStep(null);
+  fillViewer(el.dataset.tip, '');
+  showViewer();
+}
 function startListPage(){
+  // 目的の文字をドラッグで選んだときは開かない（開くと選択が消えて、コピーできなくなるため）
+  document.addEventListener('click', (e) => { const go = e.target.closest?.('.go[data-tip]'); if (go && !window.getSelection?.()?.toString()) openObjective(go); });
+  // role="button" の <div> は Enter / Space で click にならないので自分で開く（Space の既定動作のスクロールは止める）
+  document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.go[data-tip]')) { e.preventDefault(); openObjective(e.target); } });
+  document.addEventListener('mouseover', (e) => {
+    tipAt.x = e.clientX; tipAt.y = e.clientY;
+    const el = e.target.closest?.('[data-tip]') ?? null;
+    if (el !== tipFor) { if (el) showTip(el); else hideTip(); }
+  });
+  // 同じ要素の中で動いても mouseover は起きないので、スクロールの後に探し直す位置は mousemove で取っておく
+  document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) hideTip(); }); // ページの外へ出た
+  window.addEventListener('scroll', followTip, { passive: true });
   document.body.classList.add('list-page');
   document.getElementById('runsel').hidden = true;
   document.getElementById('filters').hidden = false;
