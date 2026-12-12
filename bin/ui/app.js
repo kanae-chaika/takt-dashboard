@@ -971,6 +971,18 @@ async function loadListRuns(){
   // 一覧のページで選んでいる run は無いので、先頭に選べない行を置く（run を先頭に置くと、その run を選んでも change が起きない）
   sel.innerHTML = '<option value="" selected disabled>run を選ぶ</option>' + runOptions(st, '');
   sel.hidden = !(st.runs || []).length;
+  document.getElementById('latest').hidden = sel.hidden;
+}
+// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）の詳細のページへ移る。
+// 一覧のページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
+async function openLatestRun(){
+  let st;
+  try {
+    const res = await fetch('/api/state');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    st = await res.json();
+  } catch { showStateError(); return; }
+  if (st.active) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
 const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
@@ -1039,6 +1051,7 @@ function startListPage(){
   if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
   document.getElementById('runsel').hidden = true;
   loadListRuns();
+  document.getElementById('latest').addEventListener('click', openLatestRun);
   document.getElementById('filters').hidden = false;
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;

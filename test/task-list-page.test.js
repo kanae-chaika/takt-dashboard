@@ -197,6 +197,8 @@ test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数�
   assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
   assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
   assert.equal(isShown(page.document.getElementById('runsel')), true);
+  // 「直近の run」は一覧のページだけ（詳細ではプルダウンの先頭から選べる）
+  assert.equal(isShown(page.document.getElementById('latest')), false);
   filterButton(page, '失敗').click();
   assert.equal(page.ctx.location.href, '/?filter=failed');
   filterButton(page, 'すべて').click();
@@ -293,6 +295,44 @@ test('一覧の run のドロップダウンは、開いたときの取得に失
   isStateDown = false;
   page.ctx.selectRun('__more__');
   await waitFor(() => runOptionsOf(page).length === 1 + 22, '全件の表示');
+});
+
+test('一覧の「直近の run」は、run があるときだけ出す。押すと /api/state を取り直し、そのときの直近の run（最後に更新された run）の詳細のページ（/?run=<runDir>）へ移る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
+  await w.start();
+  const page = await openList(w);
+  const latest = page.document.getElementById('latest');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  assert.equal(textOf(latest), '直近の run');
+  // ページを開いた後に更新された run を開く（プルダウンを取ったときの run ではなく、押したときに取り直す）
+  const newer = w.run(repo, '20261202-000000-new', { startTime: day(2), updatedAt: day(2, '00:10:00') });
+  latest.click();
+  await waitFor(() => page.ctx.location.href, '詳細のページへの移動');
+  assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(newer));
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
+});
+
+test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れなければ、移らずに取得の失敗を出す', async (t) => {
+  const empty = createWorld(t);
+  empty.pendingTask(empty.repo('alpha'), { name: 'waiting', summary: '待機', created_at: day(1) });
+  await empty.start();
+  const emptyPage = await openList(empty);
+  // run の一覧を取り終えると、run が無くてもプルダウンの中身（「run を選ぶ」）を書く
+  await waitFor(() => emptyPage.document.getElementById('runsel').innerHTML.includes('run を選ぶ'), 'run の一覧の取得');
+  assert.equal(isShown(emptyPage.document.getElementById('latest')), false);
+
+  const w = createWorld(t);
+  w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
+  await w.start();
+  const page = await openList(w);
+  const latest = page.document.getElementById('latest');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  page.failFetch = (u) => u.startsWith('/api/state');
+  latest.click();
+  await waitFor(() => has(page.document.getElementById('upd'), 'サーバーから取得できません'), '取得の失敗の表示');
+  assert.equal(page.ctx.location.href, undefined);
 });
 
 test('絞り込みを選ぶと、その状態のタイルだけを出し、「すべて」で元に戻る', async (t) => {
