@@ -436,6 +436,14 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   page.document.elementFromPoint = () => page.app;
   page.scroll();
   assert.equal(isTipShown(), false);
+  // 同じ要素の中で動いた後のスクロールは、動いた後の位置で探し直す（mouseover は要素に入ったときにしか起きない）
+  over(page.app.querySelector('.go'));
+  page.app.querySelector('.go').dispatchEvent(new FakeEvent('mousemove', { clientX: 40, clientY: 50 }));
+  const asked = [];
+  page.document.elementFromPoint = (x, y) => { asked.push([x, y]); return page.app.querySelector('.go'); };
+  page.scroll();
+  assert.deepEqual(asked, [[40, 50]]);
+  assert.equal(isTipShown(), true);
 });
 
 test('ゴールの目的を押す（Enter でも）と、全文を表示窓に出す。閉じると、描き直しで作り直された目的にフォーカスが戻る', async (t) => {

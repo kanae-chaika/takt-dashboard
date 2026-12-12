@@ -852,13 +852,18 @@ const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描
 let tipFor = null; // いま吹き出しを出している要素
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8;
-  const t = tip.querySelector('.tipt'), isGoal = el.matches('.go');
+  const t = tip.querySelector('.tipt'), hint = tip.querySelector('.tiph'), isGoal = el.matches('.go');
   tipFor = el; t.textContent = el.dataset.tip;
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
-  // 16行で打ち切るのはゴールの目的だけ（押すと全文が出る）。タイルは押すと run の詳細へ移るので、打ち切らずに全文を出す
-  tip.classList.toggle('is-clamped', isGoal); tip.hidden = false;
-  tip.querySelector('.tiph').hidden = !(isGoal && t.scrollHeight > t.clientHeight);
+  // 打ち切る行数。画面に入る行数まで（吹き出しの中はスクロールできないので、画面の外にはみ出さないように）。ゴールの目的は、さらに 16行まで（押すと全文が出る）
+  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、56 は上下の余白（margin 8 × 2・padding 8 × 2）とヒントの 1行の分
+  const fit = Math.max(3, Math.floor(((window.innerHeight || 0) - 56) / 21));
+  tip.style.setProperty?.('--tip-lines', String(isGoal ? Math.min(16, fit) : fit));
+  tip.hidden = false;
+  // 打ち切ったときの、全文の読み方。タイルは押すと run の詳細へ移り、タスクの全文はそこの「タスクキュー」に出る
+  hint.textContent = isGoal ? 'クリックで全文を表示' : '全文は、押して開く run の詳細の「タスクキュー」に出る';
+  hint.hidden = !((isGoal || el.matches('a')) && t.scrollHeight > t.clientHeight);
   const r = el.getBoundingClientRect(), w = tip.offsetWidth || 0, h = tip.offsetHeight || 0, H = window.innerHeight || 0;
   // 要素の下に出す。下に入らないときは上に出す。左右は画面からはみ出さないようにずらす
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
@@ -896,6 +901,8 @@ function startListPage(){
     const el = e.target.closest?.('[data-tip]') ?? null;
     if (el !== tipFor) { if (el) showTip(el); else hideTip(); }
   });
+  // 同じ要素の中で動いても mouseover は起きないので、スクロールの後に探し直す位置は mousemove で取っておく
+  document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
   document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) hideTip(); }); // ページの外へ出た
   window.addEventListener('scroll', followTip, { passive: true });
   document.body.classList.add('list-page');
