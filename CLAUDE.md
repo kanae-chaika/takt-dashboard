@@ -37,7 +37,7 @@
 - 読んでいるイベント種別: `step_start` / `step_complete` / `phase_start` / `phase_complete` / `phase_judge_stage`
 - 「タスク」欄のいまの step は `step_start` の `stack`（`[{ workflow, step, kind }, …]`。takt 0.79.0 で確認。入れ子のワークフローの step は 2つ目）から取る。`meta.json` の `currentStep` には最上位の step（`maintenance` なら `develop`）が入るため。`stack` の無い古いログは `step` の名前で探す
 - `logs/` には `type` の無い jsonl（`*-usage-events.jsonl` など）も書かれる。イベントとして読むのは `type` が文字列の記録だけ。`*-usage-events.jsonl`（takt の `logging.usage_events` が有効なときだけ書かれる）は、並列の子の実際の provider / model として別に読む
-- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0**・**0.78.0**・**0.79.0** で確認したもの（実際の run のログで確認。0.77.0・0.78.0 は完了した run だけ、0.79.0 は実行中の run だけ。0.78.0 の失敗・provider の切替は mock provider の run で確認）。一覧で読むゴール（`goal.json`）・ワークスペース（`workspace.json`）・`tasks.yaml` の `goal_id` は、takt **0.79.0** のコードで確認した形（実際のファイルでは未確認）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
+- 対応している形式は takt **0.74.0**・**0.75.0**・**0.76.1**・**0.77.0**・**0.78.0**・**0.79.0** で確認したもの（実際の run のログで確認。0.77.0・0.78.0 は完了した run だけ、0.79.0 は実行中の run だけ。0.78.0 の失敗・provider の切替は mock provider の run で確認）。一覧で読むゴール（`goal.json`）は、takt **0.79.0** のコードと実際のファイルで確認した形。ワークスペース（`workspace.json`）・`tasks.yaml` の `goal_id` は、takt **0.79.0** のコードで確認した形（実際のファイルでは未確認）。takt 側の形式は実験的機能で予告なく変わる。形式に依存する箇所を直したときは README の「注意」のバージョンも見直す
 
 ## 設計方針（変えない）
 
