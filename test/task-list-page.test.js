@@ -9,6 +9,7 @@
 // レイアウトは計算しないので、枠の線・点線・行の切り方は確かめない（カラムの幅は、枚数を決める関数を直接呼んで確かめる）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { FakeDocument, FakeEvent, cssEscape } from './fake-dom.js';
@@ -197,6 +198,8 @@ test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数�
   assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
   assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
   assert.equal(isShown(page.document.getElementById('runsel')), true);
+  // 「直近の run」は一覧のページだけ（詳細ではプルダウンの先頭から選べる）
+  assert.equal(isShown(page.document.getElementById('latest')), false);
   filterButton(page, '失敗').click();
   assert.equal(page.ctx.location.href, '/?filter=failed');
   filterButton(page, 'すべて').click();
@@ -293,6 +296,84 @@ test('一覧の run のドロップダウンは、開いたときの取得に失
   isStateDown = false;
   page.ctx.selectRun('__more__');
   await waitFor(() => runOptionsOf(page).length === 1 + 22, '全件の表示');
+});
+
+test('一覧の「直近の run」は、run があるときだけ出す。押すと /api/state を取り直し、そのときの直近の run（最後に更新された run）の詳細のページ（/?run=<runDir>）へ移る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
+  await w.start();
+  const page = await openList(w);
+  const latest = page.document.getElementById('latest');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  assert.equal(textOf(latest), '直近の run');
+  // ページを開いた後に更新された run を開く（プルダウンを取ったときの run ではなく、押したときに取り直す）
+  const newer = w.run(repo, '20261202-000000-new', { startTime: day(2), updatedAt: day(2, '00:10:00') });
+  latest.click();
+  await waitFor(() => page.ctx.location.href, '詳細のページへの移動');
+  assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(newer));
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
+});
+
+test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れないか、run が無くなっていれば、移らずに理由を出し、2秒ごとの再描画でも消さない', async (t) => {
+  const empty = createWorld(t);
+  empty.pendingTask(empty.repo('alpha'), { name: 'waiting', summary: '待機', created_at: day(1) });
+  await empty.start();
+  const emptyPage = await openList(empty);
+  // run の一覧を取り終えると、run が無くてもプルダウンの中身（「run を選ぶ」）を書く
+  await waitFor(() => emptyPage.document.getElementById('runsel').innerHTML.includes('run を選ぶ'), 'run の一覧の取得');
+  assert.equal(isShown(emptyPage.document.getElementById('latest')), false);
+
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
+  await w.start();
+  const page = await openList(w);
+  const latest = page.document.getElementById('latest');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  page.failFetch = (u) => u.startsWith('/api/state');
+  latest.click();
+  const upd = page.document.getElementById('upd');
+  await waitFor(() => has(upd, '直近の run を取得できません'), '取得の失敗の表示');
+  assert.equal(page.ctx.location.href, undefined);
+  // 一覧の 2秒ごとの処理（/api/tasks は取れる）を終わりまで待っても消さない（押したときに「最終更新」も書くので、文言では終わりを待てない）
+  await Promise.all(page.intervals.map((fn) => fn()));
+  assert.ok(has(upd, '直近の run を取得できません'), textOf(upd));
+  // 一覧の取得に失敗しているあいだも、取得の失敗と一緒に出す
+  page.failFetch = () => true;
+  await Promise.all(page.intervals.map((fn) => fn()));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, 'サーバーから取得できません'), textOf(upd));
+  // その後に押して失敗しても、一覧の取得の失敗を消さず、取り直していない時刻の「最終更新」も出さない
+  latest.click();
+  await waitFor(() => page.fetched.filter((u) => u.startsWith('/api/state')).length === 3, '押し直した分の取得');
+  await new Promise((r) => setImmediate(r));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, 'サーバーから取得できません'), textOf(upd));
+  assert.ok(!has(upd, '最終更新'), textOf(upd));
+  page.failFetch = (u) => u.startsWith('/api/state');
+  // 続けて押し、先に押した分の失敗が届いてから後に押した分の成功が届いたら、後に押した分で移る
+  let releaseSecond;
+  const secondHeld = new Promise((r) => { releaseSecond = r; });
+  let stateCalls = 0;
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => {
+    if (!u.startsWith('/api/state')) return realFetch(u);
+    page.fetched.push(u);
+    return ++stateCalls === 1 ? Promise.reject(new Error('取得の失敗（テスト）')) : secondHeld.then(() => fetch(w.server.base + u));
+  };
+  latest.click();
+  latest.click();
+  await new Promise((r) => setImmediate(r)); // 先に押した分の失敗を届ける
+  releaseSecond();
+  await waitFor(() => page.ctx.location.href, '後に押した分での移動');
+  assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(run));
+  page.ctx.fetch = realFetch;
+  page.ctx.location.href = undefined;
+  // 押した後に run が消されていたら、移らずに見つからないと出す
+  page.failFetch = () => false;
+  fs.rmSync(run, { recursive: true, force: true });
+  latest.click();
+  await waitFor(() => has(upd, '直近の run が見つかりません'), 'run が無いことの表示');
+  assert.ok(!has(upd, '直近の run を取得できません'), textOf(upd));
+  assert.equal(page.ctx.location.href, undefined);
 });
 
 test('絞り込みを選ぶと、その状態のタイルだけを出し、「すべて」で元に戻る', async (t) => {

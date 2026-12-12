@@ -932,11 +932,15 @@ async function tickTasks(){
     if (!res.ok) throw new Error('HTTP ' + res.status);
     raw = await res.text();
     if (raw !== lastRaw) parsed = JSON.parse(raw);
-  } catch { if (seq > shownSeq) { shownSeq = seq; showStateError(); } return; }
+  } catch {
+    // lastRaw を捨てるのは showStateError と同じ理由（復旧後の応答が失敗前と同じでも描き直す）
+    if (seq > shownSeq) { shownSeq = seq; lastRaw = null; isListFetchFailed = true; renderListUpd(); }
+    return;
+  }
   if (seq < shownSeq) return;
   shownSeq = seq;
   // 応答に時刻を入れると毎回違う応答になって描き直すことになるので、取得できた時刻を画面側で出す
-  document.getElementById('upd').textContent = '最終更新 ' + jst(Date.now());
+  isListFetchFailed = false; listFetchedAt = Date.now(); renderListUpd();
   if (raw === lastRaw) {
     for (const el of document.querySelectorAll('.lelapsed')) el.textContent = elapsedText({ startTime: el.dataset.start });
     return;
@@ -971,6 +975,36 @@ async function loadListRuns(){
   // 一覧のページで選んでいる run は無いので、先頭に選べない行を置く（run を先頭に置くと、その run を選んでも change が起きない）
   sel.innerHTML = '<option value="" selected disabled>run を選ぶ</option>' + runOptions(st, '');
   sel.hidden = !(st.runs || []).length;
+  document.getElementById('latest').hidden = sel.hidden;
+}
+// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）の詳細のページへ移る。
+// 一覧のページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
+// 開けなかった理由は、押し直すまで #upd に出し続ける（一覧の 2秒ごとの処理は /api/tasks を取れれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
+let latestRunError = '';
+// 一覧のページの #upd は、「直近の run」を開けなかった理由・一覧の取得の失敗・最後に一覧を取れた時刻から、どの処理でもこの関数で描く
+// （一覧の 2秒ごとの処理と「直近の run」の応答は、どちらが後に届くか決まらないので、後から描いたほうが先に出したエラーを消さないように）
+let isListFetchFailed = false, listFetchedAt = 0;
+function renderListUpd(){
+  const parts = [latestRunError, isListFetchFailed ? 'サーバーから取得できません' : ''].filter(Boolean).map((e) => '<span class="err">' + esc(e) + '</span>');
+  if (!isListFetchFailed && listFetchedAt) parts.push(esc('最終更新 ' + jst(listFetchedAt)));
+  document.getElementById('upd').innerHTML = parts.join(' ');
+}
+// 続けて押したときは、最後に押した分の応答だけを使う（先に押した分の失敗が後から届いて、後に押した分の成功を打ち消さないように）
+let latestRunSeq = 0;
+async function openLatestRun(){
+  const seq = ++latestRunSeq;
+  latestRunError = '';
+  let st, err = '';
+  try {
+    const res = await fetch('/api/state');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    st = await res.json();
+  } catch { err = '直近の run を取得できません'; }
+  if (seq !== latestRunSeq) return;
+  // ボタンはページを開いたときの run の一覧で出しているので、その後に run が消されていると、run が無い応答が返る
+  if (!err && !st.active) err = '直近の run が見つかりません';
+  if (err) { latestRunError = err; renderListUpd(); return; }
+  location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
 const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
@@ -1039,6 +1073,7 @@ function startListPage(){
   if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
   document.getElementById('runsel').hidden = true;
   loadListRuns();
+  document.getElementById('latest').addEventListener('click', openLatestRun);
   document.getElementById('filters').hidden = false;
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;
