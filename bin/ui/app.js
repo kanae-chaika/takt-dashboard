@@ -296,12 +296,13 @@ function drawEdges(){
 }
 window.addEventListener('resize', drawEdges);
 // 実際に「…」になった step の名前だけ Tab で止まるようにする。幅は描画と画面の幅で変わるので、そのたびに測り直す（測れない＝幅が 0 のときは描画時の見積もりのまま）
-// カーソルを置いた・フォーカスした区切りは名前を折り返して全部出しているので、省略の有無を測れない。測らずに今の状態のままにし、離れたときに測り直す
+// カーソルを置いた・フォーカスした区切りは名前を折り返して全部出しているので、省略の有無を測れない。測らずに今の状態（描き直した直後は cutBefore の結果）のままにし、離れたときに測り直す
 // （カーソルの下の区切りは再描画で作り直されるので、要素ではなく何番目か（data-step）で覚える）
 let hoveredStep = null;
-function markCutSteps(){
+function markCutSteps(cutBefore){
   for (const el of document.querySelectorAll('.bar .step')) {
-    const n = el.querySelector('.seg-name'); if (!n || !n.clientWidth || document.activeElement === el || el.dataset.step === hoveredStep) continue;
+    if (document.activeElement === el || el.dataset.step === hoveredStep) { if (cutBefore) { if (cutBefore.has(el.dataset.step)) el.setAttribute('tabindex', '0'); else el.removeAttribute('tabindex'); } continue; }
+    const n = el.querySelector('.seg-name'); if (!n || !n.clientWidth) continue;
     if (n.scrollWidth > n.clientWidth) el.setAttribute('tabindex', '0'); else el.removeAttribute('tabindex');
   }
 }
@@ -563,6 +564,8 @@ async function tick(){
   for (const el of document.querySelectorAll('.scroll')) keep[el.id] = { top: el.scrollTop, left: el.scrollLeft, atBottom: el.scrollHeight - el.clientHeight - el.scrollTop < 4, atRight: el.scrollWidth - el.clientWidth - el.scrollLeft < 4 };
   const winY = window.scrollY;
   // Tab で #app の中の要素に移っていたら、作り直した後も同じ位置の要素へフォーカスを戻す（戻さないと body に落ち、Tab を最初からやり直すことになる）
+  // 同じ run の描き直しでは、測れない（カーソルの下・フォーカス中の）区切りに、描き直す前に測った結果を引き継ぐ
+  const cutBefore = shownRun === cur ? new Set([...document.querySelectorAll('.bar .step[tabindex]')].map((el) => el.dataset.step)) : null;
   const fa = document.activeElement; const focusInApp = fa && document.getElementById('app').contains(fa) ? locate(fa) : null;
   const notFoundMsg = isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '';
   // run が無いときも #upd を書き直す（isRunMissing でなくても。取得失敗のエラー表示を残さないため）
@@ -627,7 +630,7 @@ async function tick(){
       <pre id="tasks" class="scroll" style="max-height:none">${esc(st.currentTask ? st.currentTask.raw : '(この run に対応するキューはありません)')}</pre>
     </section>`}`;
   shownRun = cur;
-  markCutSteps();
+  markCutSteps(cutBefore);
   restoreScroll(keep, winY);
   drawEdges();
   if (focusInApp) { const el = relocate(focusInApp); if (el) el.focus({ preventScroll: true }); } // スクロール位置は restoreScroll で戻したので動かさない

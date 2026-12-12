@@ -2272,6 +2272,19 @@ test('カーソルを置いた区切りは、名前を全部出している間�
   setWidths([30, 60, 50]);
   page.ctx.markCutSteps();
   assert.equal(cells()[1].getAttribute('tabindex'), '0', '再描画で作り直されても、カーソルの下の区切りは測らない');
+  // 狭い幅で「…」になった短い名前（plan）も、カーソルを置いたまま描き直したら Tab で止まるまま。フォーカスも残る
+  setWidths([90, 90, 50]);
+  page.ctx.markCutSteps();
+  fire('pointerover', cells()[0]);
+  cells()[0].focus();
+  assertSameElement(d.activeElement, cells()[0], 'フォーカスした（前提）');
+  const before = cells()[0];
+  await page.ctx.tick();
+  assert.equal(before.isConnected, false, '再描画で作り直されている（前提）');
+  assert.equal(cells()[0].getAttribute('tabindex'), '0', '短い名前でも、描き直す前の判定を引き継ぐ');
+  assertSameElement(d.activeElement, cells()[0], '再描画後のフォーカス');
+  d.getElementById('tlrz').focus(); // フォーカスをほかへ移す
+  fire('pointerout', cells()[0], d.body);
   setWidths([30, 90, 50]); // 離れると「…」に戻る
   fire('pointerout', cells()[1], d.body);
   assert.deepEqual(cells().map((c) => c.getAttribute('tabindex')), [null, '0', null]);
