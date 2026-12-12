@@ -119,12 +119,17 @@
   .md th.al-c, .md td.al-c { text-align:center; }
   .md th.al-r, .md td.al-r { text-align:right; }
   .row.has-bar { border-bottom:none; }
-  .bar { display:flex; gap:4px; margin-top:10px; }
-  .bar div { flex:1 1 0; height:6px; background:var(--line); border-radius:3px; }
+  /* step 1つ（区切りと名前）をひとまとまりにし、横に入りきらない step は次の行に落とす。1列の幅は app.js が名前の長さから決める */
+  .bar { display:grid; gap:6px 4px; line-height:1.6; margin-top:10px; font-size:11px; color:var(--dim); -webkit-user-select:none; user-select:none; cursor:default; }
+  .bar .seg { height:6px; margin-bottom:4px; background:var(--line); border-radius:3px; }
   .bar .seg-done { background:var(--ok); } .bar .seg-run { background:var(--run); } .bar .seg-err { background:var(--err); } .bar .seg-intr { background:#f0883e; }
-  .seg-names { display:flex; gap:4px; margin-top:4px; font-size:11px; color:var(--dim); }
-  .seg-names span { flex:1 1 0; min-width:0; display:flex; justify-content:center; white-space:nowrap; }
-  .seg-names span.now { color:var(--run); }
+  .bar .seg-name { text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } /* 1列の幅より長い名前は「…」にする */
+  /* カーソルを置くか、Tab でフォーカスしたら、その場で折り返して全部の名前を出す（下の行に重ねて出し、配置は動かさない） */
+  .bar .step { position:relative; min-height:calc(10px + 1.6em); }
+  .bar .step:hover, .bar .step:focus { z-index:1; }
+  .bar .step:hover .seg-name, .bar .step:focus .seg-name { position:absolute; left:0; right:0; top:10px; padding-bottom:2px; white-space:normal; overflow-wrap:anywhere; background:var(--panel); color:var(--fg); }
+  .bar .step:hover .seg-name.now, .bar .step:focus .seg-name.now { color:var(--run); }
+  .bar .seg-name.now { color:var(--run); }
   select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:2px 8px; font-size:12px; }
   button { background:transparent; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:2px 10px; cursor:pointer; }
   /* 経路表示（公式 Web UI の実行経路に似せたカードとポートの図） */
