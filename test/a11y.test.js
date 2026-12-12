@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { startDashboard, stopDashboard, waitFor } from './helpers.js';
-import { FakeDocument, FakeEvent, cssEscape, unescapeHtml } from './fake-dom.js';
+import { FakeDocument, FakeEvent, Listeners, cssEscape, unescapeHtml } from './fake-dom.js';
 
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
 const HOME = path.join(ROOT, 'home');
@@ -72,7 +72,8 @@ function loadPage(localStorage = { getItem: () => null, setItem() {}, removeItem
     fetch: (u) => fetch(server.base + u),
     // 2 秒ごとの tick はテストが rerender() で明示的に呼ぶ
     setInterval: () => 0, setTimeout,
-    scrollY: 0, scrollTo() {}, addEventListener() {},
+    // resize などの window のイベントは、テストが listeners.fire で起こす
+    scrollY: 0, scrollTo() {}, listeners: new Listeners(), addEventListener(t, fn) { this.listeners.add(t, fn); },
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -1980,7 +1981,7 @@ test('開いているモーダルのスクロール位置は、2秒ごとの再�
 
 // ---------- タスク欄の「step」の行と区切りのバー（Issue #60） ----------
 // /api/state の active.segments（区切りの [{ name, state }]。state は done・run・pending・err・intr）・stepName・stepIndex（1 始まり）を差し替えて描く。
-// 区切りは .bar の中の要素で、状態ごとに seg-<state> のクラスが付く。名前は .bar の外の .seg-names の中に同じ順で並び、いまの step の名前だけ now が付く
+// 区切りは .bar の中の要素で、1つに区切りの線（.seg。状態ごとに seg-<state> のクラスが付く）と名前（.seg-name。いまの step だけ now が付く）が入る
 
 const SEGS_5 = ['plan', 'replan', 'write_tests', 'implement', 'peer-review'];
 const segsOf = (states, names = SEGS_5) => names.map((name, i) => ({ name, state: states[i] }));
@@ -2008,20 +2009,19 @@ function stepRowText(page) {
 // タスク欄のバー。区切りの状態のクラスと、名前の並び（いまの step の名前は now の付いたもの）
 function stepBar(page) {
   const sec = page.document.querySelector('section.c2');
-  const bars = sec.querySelectorAll('.bar'), nameRows = sec.querySelectorAll('.seg-names');
-  assert.ok(bars.length <= 1 && nameRows.length <= 1, 'バーと名前の行は 1つずつ');
-  if (!bars.length) return { bar: null, names: nameRows.length ? [] : null };
-  const bar = bars[0], row = nameRows[0];
-  assert.ok(row, '名前の行がある');
-  assert.equal(bar.contains(row), false, '名前の行は .bar の外（はみ出す名前を切らないため）');
-  // 文字は innerHTML を代入した #app の HTML にしか残らない。.seg-names はタスク欄にしか無いので、最初の 1つがそれ
-  const app = page.document.getElementById('app').innerHTML;
-  const html = app.slice(app.indexOf('class="seg-names"'));
-  const texts = [...html.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/g)].slice(0, row.children.length).map((m) => unescapeHtml(m[1].replace(/<[^>]*>/g, '')).trim());
+  const bars = sec.querySelectorAll('.bar');
+  assert.ok(bars.length <= 1, 'バーは 1つ');
+  if (!bars.length) return { bar: null, names: sec.querySelectorAll('.seg-name').length ? [] : null };
+  const cells = bars[0].children;
+  const states = cells.map((c) => c.querySelectorAll('.seg')), nameEls = cells.map((c) => c.querySelectorAll('.seg-name'));
+  assert.ok([...states, ...nameEls].every((x) => x.length === 1), '区切り 1つに、線と名前が 1つずつ');
+  // 文字は innerHTML を代入した #app の HTML にしか残らない
+  const texts = [...page.document.getElementById('app').innerHTML.matchAll(/<div class="seg-name\b[^>]*>([\s\S]*?)<\/div>/g)].map((m) => unescapeHtml(m[1]).trim());
+  assert.equal(texts.length, cells.length);
   return {
-    bar: bar.children.map((c) => (c.className.split(/\s+/).find((k) => /^seg-(done|run|pending|err|intr)$/.test(k)) ?? '(なし)').slice(4)),
+    bar: states.map(([el]) => (el.className.split(/\s+/).find((k) => /^seg-(done|run|pending|err|intr)$/.test(k)) ?? '(なし)').slice(4)),
     names: texts,
-    now: row.children.map((c, i) => c.classList.contains('now') ? texts[i] : null).filter((x) => x !== null),
+    now: texts.filter((x, i) => nameEls[i][0].classList.contains('now')),
   };
 }
 const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 7 } };
@@ -2030,6 +2030,86 @@ test('タスク欄の「step」の行は「いまの step の名前 · Nstep経�
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
   assert.equal(stepRowText(page), 'peer-review · 7step経過');
   assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
+});
+
+test('区切りの 1列の幅は、一番長い名前の文字数（全角は 2文字ぶん）から決まり、12文字で頭打ちになる', async () => {
+  const widthOf = async (...names) => {
+    const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: names[0], stepIndex: 1 });
+    return /minmax\(min\(100%,(.+?)ch\),1fr\)/.exec(page.document.querySelector('.bar').getAttribute('style'))[1];
+  };
+  assert.equal(await widthOf('plan', 'review'), '6');
+  assert.equal(await widthOf('plan', '確認する'), '8');
+  assert.equal(await widthOf('plan', 'follow-up-review'), '12');
+  assert.equal(await widthOf(''), '0');
+});
+
+test('「…」になりうる長い名前の区切りだけ Tab でフォーカスでき、再描画しても同じ区切りにフォーカスが残る', async () => {
+  const names = ['plan', 'follow-up-review', 'implement', 'remediation-loop'];
+  const steps = { ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 };
+  const page = await pageWithSteps(steps);
+  const d = page.document;
+  const cells = () => d.querySelector('.bar').children;
+  assert.deepEqual(cells().map((c) => c.getAttribute('tabindex')), [null, '0', null, '0']);
+  const el = cells()[3];
+  el.focus();
+  assertSameElement(d.activeElement, el, 'フォーカスした（前提）');
+  await page.ctx.tick();
+  assert.equal(el.isConnected, false, '再描画で作り直されている（前提）');
+  assertSameElement(d.activeElement, cells()[3], '再描画後のフォーカス');
+});
+
+test('画面の幅で「…」になったかを測り直し、短い名前でも「…」になれば Tab で止まり、収まれば止まらない', async () => {
+  const names = ['plan', 'follow-up-review', 'implement'];
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 });
+  const cells = page.document.querySelector('.bar').children;
+  const measure = (widths) => { cells.forEach((c, i) => { const n = c.querySelector('.seg-name'); n.clientWidth = 60; n.scrollWidth = widths[i]; }); page.ctx.markCutSteps(); return cells.map((c) => c.getAttribute('tabindex')); };
+  assert.deepEqual(measure([30, 60, 70]), [null, null, '0']);
+  assert.deepEqual(measure([30, 90, 50]), [null, '0', null]);
+  // 上段の高さを変えたときも測り直す（スクロールバーが出て幅が狭まっても、window の resize は起きない）
+  cells.forEach((c, i) => { c.querySelector('.seg-name').scrollWidth = [70, 90, 50][i]; });
+  page.ctx.applyRowH();
+  assert.deepEqual(cells.map((c) => c.getAttribute('tabindex')), ['0', '0', null]);
+});
+
+test('カーソルを置いた区切りは、名前を全部出している間は測らずに Tab の止まり方を保ち、離れたら測り直す', async () => {
+  const names = ['plan', 'follow-up-review', 'implement'];
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 });
+  const d = page.document;
+  const cells = () => d.querySelector('.bar').children;
+  const setWidths = (widths) => cells().forEach((c, i) => { const n = c.querySelector('.seg-name'); n.clientWidth = 60; n.scrollWidth = widths[i]; });
+  const fire = (type, target, relatedTarget = null) => d.listeners.fire(type, { target, relatedTarget }, d);
+  fire('pointerover', cells()[1].querySelector('.seg-name'));
+  setWidths([30, 60, 50]); // 折り返して全部出しているので、はみ出していないように見える
+  page.ctx.listeners.fire('resize', { type: 'resize' }, page.ctx); // 画面の幅が変わった（イベントが markCutSteps の引数に渡っても落ちない）
+  assert.equal(cells()[1].getAttribute('tabindex'), '0', 'カーソルの下の区切りは Tab で止まるまま');
+  await page.ctx.tick();
+  setWidths([30, 60, 50]);
+  page.ctx.markCutSteps();
+  assert.equal(cells()[1].getAttribute('tabindex'), '0', '再描画で作り直されても、カーソルの下の区切りは測らない');
+  // 狭い幅で「…」になった短い名前（plan）も、カーソルを置いたまま描き直したら Tab で止まるまま。フォーカスも残る
+  setWidths([90, 90, 50]);
+  page.ctx.markCutSteps();
+  fire('pointerover', cells()[0]);
+  cells()[0].focus();
+  assertSameElement(d.activeElement, cells()[0], 'フォーカスした（前提）');
+  const before = cells()[0];
+  await page.ctx.tick();
+  assert.equal(before.isConnected, false, '再描画で作り直されている（前提）');
+  assert.equal(cells()[0].getAttribute('tabindex'), '0', '短い名前でも、描き直す前の判定を引き継ぐ');
+  assertSameElement(d.activeElement, cells()[0], '再描画後のフォーカス');
+  d.getElementById('tlrz').focus(); // フォーカスをほかへ移す
+  fire('pointerout', cells()[0], d.body);
+  setWidths([30, 90, 50]); // 離れると「…」に戻る
+  fire('pointerout', cells()[1], d.body);
+  assert.deepEqual(cells().map((c) => c.getAttribute('tabindex')), [null, '0', null]);
+});
+
+test('タスク欄は、再描画してもスクロール位置が残る', async () => {
+  const page = await pageWithSteps(RUNNING_AT_REVIEW);
+  const sec = () => page.document.getElementById('tasksec');
+  sec().scrollHeight = 900; sec().clientHeight = 300; sec().scrollTop = 120;
+  await page.ctx.tick();
+  assert.equal(sec().scrollTop, 120);
 });
 
 test('区切りは .bar の中に区切りの数だけ並び、状態ごとのクラスが付く。名前はその下に同じ順で並ぶ', async (t) => {
