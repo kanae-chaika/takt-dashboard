@@ -3,7 +3,7 @@
 // 応答の形: active.segments は区切りの [{ name, state }]（バーを出さないときは []）。state は
 //   done（通った）・run（いま）・pending（まだ）・err（失敗で止まった）・intr（中断で止まった）。
 //   active.stepName はいまの step の名前、active.stepIndex はその区切りの番目（1 始まり。どの区切りにも当たらなければ null）。
-//   一番先まで進んだ step より前で、一度も通っていない step は区切りから外す（番目も外した後の並びで数える）。
+//   一度も通っていない step は、一番先まで進んだ step より前なら区切りから外す。完了した run では後ろも外す（番目も外した後の並びで数える）。
 // 区切りは workflow yaml の最上位の steps: から作り、呼び出しの step（kind: workflow_call で call: が名前）は呼ばれた側の steps: に置き換える（1段だけ）。
 // いまの step は step_start の stack（takt 0.79.0。入れ子は 2つ目）から取る。
 // bin/takt-dashboard を子プロセスで起動する。HOME と cwd は一時ディレクトリにし、PATH を空にして手元の takt 本体の builtins を読ませない
@@ -258,6 +258,16 @@ test('進行中の run: 通った step は done、まだ通っていない step 
   assert.equal(a.stepIndex, 5);
 });
 
+test('進行中の run が前の step に戻っても、一度も通っていない step は区切りに戻らない（戻った先から一番先までの run には、通った step だけが入る）', async () => {
+  const run = runPath('20261102-100250-back');
+  // takt 0.79.0 の development-core の write_tests は、rule で plan に戻ることがある
+  writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('plan', 3)]);
+  const a = await getState(run);
+  assert.deepEqual(names(a), ['plan', 'write_tests', 'implement', 'peer-review']);
+  assert.deepEqual(states(a), ['run', 'run', 'pending', 'pending']);
+  assert.equal(a.stepIndex, 1);
+});
+
 test('置き換えていない呼び出しの step（call: が引数）に入ったときは、stack の 1つ目の step で区切りを探す', async () => {
   const run = runPath('20261102-100300-param');
   writeRun(run, { status: 'running', workflow: 'mixwf', currentStep: 'fix', currentIteration: 2 }, [
@@ -278,6 +288,14 @@ test('完了した run は、通った step が全部 done で、run の区切�
   const a = await getState(run);
   assert.deepEqual(names(a), ['plan', 'write_tests', 'implement', 'peer-review']);
   assert.deepEqual(states(a), ['done', 'done', 'done', 'done']);
+});
+
+test('完了した run は、一番先まで進んだ step より後ろの通らなかった step も外す（takt 0.79.0 の mini-core の fix_both・supervise_fix のように、指摘が無ければ通らずに完了する step があるため）', async () => {
+  const run = runPath('20261102-100450-done-early');
+  writeRun(run, { status: 'completed', workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('implement', 3)]);
+  const a = await getState(run);
+  assert.deepEqual(names(a), ['plan', 'write_tests', 'implement']);
+  assert.deepEqual(states(a), ['done', 'done', 'done']);
 });
 
 test('失敗・中止で終わった run は、止まった step が err になり、ほかは完了と同じく通った step が done', async (t) => {

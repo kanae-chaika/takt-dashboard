@@ -203,6 +203,18 @@ test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数�
   assert.equal(page.ctx.location.href, '/');
 });
 
+test('run の詳細のヘッダーの絞り込みは、開いたときの取得に失敗しても、2秒後に取り直して出す', async (t) => {
+  const { w, runs } = await standardWorld(t);
+  let isTasksDown = true;
+  const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone), { failFetch: (u) => isTasksDown && u.startsWith('/api/tasks') });
+  await waitFor(() => page.fetched.some((u) => u.startsWith('/api/tasks')), '絞り込みの最初の取得');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(isShown(page.document.getElementById('filters')), false, '取れていないうちは出さない');
+  isTasksDown = false;
+  await waitFor(() => filterButton(page, '失敗'), '取り直した絞り込みの表示');
+  assert.equal(filterCount(page, '失敗'), 4);
+});
+
 test('一覧を ?filter= 付きで開くと、その絞り込みで描く。絞り込みを選び直すと、URL の ?filter= も書き換える（「すべて」は / ）', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w, '?filter=failed');

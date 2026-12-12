@@ -943,15 +943,19 @@ function startListPage(){
 // run の詳細のページにも、一覧と同じ絞り込みのボタンを出す。押すと、その絞り込みで一覧を開く。
 // 件数は、開いたときに /api/tasks から 1回だけ取る（詳細のページの 2秒ごとの処理は /api/state だけを取る）。
 // <run_dir> で起動したときは、/ が一覧ではなくこの run の詳細なので出さない
-async function startDetailFilters(){
+// 取得に失敗したら、取れるまで 2秒ごとに取り直す（一覧のプルダウンと同じく、読み込み直すまで出ないままにしない）
+function startDetailFilters(){
   const filters = document.getElementById('filters');
   filters.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-filter]'); if (b) location.href = filterUrl(b.dataset.filter); });
-  try {
-    const res = await fetch('/api/tasks');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    filters.innerHTML = filtersHtml((await res.json()).counts, null);
-    filters.hidden = false;
-  } catch {}
+  const load = async () => {
+    try {
+      const res = await fetch('/api/tasks');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      filters.innerHTML = filtersHtml((await res.json()).counts, null);
+      filters.hidden = false;
+    } catch { setTimeout(load, 2000); }
+  };
+  load();
 }
 if (isListPage) startListPage();
 else if (!document.getElementById('app').hasAttribute('data-fixed-run')) startDetailFilters();
