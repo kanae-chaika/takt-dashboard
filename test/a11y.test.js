@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { startDashboard, stopDashboard, waitFor } from './helpers.js';
-import { FakeDocument, FakeEvent, cssEscape, unescapeHtml } from './fake-dom.js';
+import { FakeDocument, FakeEvent, Listeners, cssEscape, unescapeHtml } from './fake-dom.js';
 
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
 const HOME = path.join(ROOT, 'home');
