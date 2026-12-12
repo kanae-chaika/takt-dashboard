@@ -400,6 +400,35 @@ test('completed のゴールは出さず、マネージャーの枠に「終了�
   await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 2, '終了したゴールの表示');
   assert.equal(tilesTitled(mgrFrame(page.app, 'm1'), 'm1 の完了').length, 1);
   assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
+  // 開いたら、開くボタンは消え、終了したゴールの下に「閉じる」が出る
+  const m1 = mgrFrame(page.app, 'm1');
+  assert.equal(byText(m1, '終了したゴール 1件'), null);
+  const kids = m1.children.map((c) => c.className.split(/\s+/)[0]);
+  assert.deepEqual(kids.slice(-2), ['goals', 'more']);
+  assert.equal(m1.children.at(-1).textContent, '閉じる');
+  press(m1, '閉じる');
+  await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 1, '閉じた後の表示');
+  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 1件'));
+});
+
+test('「終了したゴール」を開くと、終わったゴールは終わっていないゴールと同じ並びに続き、マネージャーの枠はその合計の数ぶんまで横に広がる（カラムに入る数が上限）', async (t) => {
+  const w = createWorld(t);
+  const m1 = w.repo('m1'), m2 = w.repo('m2');
+  w.goal(m1, uuid('1'), { objective: 'm1 の進行中', createdAt: day(9) });
+  for (const n of ['2', '3']) w.goal(m1, uuid(n), { objective: 'm1 の完了 ' + n, status: 'completed' });
+  w.goal(m2, uuid('4'), { objective: 'm2 の完了', status: 'completed' });
+  await w.start();
+  const page = await openList(w);
+  page.ctx.innerWidth = 1600;
+  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す（左のカラムにゴールが 2枚以上入る）
+  const widthOf = (name) => Number(/width:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style'))[1]);
+  const column = () => page.app.querySelector('.lmgr').getAttribute('style');
+  const one = 222 + 22, three = 222 * 3 + 12 * 2 + 22, before = column();
+  assert.deepEqual([widthOf('m1'), widthOf('m2')], [one, one]);
+  press(mgrFrame(page.app, 'm1'), '終了したゴール 2件');
+  press(mgrFrame(page.app, 'm2'), '終了したゴール 1件');
+  assert.deepEqual([widthOf('m1'), widthOf('m2')], [three, one]); // m1 は進行中 1 + 完了 2、m2 は完了 1 だけ
+  assert.equal(column(), before);
 });
 
 test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
@@ -526,7 +555,7 @@ test('「すべて表示（ほか N件）」「ほか N件を表示」を開く�
   assert.equal(activeOf(page), byText(page.app, 'すべて表示（ほか 5件）'));
 });
 
-test('「すべて表示」「ほか N件を表示」「終了したゴール N件」を開いても、カラムの幅は開く前と変わらない', async (t) => {
+test('「すべて表示」「ほか N件を表示」「終了したゴール N件」を開いても、カラムの幅は開く前と変わらない（マネージャーの枠も、カラムより広くはならない）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   foldedGoal(w, repo, uuid('1'), 'g', { objective: '進行中 1' });
@@ -541,9 +570,9 @@ test('「すべて表示」「ほか N件を表示」「終了したゴール N�
   const widths = () => [...page.app.innerHTML.matchAll(/style="([^"]*)"/g)].map((m) => m[1]);
   const before = widths();
   assert.ok(before.length >= 3, 'カラム・マネージャーの枠・バラの並びの幅: ' + before);
-  for (const text of ['すべて表示（ほか 25件）', 'ほか 1件を表示', '終了したゴール 4件']) {
+  for (const [text, expected] of [['すべて表示（ほか 25件）', before], ['ほか 1件を表示', before], ['終了したゴール 4件', before]]) {
     press(page.app, text);
-    assert.deepEqual(widths(), before, '「' + text + '」を開いた後');
+    assert.deepEqual(widths(), expected, '「' + text + '」を開いた後');
   }
 });
 
@@ -563,7 +592,7 @@ function withSizes(page) {
   return { at: (el) => { const [, left, top] = /left:([\d.]+)px;top:([\d.]+)px/.exec(el.style.cssText); return { left: Number(left), top: Number(top) }; }, restore: () => { delete proto.offsetWidth; delete proto.offsetHeight; } };
 }
 
-test('枠を詰めて並べる: たたみを開いても枠の左右の位置は変わらず、下の枠だけが下がる。「終了したゴール」の枠も並ぶ', async (t) => {
+test('枠を詰めて並べる: たたみを開いても枠の左右の位置は変わらず、下の枠だけが下がる。「終了したゴール」の枠も同じ並びに入る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   ['1', '2', '3'].forEach((n, i) => foldedGoal(w, repo, uuid(n), 'g' + n, { objective: 'ゴール' + n, createdAt: day(9 - i) }));
@@ -584,7 +613,11 @@ test('枠を詰めて並べる: たたみを開いても枠の左右の位置は
   assert.equal(after[2].top, before[2].top + 114);
   filterButton(page, 'すべて').click();
   press(page.app, '終了したゴール 1件');
-  assert.deepEqual(at(goalFrame(page.app, '終わったゴール')), { left: 0, top: 0 });
+  // 終わったゴールは、終わっていないゴールと同じ並びの、空いた所（2つ目の下）に入る
+  const done = goalFrame(page.app, '終わったゴール');
+  assert.equal(done.parentElement, goalFrame(page.app, 'ゴール1').parentElement);
+  assert.equal(at(done).left, 234);
+  assert.ok(at(done).top > 0, '終わったゴールは、終わっていないゴールの下');
 });
 
 // ---------- 絞り込みを変えたとき ----------
@@ -723,7 +756,7 @@ test('絞り込みをフォーカスして押した後は、フォーカスは�
   assert.equal(activeOf(page), filterButton(page, '失敗'));
 });
 
-test('「終了したゴール N件」をフォーカスして押した後は、描き直されても、フォーカスは同じボタンに残る（中のゴールの枠や「ほか N件を表示」には移らない）', async (t) => {
+test('「終了したゴール N件」をフォーカスして押すと、フォーカスは開いた終了したゴールの枠に移り、描き直されても残る。「閉じる」を押すと、開くボタンに戻る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('m1');
   foldedGoal(w, repo, uuid('1'), 'o', { objective: '開いているゴール' });
@@ -732,10 +765,13 @@ test('「終了したゴール N件」をフォーカスして押した後は、
   const page = await openList(w);
   focusAndPress(page, page.app, '終了したゴール 1件');
   await waitFor(() => goalFrames(page.app).length === 2, '終了したゴールの表示');
-  assert.equal(activeOf(page), byText(page.app, '終了したゴール 1件'));
+  assert.equal(activeOf(page), goalFrame(page.app, '終わったゴール'));
   const added = w.run(repo, '20261211-000000-added', { startTime: day(11) });
   await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
   assert.ok(byText(page.app, 'ほか 1件を表示'), '「ほか 1件を表示」が出ていない（fixture の誤り）');
+  assert.equal(activeOf(page), goalFrame(page.app, '終わったゴール'));
+  focusAndPress(page, mgrFrame(page.app, 'm1'), '閉じる');
+  assert.equal(goalFrames(page.app).length, 1);
   assert.equal(activeOf(page), byText(page.app, '終了したゴール 1件'));
 });
 

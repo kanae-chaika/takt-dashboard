@@ -690,7 +690,9 @@ function listView(d, isFolded = false){
 // カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
 const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
 const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
-const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length)); // マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか（「終了したゴール」を開いても枠の幅が変わらないよう、終わったゴールは数えない）
+// マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか。「終了したゴール」を開いたときは、終わったゴールも同じ並びに続けるので、その数も足す（上限はカラムに入る数）。
+// カラムの幅はたたんだ状態（isDoneOpen が偽）から決めるので、開いても変わらない
+const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length + (v.isDoneOpen ? v.done.length : 0)));
 const mgrsWidth = (cols, mgrCount) => spanW(cols, SZ.goal) + SZ.mgrPad * Math.min(cols, mgrCount); // マネージャーの枠の線と余白は枚数に入れず、そのぶん広げる
 // 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
 function rowsHeight(hs, cols){
@@ -770,8 +772,12 @@ function mgrHtml(v, cols){
   const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
   const counts = Object.entries(GOAL_STATUS).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
   const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
-  return '<div class="mgr" style="width:' + (spanW(n, SZ.goal) + SZ.mgrPad) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(v.goals)
-    + (v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="' + v.isDoneOpen + '">終了したゴール ' + v.done.length + '件</button>' : '') + (v.isDoneOpen ? grid(v.done) : '') + '</div>';
+  // 「終了したゴール」を開いたら、終わったゴールを終わっていないゴールの後ろに続けて 1つの並びにする。
+  // ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
+  const isDoneShown = v.isDoneOpen && v.done.length > 0;
+  return '<div class="mgr" style="width:' + (spanW(n, SZ.goal) + SZ.mgrPad) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
+    + (isDoneShown ? '<button type="button" class="more" data-open="mgr" data-i="' + i + '">閉じる</button>'
+      : v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="false">終了したゴール ' + v.done.length + '件</button>' : '') + '</div>';
 }
 function listHtml(view, layout){
   const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '><h2 class="lh">' + ICON_MGRS + 'マネージャーのタスク</h2><div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
@@ -791,8 +797,8 @@ function packFrames(view, folded, cols){
   const mgrs = document.querySelector('#app .mgrs'); if (!mgrs || !mgrs.clientWidth) return;
   // 中のゴールの枠を先に並べる（マネージャーの枠の高さが決まるため）
   [...mgrs.querySelectorAll('.mgr')].forEach((el, i) => {
-    const lists = [view.mgrs[i].goals.length ? folded.mgrs[i].goals : null, view.mgrs[i].isDoneOpen ? folded.mgrs[i].done : null].filter(Boolean);
-    [...el.querySelectorAll('.goals')].forEach((box, k) => place(box, lists[k].map(goalHeight)));
+    const v = view.mgrs[i], list = [...folded.mgrs[i].goals, ...(v.isDoneOpen && v.done.length ? folded.mgrs[i].done : [])]; // mgrHtml と同じ並び
+    const box = el.querySelector('.goals'); if (box) place(box, list.map(goalHeight));
   });
   place(mgrs, folded.mgrs.map((v) => mgrHeight(v, cols)));
 }
@@ -845,7 +851,7 @@ function startListPage(){
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-filter], button[data-open]'); if (!b || !listData) return;
     const { filter, open } = b.dataset, key = listKeys[open]?.[Number(b.dataset.i)];
-    // 「ほか N件を表示」「すべて表示（ほか N件）」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いた枠へ移す
+    // 「ほか N件を表示」「すべて表示（ほか N件）」「終了したゴール N件」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いた枠へ移す
     // 閉じたときは、長い並びが消えて画面の外に出ることがあるので、開くボタンへフォーカスを移して、見える位置まで戻す
     let focusTo, isClosing = false;
     const close = () => { isClosing = true; focusTo = 'open ' + open + ' ' + (key ?? ''); };
@@ -855,7 +861,10 @@ function startListPage(){
       listFilter = filter;
     }
     else if (open === 'goal') { if (openGoals.delete(key)) close(); else { openGoals.add(key); focusTo = frameFocusKey('goal', key); } }
-    else if (open === 'mgr') { if (!openMgrs.delete(key)) openMgrs.add(key); }
+    else if (open === 'mgr') {
+      if (openMgrs.delete(key)) close();
+      else { openMgrs.add(key); const first = listView(listData).mgrs.find((v) => mgrKey(v.m) === key)?.done[0]; if (first) focusTo = frameFocusKey('goal', goalKey(first.g)); }
+    }
     else if (isLooseOpen) { isLooseOpen = false; close(); }
     else { isLooseOpen = true; focusTo = frameFocusKey('loose', ''); }
     renderList(focusTo);
