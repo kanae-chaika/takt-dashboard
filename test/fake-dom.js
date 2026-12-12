@@ -66,7 +66,7 @@ export class FakeEvent {
   stopPropagation() { this.isStopped = true; }
 }
 
-class Listeners {
+export class Listeners {
   constructor() { this.map = {}; }
   add(type, fn) { (this.map[type] ??= []).push(fn); }
   remove(type, fn) { this.map[type] = (this.map[type] ?? []).filter((f) => f !== fn); }
