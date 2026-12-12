@@ -132,11 +132,14 @@ const FAILED_LABELS = ['B 失敗', 'G pr', 'バラ 中断', 'direct-run'];
 
 // ---------- URL ----------
 
-test('/ を ?run= なしで開くと、/api/tasks を取ってタスクの一覧を描く（/api/state は取らず、run の詳細は描かない）', async (t) => {
+test('/ を ?run= なしで開くと、/api/tasks を取ってタスクの一覧を描く（/api/state は run のプルダウンのために開いたときに 1回だけ取り、2秒ごとには取らない。run の詳細は描かない）', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   assert.ok(page.fetched.some((u) => u.startsWith('/api/tasks')), '/api/tasks を取っていない: ' + page.fetched.join(' '));
-  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), []);
+  await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のプルダウンの表示');
+  const tasksCount = page.fetched.filter((u) => u.startsWith('/api/tasks')).length;
+  await tick(page, () => page.fetched.filter((u) => u.startsWith('/api/tasks')).length > tasksCount, '2秒ごとの取得');
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state']);
   assert.ok(tiles(page.app).length > 0);
   assert.equal(page.document.getElementById('tl'), null);
 });
@@ -174,10 +177,10 @@ test('ヘッダーのロゴのリンクは、title が「タスクの一覧に�
 
 // ---------- ヘッダー ----------
 
-test('一覧のヘッダーは、run のドロップダウンを出さず、絞り込み「すべて」「待機中」「実行中」「失敗」「完了」と、たたんだ分を含む件数、「最終更新」を出す', async (t) => {
+test('一覧のヘッダーは、run のドロップダウン、絞り込み「すべて」「待機中」「実行中」「失敗」「完了」と、たたんだ分を含む件数、「最終更新」を出す', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
-  assert.equal(isShown(page.document.getElementById('runsel')), false, 'run のドロップダウンが出ている');
+  await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
   assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
   // 完了の 4件のうち 1件は completed のゴールの中で、最初は出ていない
   assert.equal(tiles(page.app).length, 10);
@@ -190,6 +193,38 @@ test('run の詳細のヘッダーには絞り込みを出さず、run のドロ
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
   assert.deepEqual(FILTERS.filter((l) => filterButton(page, l)), []);
   assert.equal(isShown(page.document.getElementById('runsel')), true);
+});
+
+// run のプルダウンの選択肢（value と文字）。先頭は「run を選ぶ」
+const runOptionsOf = (page) => [...page.document.getElementById('runsel').innerHTML.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1].replace(/&amp;/g, '&'), m[2]]);
+
+test('一覧の run のドロップダウンは、先頭が「run を選ぶ」で、run の詳細と同じく新しい 20件を並べる。run を選ぶと、その run の詳細のページ（/?run=<runDir>）へ移る', async (t) => {
+  const { w, runs } = await standardWorld(t);
+  const page = await openList(w);
+  await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
+  const opts = runOptionsOf(page);
+  assert.deepEqual(opts[0], ['', 'run を選ぶ']);
+  assert.equal(opts.length, 1 + 8, opts.map(([, text]) => text).join(' / '));
+  // value は添字（runDir はパスなので、?demo=1 の画面に残さない）
+  const hits = opts.filter(([, text]) => text.includes('A 完了'));
+  assert.equal(hits.length, 1, opts.map(([, text]) => text).join(' / '));
+  page.ctx.selectRun(hits[0][0]);
+  assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(runs.aDone));
+});
+
+test('一覧の run のドロップダウンで「もっと見る」を選ぶと、/api/state?all=1 を 1回取って全件に差し替える（一覧のページのまま）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const all = Array.from({ length: 22 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-r${i + 1}`, { startTime: day(i + 1) }));
+  await w.start();
+  const page = await openList(w);
+  await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
+  assert.deepEqual(runOptionsOf(page).at(-1), ['__more__', '… もっと見る（残り 2 件）']);
+  page.ctx.selectRun('__more__');
+  await waitFor(() => runOptionsOf(page).length === 1 + all.length, '全件の表示');
+  assert.deepEqual(runOptionsOf(page).slice(1).map(([, text]) => text.match(/r\d+/)[0]).sort(), all.map((d) => path.basename(d).replace(/^.*-/, '')).sort());
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state?all=1']);
+  assert.equal(page.ctx.location.href, undefined);
 });
 
 test('絞り込みを選ぶと、その状態のタイルだけを出し、「すべて」で元に戻る', async (t) => {
@@ -317,36 +352,91 @@ test('マネージャーの枠とバラのタイルの両方があるときは�
   assert.deepEqual(shown(page.app, '.mgr'), []);
 });
 
+// 節の見出しのボタン（文字が text のもの）。見出しがボタンでなければ null
+const colButton = (page, text) => shown(page.app, 'h2 button').find((b) => textOf(b) === text) ?? null;
+const pressedOf = (page) => shown(page.app, 'h2 button').map((b) => [textOf(b), b.getAttribute('aria-pressed')]);
+
+test('節の見出しはボタンで、押すとその欄だけを出す。片方だけのときは隠した欄の見出しも並べ、押すとそちらに切り替わり、出している欄の見出しを押すと両方に戻る。2秒ごとの再描画でも消えない', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'), { objective: '目的' });
+  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
+  await w.start();
+  const page = await openList(w);
+  const KNOWN = ['ゴールの待機', 'バラの完了', 'new-loose'];
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
+  colButton(page, 'マネージャーのタスク').click();
+  await waitFor(() => shownLabels(page.app, KNOWN).join() === 'ゴールの待機', '「マネージャーのタスク」だけの表示');
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'true'], ['バラのタスク', 'false']]);
+  assert.equal(colButton(page, 'バラのタスク').getAttribute('class'), 'off');
+  assert.equal(page.app.querySelectorAll('.list.two').length, 0, '1カラムになっていない');
+  // 応答が変わって描き直されても、選んだ欄のまま
+  w.run(alpha, '20261211-000000-new-loose', { startTime: day(11) });
+  await tick(page, () => filterCount(page, 'すべて') === 3, '応答が変わった後の描き直し');
+  assert.deepEqual(shownLabels(page.app, KNOWN), ['ゴールの待機']);
+  // 隠した欄の見出しを押すと、そちらだけに切り替わる
+  colButton(page, 'バラのタスク').click();
+  await waitFor(() => shownLabels(page.app, KNOWN).join() === 'new-loose,バラの完了', '「バラのタスク」だけの表示');
+  assert.deepEqual(shown(page.app, '.mgr'), []);
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'true']]);
+  // 出している欄の見出しを押すと、両方に戻る
+  colButton(page, 'バラのタスク').click();
+  await waitFor(() => tiles(page.app).length === 3, '両方の表示');
+  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
+});
+
+test('絞り込みで片方の欄が 0件のときは、見出しをボタンにせず、見出しで選んだ欄にかかわらず、ある方の欄を出す', async (t) => {
+  const w = createWorld(t);
+  const alpha = w.repo('alpha');
+  w.goal(alpha, uuid('1'), { objective: '目的' });
+  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
+  await w.start();
+  const page = await openList(w);
+  colButton(page, 'バラのタスク').click();
+  await waitFor(() => shown(page.app, '.mgr').length === 0, '「バラのタスク」だけの表示');
+  filterButton(page, '待機中').click(); // 待機中はゴールの中だけ
+  await waitFor(() => tilesTitled(page.app, 'ゴールの待機').length === 1, '「待機中」の絞り込み');
+  assert.deepEqual(pressedOf(page), []);
+  assert.ok(has(page.app, 'マネージャーのタスク'));
+  // 両方の欄がある絞り込みに戻すと、選んだ欄（バラだけ）に戻る
+  filterButton(page, 'すべて').click();
+  await waitFor(() => shown(page.app, '.mgr').length === 0 && tilesTitled(page.app, 'バラの完了').length === 1, '「すべて」に戻した表示');
+});
+
 // ---------- たたみ方 ----------
 
-// ゴール 1つに、待機中 1・実行中 1・終わったタスク 5（開始が新しい順に F5 完了・F4 失敗・F3 完了・F2 完了・F1 完了）。F5 はやり直したタスクで、古い run（失敗）の開始は F4 より新しい
+// ゴール 1つに、待機中 1・実行中 1・終わったタスク 5（終わった時刻が新しい順に F1 完了・F5 完了・F4 失敗・F3 完了・F2 完了。F1 は開始が一番古い）。
+// F5 はやり直したタスクで、古い run（失敗）の開始・終わった時刻は F4 より新しい
 const FOLD_OBJ = 'たたむゴール';
-const FOLD_LABELS = ['F 待機', 'F 実行', 'F5 完了', 'F4 失敗', 'F3 完了', 'F2 完了', 'F1 完了'];
+const FOLD_LABELS = ['F 待機', 'F 実行', 'F1 完了', 'F5 完了', 'F4 失敗', 'F3 完了', 'F2 完了'];
 function foldWorld(t) {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const G = uuid('1');
   w.goal(repo, G, { objective: FOLD_OBJ });
-  w.startedTask(repo, { name: 'f1', summary: 'F1 完了', goal_id: G, runs: [{ slug: '20261206-000000-f1', startTime: day(6) }] });
-  w.startedTask(repo, { name: 'f2', summary: 'F2 完了', goal_id: G, runs: [{ slug: '20261207-000000-f2', startTime: day(7) }] });
-  w.startedTask(repo, { name: 'f3', summary: 'F3 完了', goal_id: G, runs: [{ slug: '20261208-000000-f3', startTime: day(8) }] });
-  w.startedTask(repo, { name: 'f4', summary: 'F4 失敗', goal_id: G, status: 'failed', runs: [{ slug: '20261209-000000-f4', status: 'failed', startTime: day(9) }] });
+  w.startedTask(repo, { name: 'f1', summary: 'F1 完了', goal_id: G, runs: [{ slug: '20261206-000000-f1', startTime: day(6), endTime: day(11, '03:00:00'), updatedAt: day(11, '03:00:00') }] });
+  w.startedTask(repo, { name: 'f2', summary: 'F2 完了', goal_id: G, runs: [{ slug: '20261207-000000-f2', startTime: day(7), endTime: day(8), updatedAt: day(8) }] });
+  w.startedTask(repo, { name: 'f3', summary: 'F3 完了', goal_id: G, runs: [{ slug: '20261208-000000-f3', startTime: day(8), endTime: day(9), updatedAt: day(9) }] });
+  w.startedTask(repo, { name: 'f4', summary: 'F4 失敗', goal_id: G, status: 'failed', runs: [{ slug: '20261209-000000-f4', status: 'failed', startTime: day(9), endTime: day(10, '08:00:00'), updatedAt: day(10, '08:00:00') }] });
   const [oldRun, newRun] = w.startedTask(repo, { name: 'f5', summary: 'F5 完了', goal_id: G, runs: [
-    { slug: '20261210-090000-f5', status: 'failed', startTime: day(10, '09:00:00') },
-    { slug: '20261210-100000-f5', startTime: day(10, '10:00:00') },
+    { slug: '20261210-090000-f5', status: 'failed', startTime: day(10, '09:00:00'), endTime: day(10, '09:30:00'), updatedAt: day(10, '09:30:00') },
+    { slug: '20261210-100000-f5', startTime: day(10, '10:00:00'), endTime: day(10, '10:30:00'), updatedAt: day(10, '10:30:00') },
   ] }).runDirs;
   w.pendingTask(repo, { name: 'f-waiting', summary: 'F 待機', goal_id: G });
   w.startedTask(repo, { name: 'f-running', summary: 'F 実行', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-110000-f-running', status: 'running', startTime: day(10, '11:00:00') }] });
   return { w, oldRun, newRun };
 }
 
-test('ゴールの枠は、待機中・実行中をすべて出し、終わったタスクは新しい 3件（失敗を完了より上）だけ出して、残りと古い run を「ほか N件を表示」にたたむ。押すと出る', async (t) => {
+test('ゴールの枠は、待機中・実行中をすべて出し、終わったタスクは終わった時刻が新しい 3件（失敗と完了を分けない）だけ出して、残りと古い run を「ほか N件を表示」にたたむ。押すと出る', async (t) => {
   const { w, oldRun, newRun } = foldWorld(t);
   await w.start();
   const page = await openList(w);
   const frame = () => goalFrame(page.app, FOLD_OBJ);
-  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 待機', 'F 実行', 'F4 失敗', 'F5 完了', 'F3 完了']);
-  // やり直したタスクのタイルは新しい run を開く。古い run のタイルは、開始が F4・F3 より新しくても最初は出ない
+  // F1 は開始が一番古いが、終わったのが一番新しいので先頭
+  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 待機', 'F 実行', 'F1 完了', 'F5 完了', 'F4 失敗']);
+  // やり直したタスクのタイルは新しい run を開く。古い run のタイルは、開始・終わった時刻が F4 より新しくても最初は出ない
   assert.equal(runOfTile(tileTitled(frame(), 'F5 完了')), newRun);
   assert.equal(tileOfRun(page.app, oldRun), null);
   // 古い run は「完了した数 / タスクの数」に数えない
@@ -354,8 +444,8 @@ test('ゴールの枠は、待機中・実行中をすべて出し、終わっ�
   press(frame(), 'ほか 3件を表示');
   await waitFor(() => tiles(frame()).length === 8, 'たたんだ分の表示');
   assert.ok(tileOfRun(frame(), oldRun), '古い run のタイルが出ていない');
+  assert.equal(tilesTitled(frame(), 'F3 完了').length, 1);
   assert.equal(tilesTitled(frame(), 'F2 完了').length, 1);
-  assert.equal(tilesTitled(frame(), 'F1 完了').length, 1);
 });
 
 test('バラのタスクは、待機中をすべて出し、終わったタスクは新しい 20件だけ出して、残りを「すべて表示（ほか N件）」にたたむ。押すと出る', async (t) => {

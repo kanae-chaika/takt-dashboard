@@ -1031,20 +1031,25 @@ function readWorkspaces() {
 // タイルの状態の分類。件数・並び順・画面の絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
 const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
 const GROUP_ORDER = ['pending', 'running', 'failed', 'completed'];
+// 並び順: 待機中（追加が新しい順）→ 実行中（開始が新しい順）→ 終わったもの（失敗・中断と完了を分けず、終わった時刻が新しい順。同じなら開始が新しい順）
+const tileRank = (x) => x.group === 'pending' ? 0 : x.group === 'running' ? 1 : 2;
 function byTileOrder(a, b) {
-  if (a.group !== b.group) return GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group);
-  return a.group === 'pending' ? timeOf(b.createdAt) - timeOf(a.createdAt) : timeOf(b.startTime) - timeOf(a.startTime);
+  if (tileRank(a) !== tileRank(b)) return tileRank(a) - tileRank(b);
+  if (a.group === 'pending') return timeOf(b.createdAt) - timeOf(a.createdAt);
+  return (tileRank(a) === 2 ? timeOf(b.endTime) - timeOf(a.endTime) : 0) || timeOf(b.startTime) - timeOf(a.startTime);
 }
 function runTile(r, { status, label, repo, isOldRun }) {
   return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, createdAt: null,
-    startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: stringOrNull(r.meta.currentStep) };
+    startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: stringOrNull(r.meta.currentStep),
+    // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
+    endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt) };
 }
 const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
 // run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
 function taskTile(t, label, repo) {
   const status = taskStatus(t);
   return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, createdAt: dateOrNull(t.created_at),
-    startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null };
+    startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
 }
 // タスクの新しい run。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無い
 function currentRunOf(t, worktreeRuns, repoRuns) {

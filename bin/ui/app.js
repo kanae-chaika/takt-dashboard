@@ -499,15 +499,23 @@ function selectRun(v){
   if (v === '__more__') {
     // 全件に切り替えたあと、閉じてしまったプルダウンを開き直す（showPicker はクリック直後の数秒だけ許される。非対応ブラウザでは何もしない）
     SHOW_ALL = true; lastRaw = null;
-    tick().then(() => { try { document.getElementById('runsel').showPicker(); } catch {} });
+    (isListPage ? loadListRuns() : tick()).then(() => { try { document.getElementById('runsel').showPicker(); } catch {} });
     return;
   }
+  // 一覧のページで選んだら、その run の詳細のページへ移る（タイルのリンクと同じ URL）
+  if (isListPage) { if (listRunDirs[v]) location.href = runHref(listRunDirs[v]) + (DEMO ? '&demo=1' : ''); return; }
   if (v) isRunMissing = false;
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
 function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
 function runLabel(r){ const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' ')); const info = [startAt(r.startTime), r.step].filter(Boolean).join(' '); return mark + (r.label || slugTitle(r.slug)) + (info ? '  (' + info + ')' : ''); }
+// run のプルダウンの選択肢。cur は選んでいる run の runDir。
+// 一覧は新しい 20件。残りがあるときは末尾に「もっと見る」を置き、選ぶと全件に切り替える
+function runOptions(st, cur){
+  const more = (!SHOW_ALL && st.runsTotal > (st.runs||[]).length) ? '<option value="__more__">… もっと見る（残り '+(st.runsTotal - st.runs.length)+' 件）</option>' : '';
+  return (st.runs||[]).map(r => '<option value="'+escA(r.runDir)+'"'+(r.runDir===cur?' selected':'')+'>'+esc(runLabel(r))+'</option>').join('') + more;
+}
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
 // lastRaw を捨てるのは、復旧後の応答が失敗前と同じでも描き直して、このエラー表示を消すため
 function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = '<span class="err">サーバーから取得できません</span>'; }
@@ -539,9 +547,7 @@ async function tick(){
   lastMeta = a ? a.meta : null;
   const sel = document.getElementById('runsel');
   const cur = a ? a.runDir : '';
-  // 一覧は新しい 20 件。残りがあるときは末尾に「もっと見る」を置き、選ぶと全件に切り替える
-  const more = (!SHOW_ALL && st.runsTotal > (st.runs||[]).length) ? '<option value="__more__">… もっと見る（残り '+(st.runsTotal - st.runs.length)+' 件）</option>' : '';
-  sel.innerHTML = (st.runs||[]).map(r => '<option value="'+escA(r.runDir)+'"'+(r.runDir===cur?' selected':'')+'>'+esc(runLabel(r))+'</option>').join('') + more;
+  sel.innerHTML = runOptions(st, cur);
   if (!selectedRun && cur) {
     selectedRun = cur; // 自動選択を固定（他の run が更新されても切り替わらない）
     if (isRunMissing) showRunUrl(cur); // / はタスクの一覧なので、代わりに出した run を URL にも書く（URL と表示を食い違わせない）
@@ -631,7 +637,8 @@ function restoreScroll(keep, winY){
 // / のページ。?run= があるときと <run_dir> 固定で起動したとき（data-fixed-run はサーバーが付ける）は run の詳細を開く。開いている間は変わらないので 1回だけ決める
 const isListPage = !selectedRun && !document.getElementById('app').hasAttribute('data-fixed-run');
 // 2秒ごとの再描画で #app は作り直されるので、絞り込みと開いた状態はここに持つ。枠の並びは入れ替わるので、位置ではなくキー（goalKey・mgrKey）で覚える
-let listData = null, listFilter = 'all', isLooseOpen = false;
+// listColumn は、見出しで選んだ欄（'mgr'・'loose'。'' は両方）
+let listData = null, listFilter = 'all', isLooseOpen = false, listColumn = '';
 const openGoals = new Set(), openMgrs = new Set();
 // 描いた枠のキー。属性には添字だけを書く（キーはリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
 let listKeys = { goal: [], mgr: [] };
@@ -665,9 +672,9 @@ function demoizeList(d){
   return d;
 }
 
-// たたんだ後に出すタイルと、たたんだ数（isClosable は、開いていて、閉じるとたたまれるタイルがあるか）。終わったものは新しい limit 件（並びはサーバーの順のまま＝失敗・中断が完了より上）。古い run は必ずたたむ
+// たたんだ後に出すタイルと、たたんだ数（isClosable は、開いていて、閉じるとたたまれるタイルがあるか）。終わったものは、終わった時刻（同じなら開始）が新しい limit 件（並びはサーバーの順のまま）。古い run は必ずたたむ
 function foldTiles(tiles, limit, isOpen){
-  const newest = new Set(tiles.filter((x) => !x.isOldRun && isDone(x)).sort((a, b) => (startMs(b.startTime) || 0) - (startMs(a.startTime) || 0)).slice(0, limit));
+  const newest = new Set(tiles.filter((x) => !x.isOldRun && isDone(x)).sort((a, b) => (startMs(b.endTime) || 0) - (startMs(a.endTime) || 0) || (startMs(b.startTime) || 0) - (startMs(a.startTime) || 0)).slice(0, limit));
   const out = tiles.filter((x) => !x.isOldRun && (!isDone(x) || newest.has(x)));
   const hidden = tiles.length - out.length;
   return isOpen ? { tiles, hidden: 0, isClosable: hidden > 0 } : { tiles: out, hidden, isClosable: false };
@@ -682,7 +689,12 @@ function listView(d, isFolded = false){
     if (!goals.length) continue;
     mgrs.push({ m, goals: goals.filter(({ g }) => g.status !== 'completed'), done: goals.filter(({ g }) => g.status === 'completed'), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
   }
-  return { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
+  const view = { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
+  // 見出しで片方の欄を選んでいるときは、もう片方を空にする（1カラムになる）。絞り込みで片方が 0件のときは、選んだ欄にかかわらず、ある方を出す（何も出ない画面にしないため）
+  view.hasBoth = mgrs.length > 0 && hasLoose(view);
+  if (view.hasBoth && listColumn === 'mgr') view.loose = { tiles: [], hidden: 0, isClosable: false };
+  if (view.hasBoth && listColumn === 'loose') view.mgrs = [];
+  return view;
 }
 
 // カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
@@ -771,9 +783,19 @@ function mgrHtml(v, cols){
   return '<div class="mgr" style="width:' + (spanW(n, SZ.goal) + SZ.mgrPad) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(v.goals)
     + (v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="' + v.isDoneOpen + '">終了したゴール ' + v.done.length + '件</button>' : '') + (v.isDoneOpen ? grid(v.done) : '') + '</div>';
 }
+// 節の見出し。両方の欄があるときは、押すとその欄だけを出すボタンにする（もう一度押すと両方に戻る）。
+// 片方だけを出しているときは、隠した欄の見出しもタブのように並べ、押すとそちらに切り替える（両方に戻さずに行き来できるように）
+const COLUMNS = [['mgr', ICON_MGRS, 'マネージャーのタスク'], ['loose', ICON_LOOSE, 'バラのタスク']];
+function columnHeading(view, col){
+  const own = COLUMNS.find(([c]) => c === col);
+  if (!view.hasBoth) return '<h2 class="lh">' + own[1] + own[2] + '</h2>';
+  const button = ([c, icon, text]) => '<button type="button" data-col="' + c + '" aria-pressed="' + (listColumn === c) + '"' + (listColumn && listColumn !== c ? ' class="off"' : '')
+    + ' title="' + (listColumn === c ? '両方の欄を表示' : 'この欄だけを表示') + '">' + icon + text + '</button>';
+  return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') : button(own)) + '</h2>';
+}
 function listHtml(view, layout){
-  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '><h2 class="lh">' + ICON_MGRS + 'マネージャーのタスク</h2><div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
-  const right = hasLoose(view) ? '<div class="lcol"><h2 class="lh">' + ICON_LOOSE + 'バラのタスク</h2><div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
+  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
+  const right = hasLoose(view) ? '<div class="lcol">' + columnHeading(view, 'loose') + '<div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
     + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.isClosable ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
   if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
   return '<div class="list' + (layout.isTwo ? ' two' : '') + '">' + left + right + '</div>';
@@ -798,6 +820,7 @@ function packFrames(view, folded, cols){
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 function listFocusKey(el){
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
+  if (el.dataset.col) return 'col ' + el.dataset.col;
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
@@ -836,18 +859,40 @@ async function tickTasks(){
   listData = DEMO ? demoizeList(parsed) : parsed;
   renderList();
 }
+// 一覧のページの run のプルダウン。run の一覧は、ページを開いたとき（と「もっと見る」を選んだとき）に 1回だけ取る。
+// /api/state は最新の run の詳細まで読むので、2秒ごとの tickTasks では取らない。取れなかったとき・run が無いときはプルダウンを出さない。
+// 選択肢の value には添字だけを書き、runDir は listRunDirs に持つ（runDir はリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
+let listRunDirs = [];
+async function loadListRuns(){
+  const sel = document.getElementById('runsel');
+  let st;
+  try {
+    const res = await fetch('/api/state' + (SHOW_ALL ? '?all=1' : ''));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    st = await res.json();
+  } catch { return; }
+  if (DEMO) demoize(st);
+  listRunDirs = (st.runs || []).map((r) => r.runDir);
+  (st.runs || []).forEach((r, i) => { r.runDir = String(i); });
+  // 一覧のページで選んでいる run は無いので、先頭に選べない行を置く（run を先頭に置くと、その run を選んでも change が起きない）
+  sel.innerHTML = '<option value="" selected disabled>run を選ぶ</option>' + runOptions(st, '');
+  sel.hidden = !(st.runs || []).length;
+}
 function startListPage(){
   document.body.classList.add('list-page');
   document.getElementById('runsel').hidden = true;
+  loadListRuns();
   document.getElementById('filters').hidden = false;
   document.addEventListener('click', (e) => {
-    const b = e.target.closest && e.target.closest('button[data-filter], button[data-open]'); if (!b || !listData) return;
-    const { filter, open } = b.dataset, key = listKeys[open]?.[Number(b.dataset.i)];
+    const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;
+    const { filter, open, col } = b.dataset, key = listKeys[open]?.[Number(b.dataset.i)];
     // 「ほか N件を表示」「すべて表示（ほか N件）」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いた枠へ移す
     // 閉じたときは、長い並びが消えて画面の外に出ることがあるので、開くボタンへフォーカスを移して、見える位置まで戻す
     let focusTo, isClosing = false;
     const close = () => { isClosing = true; focusTo = 'open ' + open + ' ' + (key ?? ''); };
-    if (filter) {
+    // 見出しは、選んでいる欄を押すと両方に戻り、ほかの欄を押すとその欄だけにする。描き直した後も、押した見出しにフォーカスを残す
+    if (col) { listColumn = listColumn === col ? '' : col; focusTo = 'col ' + col; }
+    else if (filter) {
       // 開いたたたみは、別の絞り込みに移ったら閉じる（残すと、移った先でも全部開いて、カラムの幅まで変わるため）
       if (filter !== listFilter) { openGoals.clear(); openMgrs.clear(); isLooseOpen = false; }
       listFilter = filter;
