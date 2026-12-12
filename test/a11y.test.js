@@ -2233,6 +2233,29 @@ test('区切りの 1列の幅は、一番長い名前の文字数（全角は 2�
   assert.equal(await widthOf(''), '0');
 });
 
+test('「…」になりうる長い名前の区切りだけ Tab でフォーカスでき、再描画しても同じ区切りにフォーカスが残る', async () => {
+  const names = ['plan', 'follow-up-review', 'implement', 'remediation-loop'];
+  const steps = { ...RUNNING_AT_REVIEW, segments: names.map((name) => ({ name, state: 'done' })), stepName: 'plan', stepIndex: 1 };
+  const page = await pageWithSteps(steps);
+  const d = page.document;
+  const cells = () => d.querySelector('.bar').children;
+  assert.deepEqual(cells().map((c) => c.getAttribute('tabindex')), [null, '0', null, '0']);
+  const el = cells()[3];
+  el.focus();
+  assertSameElement(d.activeElement, el, 'フォーカスした（前提）');
+  await page.ctx.tick();
+  assert.equal(el.isConnected, false, '再描画で作り直されている（前提）');
+  assertSameElement(d.activeElement, cells()[3], '再描画後のフォーカス');
+});
+
+test('タスク欄は、再描画してもスクロール位置が残る', async () => {
+  const page = await pageWithSteps(RUNNING_AT_REVIEW);
+  const sec = () => page.document.getElementById('tasksec');
+  sec().scrollHeight = 900; sec().clientHeight = 300; sec().scrollTop = 120;
+  await page.ctx.tick();
+  assert.equal(sec().scrollTop, 120);
+});
+
 test('区切りは .bar の中に区切りの数だけ並び、状態ごとのクラスが付く。名前はその下に同じ順で並ぶ', async (t) => {
   const cases = {
     '進行中': [RUNNING_AT_REVIEW, ['done', 'pending', 'done', 'done', 'run']],

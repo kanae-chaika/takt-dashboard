@@ -368,7 +368,7 @@ async function openReport(rel, step = null){
 // #app の中でフォーカスできる要素（開く要素、上段の高さを変えるバー、タスク欄のリポジトリ・Issue・PR のリンク）の種類と、それを見分ける属性
 // 経路のカードは、開始行（data-si）があればそれで見分ける。開いている間に「レポートだけ」（has-r）から「判定あり」（has-j）に変わる
 // （並列の子は report フェーズの後に judge が終わる）ので、状態で変わる判定行やクラスでは同じカードを探し直せないため。開始行の無い失敗のカードだけ判定行で見分ける
-const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node', 'data-si'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id'], ['.row a', 'href']];
+const FOCUS_KINDS = [['button.rep', 'data-rel'], ['button.judge', 'data-ji'], ['button.judge', 'data-ei'], ['.node', 'data-si'], ['.node.has-j', 'data-ji'], ['#tlrz', 'id'], ['.row a', 'href'], ['.bar .step', 'data-step']];
 // data-ji / data-ei / data-si は TL の添字。再描画で前に行が入る（並列の子のフェーズ行は子の直後にまとめる等）と添字がずれるので、行そのものを表す値で見分ける
 function focusKey(el, attr){
   const v = el.getAttribute(attr); if (attr !== 'data-ji' && attr !== 'data-ei' && attr !== 'data-si') return v; // data-rel・id・href は値そのもので見分けられる
@@ -570,11 +570,12 @@ async function tick(){
   // 名前がまだ無い run（step_start も currentStep も無い）は「N回目」だけにする（区切りの「·」を先頭に出さない）
   const stepHead = esc(a.stepName) + (a.stepIndex ? '（' + a.stepIndex + ' / ' + segs.length + '）' : (a.stepName ? ' ' : ''));
   const stepVal = stepHead + (m.currentIteration != null ? (stepHead ? '· ' : '') + esc(m.currentIteration) + '回目' : '');
+  // SEG_NAME_MAX より長い名前は「…」になりうるので、Tab でフォーカスして全部の名前を出せるようにする（短い名前まで Tab の止まる所を増やさない）
   // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）
   const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => halfWidths(s.name))));
-  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
+  const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0" data-step="' + i + '"' : '') + '><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
   document.getElementById('app').innerHTML = `
-    <section class="c2 toprow" style="height:${TL_H}px">
+    <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>
       <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : m.runSlug.replace(/^\d{8}-\d{6}-/,''))}</div>
       <div class="row"><span class="k">リポジトリ</span><span>${extLink(st.repoUrl, st.repo)}</span></div>
