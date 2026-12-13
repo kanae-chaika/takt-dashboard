@@ -314,7 +314,7 @@ test('一覧の「直近の run」は、run があるときだけ出す。押す
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
 });
 
-test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す', async (t) => {
+test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す。押した後に選んだ run は、遅れて届いた応答で上書きしない', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const old = w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
@@ -337,6 +337,18 @@ test('run の詳細の「直近の run」は、押すと /api/state を取り直
   assert.ok(has(upd, '直近の run を取得できません') && has(upd, '最終更新'), textOf(upd));
   page.ctx.selectRun(old);
   await waitFor(() => !has(upd, '直近の run を取得できません') && has(upd, '最終更新'), 'ほかの run を選んだ後の表示');
+  // 押した後、応答が届く前にほかの run を選んだら、遅れて届いた応答では切り替えない
+  let release, held;
+  const gate = new Promise((r) => { release = r; });
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => { if (u !== '/api/state') return realFetch(u); page.fetched.push(u); return (held = gate.then(() => fetch(w.server.base + u))); };
+  latest.click();
+  page.ctx.selectRun(old);
+  release();
+  await held;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(page.urls.at(-1), '?run=' + encodeURIComponent(old));
+  page.ctx.fetch = realFetch;
 });
 
 test('<run_dir> を指定して起動したときは、「直近の run」を出さない', async (t) => {

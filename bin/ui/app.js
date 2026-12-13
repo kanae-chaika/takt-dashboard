@@ -551,6 +551,7 @@ function selectRun(v){
   }
   if (v) isRunMissing = false;
   latestRunError = ''; // 「直近の run」を開けなかった理由は、ほかの run を選んだら消す（もう関係が無いため）
+  latestRunSeq++; // 「直近の run」を押した後、応答が届く前に選んだ run を、遅れて届いた応答で上書きしない
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
@@ -771,7 +772,7 @@ function listView(d, isFolded = false){
 }
 
 // カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
-const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
+const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, mgrBorder: 1, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
 const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
 // マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか。「終了したゴール」を開いたときは、終わったゴールも同じ並びに続けるので、その数も足す（上限はカラムに入る数）。
 // カラムの幅はたたんだ状態（isDoneOpen が偽）から決めるので、開いても変わらない
@@ -779,7 +780,7 @@ const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length + (v.isDo
 // ゴールの枠 n 枚分のマネージャーの枠の幅。1枚分の枠を n 個並べたのと同じ幅にする（上下に並んだ枠の右端をそろえるため。1枚分より広げた分は、左右の余白に回す）
 const mgrWidth = (n) => spanW(n, SZ.goal + SZ.mgrPad);
 // mgrWidth にするための左右の余白（枠の線 1px の内側）
-const mgrPadX = (n) => (mgrWidth(n) - spanW(n, SZ.goal)) / 2 - 1;
+const mgrPadX = (n) => (mgrWidth(n) - spanW(n, SZ.goal)) / 2 - SZ.mgrBorder;
 // 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
 function rowsHeight(hs, cols){
   let h = 0;
