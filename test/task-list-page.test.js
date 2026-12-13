@@ -844,6 +844,13 @@ test('吹き出しの高さは、要素の上と下の空きの広いほうに�
   showAt(400, 460);
   assert.equal(props['--tip-lines'], '16');
   assert.equal(tip.style.top, (400 - 6 - 352) + 'px');
+  // 上下とも 1行も入らない（上の空き 40 - 14 = 26 < 16 + 21）ときは、空きの高さまで縮める（1行にすると要素を覆う）
+  page.ctx.innerHeight = 150;
+  showAt(40, 146);
+  assert.equal(Number(props['--tip-lines']) * 21 + 16, 26);
+  tip.offsetHeight = 26;
+  showAt(40, 146);
+  assert.equal(tip.style.top, '8px');
 });
 
 test('吹き出しは、中をスクロールできるときだけカーソルを受け止める。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
@@ -879,10 +886,25 @@ test('吹き出しは、中をスクロールできるときだけカーソル�
   await tick(page, () => tileOfRun(page.app, dragged), 'ドラッグ中の描き直し');
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(isTipShown(), true, 'ドラッグで外へ出たときに、描き直し・スクロールで消えた');
+  // 離した後も、吹き出しの文を選んだまま（コピーする前）なら、カーソルを動かしても、描き直し・スクロールでも消さない
+  let selected = 'ゴールの目的';
+  page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
   page.app.dispatchEvent(new FakeEvent('mouseup'));
+  over(page.app);
+  page.scroll();
+  const selectedRun = w.run(w.repo('alpha'), '20261210-000000-selected', { startTime: day(10) });
+  await tick(page, () => tileOfRun(page.app, selectedRun), '文を選んだままの描き直し');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(isTipShown(), true, '文を選んだままなのに消えた');
+  assert.equal(tipt.textContent, 'ゴールの目的');
+  // ほかを押して選択が外れたら閉じる
+  page.app.dispatchEvent(new FakeEvent('mousedown'));
+  selected = '';
+  page.app.dispatchEvent(new FakeEvent('mouseup'));
+  assert.equal(isTipShown(), false, '選択が外れても消えない');
   // 中でスクロールした後、カーソルを目的に戻したまま描き直されても、スクロールの位置は残す
-  tipt.scrollTop = 120;
   over(page.app.querySelector('.go'));
+  tipt.scrollTop = 120;
   page.document.elementFromPoint = () => page.app.querySelector('.go');
   const added = w.run(w.repo('alpha'), '20261211-000000-b', { startTime: day(11) });
   await tick(page, () => tileOfRun(page.app, added), '目的にカーソルがあるあいだの描き直し');

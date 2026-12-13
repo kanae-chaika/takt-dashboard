@@ -983,7 +983,14 @@ let tipFor = null; // いま吹き出しを出している要素
 // 要素から出たときに消すまでの待ち（ms）。要素と吹き出しの間の隙間（showTip の gap）をカーソルが渡るあいだに消さないため
 const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
-let isTipDragging = false; // 吹き出しの中でボタンを押したまま（文を選んでいる途中）。外までドラッグしても、描き直し・スクロールでも消さない（選んだ途中で消えるため）
+let isTipDragging = false; // 吹き出しの中でボタンを押したまま（文を選んでいる途中）
+// 吹き出しの文を選んでいる途中か、選んだ文が残っているあいだは、カーソルが外にあっても、描き直し・スクロールでも消さない（消すと選んだ文が消えて、コピーできないため）。
+// 閉じるのは、ほかを押して選択を外したときか Esc
+function isTipHeld(){
+  if (isTipDragging) return true;
+  const sel = window.getSelection?.();
+  return Boolean(tipFor && sel?.toString() && document.getElementById('tip').contains(sel.anchorNode));
+}
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8, t = tip.querySelector('.tipt');
   tipFor = el;
@@ -995,8 +1002,8 @@ function showTip(el){
   const below = H - r.bottom - gap - margin, above = r.top - gap - margin;
   // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。要素の下と上の空きの広いほうに入る行数まで。
   // 要素を覆うと、カーソルが吹き出しの中に入ったことになって、要素に戻れず吹き出しも消えないため。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
-  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
-  const fit = Math.max(1, Math.floor((Math.max(below, above) - 16) / 21));
+  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）。1行も入らないときは、空きの高さまで縮める（1行にすると要素を覆うため）
+  const lines = (Math.max(below, above) - 16) / 21, fit = lines >= 1 ? Math.floor(lines) : Math.max(0, lines);
   tip.style.setProperty?.('--tip-lines', String(el.matches('.go') ? Math.min(16, fit) : fit));
   tip.hidden = false;
   // 中をスクロールできる吹き出しだけ、カーソルを受け止める（data-scrollable）。収まる吹き出しは今までどおり下の要素へ通す（タイルの吹き出しが下のタイルの上を覆い、押せなくなるため）
@@ -1013,7 +1020,7 @@ const underCursor = () => document.elementFromPoint?.(tipAt.x, tipAt.y) ?? null;
 // スクロールした後に呼ぶ。吹き出しは画面に固定なので、カーソルの下の要素（スクロールで変わる）に出し直す。無ければ消す。
 // カーソルが吹き出しの中にあるときは、読んでいる途中なのでそのままにする
 function followTip(){
-  if (!tipFor || isTipDragging) return;
+  if (!tipFor || isTipHeld()) return;
   const under = underCursor();
   if (under?.closest('#tip')) return;
   const el = under?.closest('[data-tip]');
@@ -1022,7 +1029,7 @@ function followTip(){
 // 描き直した後に呼ぶ。出していた要素は作り直されているので、カーソルの下に同じ文言の要素があれば、そこに出し直す。なければ消す。
 // カーソルが吹き出しの中にあるとき（読んでいる途中）と、隙間を渡っている途中（消すのを待っている）は、そのままにする（スクロールした位置も変えない）
 function refreshTip(){
-  if (!tipFor || tipHideTimer || isTipDragging) return;
+  if (!tipFor || tipHideTimer || isTipHeld()) return;
   const under = underCursor();
   if (under?.closest('#tip')) return;
   const el = under?.closest('[data-tip]');
@@ -1043,10 +1050,11 @@ function startListPage(){
   // role="button" の <div> は Enter / Space で click にならないので自分で開く（Space の既定動作のスクロールは止める）
   document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.go[data-tip]')) { e.preventDefault(); openObjective(e.target); } });
   document.addEventListener('mousedown', (e) => { isTipDragging = Boolean(e.target.closest?.('#tip')); });
-  document.addEventListener('mouseup', () => { isTipDragging = false; });
+  // 離したら、カーソルの下の要素に合わせ直す（ほかを押して吹き出しの文の選択が外れたときに、吹き出しを閉じるため）
+  document.addEventListener('mouseup', () => { isTipDragging = false; followTip(); });
   document.addEventListener('mouseover', (e) => {
     tipAt.x = e.clientX; tipAt.y = e.clientY;
-    if (isTipDragging) return;
+    if (isTipHeld()) return;
     if (e.target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
     const el = e.target.closest?.('[data-tip]') ?? null;
     if (el) { cancelHideTip(); if (el !== tipFor) showTip(el); } else if (tipFor) hideTipSoon();
