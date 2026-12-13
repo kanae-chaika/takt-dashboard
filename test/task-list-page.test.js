@@ -190,7 +190,7 @@ test('一覧のヘッダーは、run のドロップダウン、絞り込み「�
   assert.ok(has(page.document.getElementById('upd'), /最終更新/), textOf(page.document.getElementById('upd')));
 });
 
-test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンも出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
+test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンと「直近の run」も出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
   const { w, runs } = await standardWorld(t);
   const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
@@ -198,8 +198,7 @@ test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数�
   assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
   assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
   assert.equal(isShown(page.document.getElementById('runsel')), true);
-  // 「直近の run」は一覧のページだけ（詳細ではプルダウンの先頭から選べる）
-  assert.equal(isShown(page.document.getElementById('latest')), false);
+  assert.equal(isShown(page.document.getElementById('latest')), true);
   filterButton(page, '失敗').click();
   assert.equal(page.ctx.location.href, '/?filter=failed');
   filterButton(page, 'すべて').click();
@@ -313,6 +312,40 @@ test('一覧の「直近の run」は、run があるときだけ出す。押す
   await waitFor(() => page.ctx.location.href, '詳細のページへの移動');
   assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(newer));
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
+});
+
+test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const old = w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
+  await w.start();
+  const page = await openPage(w, '?run=' + encodeURIComponent(old));
+  const latest = page.document.getElementById('latest'), upd = page.document.getElementById('upd');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  // ページを開いた後に更新された run に切り替える
+  const newer = w.run(repo, '20261202-000000-new', { startTime: day(2), updatedAt: day(2, '00:10:00') });
+  latest.click();
+  await waitFor(() => page.urls.at(-1) === '?run=' + encodeURIComponent(newer), 'URL の書き換え');
+  assert.equal(page.ctx.location.href, undefined, 'ページは移らない');
+  await waitFor(() => page.fetched.includes('/api/state?run=' + encodeURIComponent(newer)), '切り替えた run の取得');
+  // 取れなければ理由を出し、2秒ごとの再描画でも消さない
+  page.failFetch = (u) => u === '/api/state';
+  latest.click();
+  await waitFor(() => has(upd, '直近の run を取得できません'), '取得の失敗の表示');
+  page.failFetch = () => false;
+  await Promise.all(page.intervals.map((fn) => fn()));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, '最終更新'), textOf(upd));
+  page.ctx.selectRun(old);
+  await waitFor(() => !has(upd, '直近の run を取得できません') && has(upd, '最終更新'), 'ほかの run を選んだ後の表示');
+});
+
+test('<run_dir> を指定して起動したときは、「直近の run」を出さない', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
+  await w.start([run]);
+  const page = await openPage(w);
+  await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
+  assert.equal(isShown(page.document.getElementById('latest')), false);
 });
 
 test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れないか、run が無くなっていれば、移らずに理由を出し、2秒ごとの再描画でも消さない', async (t) => {

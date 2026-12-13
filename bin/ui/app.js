@@ -550,6 +550,7 @@ function selectRun(v){
     return;
   }
   if (v) isRunMissing = false;
+  latestRunError = ''; // 「直近の run」を開けなかった理由は、ほかの run を選んだら消す（もう関係が無いため）
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
@@ -570,7 +571,7 @@ function runOptions(st, cur){
 }
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
 // lastRaw を捨てるのは、復旧後の応答が失敗前と同じでも描き直して、このエラー表示を消すため
-function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = '<span class="err">サーバーから取得できません</span>'; }
+function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = latestRunErrorHtml() + '<span class="err">サーバーから取得できません</span>'; }
 // 取得が 2 秒を超えると次の tick と重なる。後から始めた取得の結果（成功・失敗とも）を反映した後に届いた、先に始めた取得の結果は捨てる（同じ世代なので selGen では見分けられない）
 let tickSeq = 0, shownSeq = 0;
 const SEG_NAME_MAX = 12; // 「タスク」欄の step の名前を、省略せずに出す長さ（半角の文字数）
@@ -602,6 +603,8 @@ async function tick(){
   const sel = document.getElementById('runsel');
   const cur = a ? a.runDir : '';
   sel.innerHTML = runOptions(st, cur);
+  // 「直近の run」はヘッダーを一覧と同じ並びにするために詳細にも出す。<run_dir> で起動したときは run が 1つだけなので出さない
+  if (!isFixedRun) document.getElementById('latest').hidden = !(st.runs || []).length;
   if (!selectedRun && cur) {
     selectedRun = cur; // 自動選択を固定（他の run が更新されても切り替わらない）
     if (isRunMissing) showRunUrl(cur); // / はタスクの一覧なので、代わりに出した run を URL にも書く（URL と表示を食い違わせない）
@@ -614,7 +617,7 @@ async function tick(){
   // 同じ run の描き直しでは、測れない（カーソルの下・フォーカス中の）区切りに、描き直す前に測った結果を引き継ぐ
   const cutBefore = shownRun === cur ? new Set([...document.querySelectorAll('.bar .step[tabindex]')].map((el) => el.dataset.step)) : null;
   const fa = document.activeElement; const focusInApp = fa && document.getElementById('app').contains(fa) ? locate(fa) : null;
-  const notFoundMsg = isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '';
+  const notFoundMsg = (isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '') + latestRunErrorHtml();
   // run が無いときも #upd を書き直す（isRunMissing でなくても。取得失敗のエラー表示を残さないため）
   if (!a) { document.getElementById('upd').innerHTML = notFoundMsg; document.getElementById('app').innerHTML = '<section class="wide">takt の run が見つかりません</section>'; shownRun = ''; return; }
   const m = a.meta;
@@ -697,7 +700,8 @@ function restoreScroll(keep, winY){
 
 // ---------- タスクの一覧 ----------
 // / のページ。?run= があるときと <run_dir> 固定で起動したとき（data-fixed-run はサーバーが付ける）は run の詳細を開く。開いている間は変わらないので 1回だけ決める
-const isListPage = !selectedRun && !document.getElementById('app').hasAttribute('data-fixed-run');
+const isFixedRun = document.getElementById('app').hasAttribute('data-fixed-run');
+const isListPage = !selectedRun && !isFixedRun;
 // 2秒ごとの再描画で #app は作り直されるので、絞り込みと開いた状態はここに持つ。枠の並びは入れ替わるので、位置ではなくキー（goalKey・mgrKey）で覚える
 // listColumn は、見出しで選んだ欄（'mgr'・'loose'。'' は両方）
 let listData = null, listFilter = 'all', isLooseOpen = false, listColumn = '';
@@ -987,10 +991,12 @@ async function loadListRuns(){
   sel.hidden = !(st.runs || []).length;
   document.getElementById('latest').hidden = sel.hidden;
 }
-// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）の詳細のページへ移る。
-// 一覧のページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
-// 開けなかった理由は、押し直すまで #upd に出し続ける（一覧の 2秒ごとの処理は /api/tasks を取れれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
+// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）を開く。
+// 一覧のページではその run の詳細のページへ移り、詳細のページではプルダウンで選んだときと同じくその場で切り替える。
+// ページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
+// 開けなかった理由は、押し直すまで #upd に出し続ける（2秒ごとの処理は取得できれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
 let latestRunError = '';
+const latestRunErrorHtml = () => latestRunError ? '<span class="err">' + esc(latestRunError) + '</span> ' : '';
 // 一覧のページの #upd は、「直近の run」を開けなかった理由・一覧の取得の失敗・最後に一覧を取れた時刻から、どの処理でもこの関数で描く
 // （一覧の 2秒ごとの処理と「直近の run」の応答は、どちらが後に届くか決まらないので、後から描いたほうが先に出したエラーを消さないように）
 let isListFetchFailed = false, listFetchedAt = 0;
@@ -1013,8 +1019,13 @@ async function openLatestRun(){
   if (seq !== latestRunSeq) return;
   // ボタンはページを開いたときの run の一覧で出しているので、その後に run が消されていると、run が無い応答が返る
   if (!err && !st.active) err = '直近の run が見つかりません';
-  if (err) { latestRunError = err; renderListUpd(); return; }
-  location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
+  if (err) {
+    latestRunError = err;
+    if (isListPage) renderListUpd(); else { lastRaw = null; tick(); } // 詳細のページの #upd は tick が描く
+    return;
+  }
+  if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
+  else selectRun(st.active.runDir);
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
 const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
@@ -1118,7 +1129,6 @@ function startListPage(){
   if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
   document.getElementById('runsel').hidden = true;
   loadListRuns();
-  document.getElementById('latest').addEventListener('click', openLatestRun);
   document.getElementById('filters').hidden = false;
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;
@@ -1167,6 +1177,7 @@ function startDetailFilters(){
   load();
 }
 if (isListPage) startListPage();
-else if (!document.getElementById('app').hasAttribute('data-fixed-run')) startDetailFilters();
+else if (!isFixedRun) startDetailFilters();
+if (!isFixedRun) document.getElementById('latest').addEventListener('click', openLatestRun);
 const poll = isListPage ? tickTasks : tick;
 poll(); setInterval(poll, 2000);
