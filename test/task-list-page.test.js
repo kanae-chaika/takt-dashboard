@@ -799,6 +799,19 @@ test('「終了したゴール」を開くと、終わったゴールは終わ�
   assert.equal(column(), before);
 });
 
+test('マネージャーが 1つだけなら、n 枚分の枠を広げず、ゴールの枠 n 枚と app.css の余白の幅にする（そろえる相手がいないため）。バラのタスクが無ければ、幅 1280px でゴールの枠が 5枚並ぶ', async (t) => {
+  const w = createWorld(t);
+  const m1 = w.repo('m1');
+  for (const n of ['1', '2', '3', '4', '5']) w.goal(m1, uuid(n), { objective: 'm1 の進行中 ' + n, createdAt: day(Number(n)) });
+  await w.start();
+  const page = await openList(w);
+  page.ctx.innerWidth = 1280;
+  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す
+  const style = mgrFrame(page.app, 'm1').getAttribute('style');
+  assert.equal(Number(/width:(\d+)px/.exec(style)[1]), 222 * 5 + 12 * 4 + 22);
+  assert.deepEqual(/padding-left:(\d+)px;padding-right:(\d+)px/.exec(style).slice(1).map(Number), [10, 10]);
+});
+
 test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('m1');
@@ -1442,7 +1455,8 @@ const layoutView = (perMgr, loose, hidden = 0, doneBy = []) => {
   const goals = (n) => Array.from({ length: n }, () => ({ g: {}, tiles: Array(4).fill({}), hidden: 0 }));
   return { mgrs: perMgr.map((n, i) => ({ m: {}, goals: goals(n), done: goals(doneBy[i] ?? 0), isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
 };
-const mgrsW = (n) => n * (222 + 22) + (n - 1) * 12, tilesW = (n) => n * 200 + (n - 1) * 12;
+// mgrsW はマネージャーが 2つ以上のときの n 枚分の枠の幅、aloneW は 1つだけのときの幅
+const mgrsW = (n) => n * (222 + 22) + (n - 1) * 12, aloneW = (n) => n * 222 + (n - 1) * 12 + 22, tilesW = (n) => n * 200 + (n - 1) * 12;
 const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値は、deepEqual の prototype の比較で別物になるため
 
 test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
@@ -1452,9 +1466,12 @@ test('横に 5枚入る幅では、左右の高さがなるべくそろうよう
   assert.deepEqual(split([2], 8), { left: 2, right: 3 });
   assert.deepEqual(split([4, 1], 8), { left: 4, right: 1 });
   assert.deepEqual(split([1], 30), { left: 1, right: 4 });
-  // 5枚の幅: 余白 64 + (ゴールの枠 222 + マネージャーの枠の線と余白 22)×5 + 隙間 12×4
-  assert.deepEqual(plain(listLayout(64 + mgrsW(5), layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
-  assert.deepEqual(plain(listLayout(64 + mgrsW(5) - 1, layoutView([5], 0))), { isTwo: false, left: 4, right: 0 });
+  // 5枚の幅（マネージャーが 2つ以上）: 余白 64 + (ゴールの枠 222 + マネージャーの枠の線と余白 22)×5 + 隙間 12×4
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5), layoutView([5, 1], 0))), { isTwo: false, left: 5, right: 0 });
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5) - 1, layoutView([5, 1], 0))), { isTwo: false, left: 4, right: 0 });
+  // マネージャーが 1つだけなら: 余白 64 + ゴールの枠 222×5 + 隙間 12×4 + 枠の線と余白 22
+  assert.deepEqual(plain(listLayout(64 + aloneW(5), layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
+  assert.deepEqual(plain(listLayout(64 + aloneW(5) - 1, layoutView([5], 0))), { isTwo: false, left: 4, right: 0 });
   assert.deepEqual(plain(listLayout(64 + 1000 + 48, layoutView([], 8))), { isTwo: false, left: 0, right: 5 });
 });
 
@@ -1506,7 +1523,8 @@ test('どの幅でも左右の枚数は画面に収まり、横に 2枚しか入
   const { listLayout } = (await openList(w)).ctx;
   for (let width = 320; width <= 2600; width += 20) for (const [perMgr, loose] of [[[2], 8], [[4, 1], 8], [[1, 1, 1], 30], [[1], 1]]) {
     const { isTwo, left, right } = listLayout(width, layoutView(perMgr, loose));
-    const used = isTwo ? mgrsW(left) + 49 + tilesW(right) : Math.max(mgrsW(left), tilesW(right));
+    const mw = perMgr.length === 1 ? aloneW : mgrsW;
+    const used = isTwo ? mw(left) + 49 + tilesW(right) : Math.max(mw(left), tilesW(right));
     assert.ok(used + 48 <= width, `幅 ${width} に ${used + 48} がはみ出す（左 ${left}・右 ${right}）`);
     if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= Math.max(perMgr.length, perMgr.reduce((a, b) => a + b)), JSON.stringify({ width, left, right }));
   }

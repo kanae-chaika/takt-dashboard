@@ -777,10 +777,11 @@ const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
 // マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか。「終了したゴール」を開いたときは、終わったゴールも同じ並びに続けるので、その数も足す（上限はカラムに入る数）。
 // カラムの幅はたたんだ状態（isDoneOpen が偽）から決めるので、開いても変わらない
 const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length + (v.isDoneOpen ? v.done.length : 0)));
-// ゴールの枠 n 枚分のマネージャーの枠の幅。1枚分の枠を n 個並べたのと同じ幅にする（上下に並んだ枠の右端をそろえるため。1枚分より広げた分は、左右の余白に回す）
-const mgrWidth = (n) => spanW(n, SZ.goal + SZ.mgrPad);
-// mgrWidth にするための左右の余白（枠の線 1px の内側）
-const mgrPadX = (n) => (mgrWidth(n) - spanW(n, SZ.goal)) / 2 - SZ.mgrBorder;
+// ゴールの枠 n 枚分のマネージャーの枠の幅。1枚分の枠を n 個並べたのと同じ幅にする（上下に並んだ枠の右端をそろえるため。1枚分より広げた分は、左右の余白に回す）。
+// マネージャーが 1つだけ（isAlone）なら、そろえる相手がいないので広げない（広げると、1枚増えるごとに余白の分だけ中に入るゴールの枠が減るため）
+const mgrWidth = (n, isAlone) => isAlone ? spanW(n, SZ.goal) + SZ.mgrPad : spanW(n, SZ.goal + SZ.mgrPad);
+// mgrWidth にするための左右の余白（枠の線の内側）
+const mgrPadX = (n, isAlone) => (mgrWidth(n, isAlone) - spanW(n, SZ.goal)) / 2 - SZ.mgrBorder;
 // 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
 function rowsHeight(hs, cols){
   let h = 0;
@@ -806,7 +807,8 @@ function mgrHeight(v, cols){
   return SZ.mgrHead + SZ.mgrPadH + goalsHeight(v.goals, n) + (v.done.length ? SZ.doneRow : 0);
 }
 function mgrsHeight(mgrs, cols){
-  return packBoxes(mgrs.map((v) => ({ w: mgrWidth(mgrCols(v, cols)), h: mgrHeight(v, cols) })), mgrWidth(cols)).height;
+  const isAlone = mgrs.length === 1;
+  return packBoxes(mgrs.map((v) => ({ w: mgrWidth(mgrCols(v, cols), isAlone), h: mgrHeight(v, cols) })), mgrWidth(cols, isAlone)).height;
 }
 const looseHeight = (loose, cols) => rowsHeight(loose.tiles.map(() => SZ.tileH), cols) + (loose.hidden ? SZ.goalMore : 0);
 // 左（マネージャー）に割り当てる枚数の上限。マネージャーの枠の数と、ゴールの枠の数（終わったゴールも数える）の大きいほう
@@ -832,10 +834,11 @@ const hasLoose = (view) => view.loose.tiles.length + view.loose.hidden > 0;
 function listLayout(width, view){
   const room = width - SZ.scrollbar - SZ.colPad;
   const fit = (widthOf) => { let n = 1; while (n < 100 && widthOf(n + 1) <= room) n++; return n; };
-  const mgrFit = fit(mgrWidth), looseFit = fit((n) => spanW(n, SZ.tile));
+  const isAlone = view.mgrs.length === 1;
+  const mgrFit = fit((n) => mgrWidth(n, isAlone)), looseFit = fit((n) => spanW(n, SZ.tile));
   if (!view.mgrs.length) return { isTwo: false, left: 0, right: looseFit };
   if (!hasLoose(view)) return { isTwo: false, left: mgrFit, right: 0 };
-  const rightOf = (left) => { const rest = room - mgrWidth(left) - SZ.colPad - SZ.divider; let n = 0; while (spanW(n + 1, SZ.tile) <= rest) n++; return n; };
+  const rightOf = (left) => { const rest = room - mgrWidth(left, isAlone) - SZ.colPad - SZ.divider; let n = 0; while (spanW(n + 1, SZ.tile) <= rest) n++; return n; };
   return rightOf(1) < 2 ? { isTwo: false, left: mgrFit, right: looseFit } : { isTwo: true, ...splitColumns(view, rightOf) };
 }
 
@@ -864,14 +867,14 @@ function goalHtml({ g, tiles, hidden, isClosable }){
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
-function mgrHtml(v, cols){
+function mgrHtml(v, cols, isAlone){
   const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
   const counts = Object.entries({ ...GOAL_STATUS, aborted: GOAL_EXEC.aborted }).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
   const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
   // 「終了したゴール」を開いたら、終わったゴールを終わっていないゴールの後ろに続けて 1つの並びにする。
   // ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
   const isDoneShown = v.isDoneOpen && v.done.length > 0;
-  return '<div class="mgr" style="width:' + mgrWidth(n) + 'px;padding-left:' + mgrPadX(n) + 'px;padding-right:' + mgrPadX(n) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
+  return '<div class="mgr" style="width:' + mgrWidth(n, isAlone) + 'px;padding-left:' + mgrPadX(n, isAlone) + 'px;padding-right:' + mgrPadX(n, isAlone) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
     + (isDoneShown ? '<button type="button" class="more" data-open="mgr" data-i="' + i + '">閉じる</button>'
       : v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="false">終了したゴール ' + v.done.length + '件</button>' : '') + '</div>';
 }
@@ -888,7 +891,7 @@ function columnHeading(view, col){
   return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') + all : button(own)) + '</h2>';
 }
 function listHtml(view, layout){
-  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrWidth(layout.left) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
+  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrWidth(layout.left, view.mgrs.length === 1) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left, view.mgrs.length === 1)).join('') + '</div></div>' : '';
   const right = hasLoose(view) ? '<div class="lcol">' + columnHeading(view, 'loose') + '<div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
     + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.isClosable ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
   if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
