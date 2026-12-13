@@ -891,6 +891,7 @@ test('吹き出しは、中をスクロールできるときだけカーソル�
   page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
   page.app.dispatchEvent(new FakeEvent('mouseup'));
   over(page.app);
+  page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
   page.scroll();
   const selectedRun = w.run(w.repo('alpha'), '20261210-000000-selected', { startTime: day(10) });
   await tick(page, () => tileOfRun(page.app, selectedRun), '文を選んだままの描き直し');

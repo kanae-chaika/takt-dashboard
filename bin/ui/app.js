@@ -1063,7 +1063,7 @@ function startListPage(){
   });
   // 同じ要素の中で動いても mouseover は起きないので、スクロールの後に探し直す位置は mousemove で取っておく
   document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
-  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) hideTip(); }); // ページの外へ出た
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && !isTipHeld()) hideTip(); }); // ページの外へ出た（吹き出しの文を選んでいるあいだは、選択を残すために消さない）
   window.addEventListener('scroll', followTip, { passive: true });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTip(); }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
   // 吹き出しの余白（文の外）でホイールを回しても、後ろのページを動かさない（文の中は .tipt の overscroll-behavior で止める）。
