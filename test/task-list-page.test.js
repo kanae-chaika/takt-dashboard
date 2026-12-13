@@ -34,7 +34,7 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -844,13 +844,13 @@ test('吹き出しの高さは、要素の上と下の空きの広いほうに�
   showAt(400, 460);
   assert.equal(props['--tip-lines'], '16');
   assert.equal(tip.style.top, (400 - 6 - 352) + 'px');
-  // 上下とも 1行も入らない（上の空き 40 - 14 = 26 < 16 + 21）ときは、空きの高さまで縮める（1行にすると要素を覆う）
+  // 上下とも 1行も入らない（上の空き 40 - 14 = 26 < 16 + 21）ときは出さない（要素を覆う）。上下の padding も入らない空きでも同じ
   page.ctx.innerHeight = 150;
   showAt(40, 146);
-  assert.equal(Number(props['--tip-lines']) * 21 + 16, 26);
-  tip.offsetHeight = 26;
-  showAt(40, 146);
-  assert.equal(tip.style.top, '8px');
+  assert.equal(tip.hidden, true);
+  page.ctx.innerHeight = 130;
+  showAt(20, 126);
+  assert.equal(tip.hidden, true);
 });
 
 test('吹き出しは、中をスクロールできるときだけカーソルを受け止める。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {

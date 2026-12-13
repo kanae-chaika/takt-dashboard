@@ -993,17 +993,19 @@ function isTipHeld(){
 }
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8, t = tip.querySelector('.tipt');
+  const r = el.getBoundingClientRect(), H = window.innerHeight || 0;
+  const below = H - r.bottom - gap - margin, above = r.top - gap - margin;
+  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。要素の下と上の空きの広いほうに入る行数まで。
+  // 要素を覆うと、カーソルが吹き出しの中に入ったことになって、要素に戻れず吹き出しも消えないため。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
+  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
+  const fit = Math.floor((Math.max(below, above) - 16) / 21);
+  // 1行も入らないときは出さない（縮めても上下の padding の分は要素を覆い、1行に満たない高さでは読めないため）
+  if (fit < 1) { hideTip(); return; }
   tipFor = el;
   // 同じ文のまま出し直すとき（描き直し・スクロールの後）は、中でスクロールした位置を残す。別の文に替えるときは先頭に戻す
   if (t.textContent !== el.dataset.tip) { t.textContent = el.dataset.tip; t.scrollTop = 0; }
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
-  const r = el.getBoundingClientRect(), H = window.innerHeight || 0;
-  const below = H - r.bottom - gap - margin, above = r.top - gap - margin;
-  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。要素の下と上の空きの広いほうに入る行数まで。
-  // 要素を覆うと、カーソルが吹き出しの中に入ったことになって、要素に戻れず吹き出しも消えないため。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
-  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）。1行も入らないときは、空きの高さまで縮める（1行にすると要素を覆うため）
-  const lines = (Math.max(below, above) - 16) / 21, fit = lines >= 1 ? Math.floor(lines) : Math.max(0, lines);
   tip.style.setProperty?.('--tip-lines', String(el.matches('.go') ? Math.min(16, fit) : fit));
   tip.hidden = false;
   // 中をスクロールできる吹き出しだけ、カーソルを受け止める（data-scrollable）。収まる吹き出しは今までどおり下の要素へ通す（タイルの吹き出しが下のタイルの上を覆い、押せなくなるため）
