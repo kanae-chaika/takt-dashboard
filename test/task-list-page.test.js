@@ -314,7 +314,7 @@ test('一覧の「直近の run」は、run があるときだけ出す。押す
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
 });
 
-test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す。押した後に選んだ run は、遅れて届いた応答で上書きしない', async (t) => {
+test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す。押した後に選んだ run は、遅れて届いた応答で上書きしない。取れなかった理由は、表示中の run の取り直しを待たずに出す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const old = w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
@@ -348,6 +348,10 @@ test('run の詳細の「直近の run」は、押すと /api/state を取り直
   await held;
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(page.urls.at(-1), '?run=' + encodeURIComponent(old));
+  // 取れなかった理由は、表示中の run の取り直し（応答が遅いもの）を待たずに出す
+  page.ctx.fetch = (u) => u === '/api/state' ? Promise.reject(new Error('取得の失敗（テスト）')) : u.startsWith('/api/state?') ? new Promise(() => {}) : realFetch(u);
+  latest.click();
+  await waitFor(() => has(upd, '直近の run を取得できません') && has(upd, '最終更新'), '取得の失敗の即時の表示');
   page.ctx.fetch = realFetch;
 });
 

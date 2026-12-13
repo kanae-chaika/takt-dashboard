@@ -572,7 +572,11 @@ function runOptions(st, cur){
 }
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
 // lastRaw を捨てるのは、復旧後の応答が失敗前と同じでも描き直して、このエラー表示を消すため
-function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = latestRunErrorHtml() + '<span class="err">サーバーから取得できません</span>'; }
+function showStateError(){ lastRaw = null; showDetailUpd('<span class="err">サーバーから取得できません</span>'); }
+// 詳細のページの #upd。「直近の run」を開けなかった理由は、ほかの表示（rest）の前に出す。
+// rest を覚えておき、「直近の run」が失敗したときに次の取得を待たずに描き直す（応答の遅い取得を待つと、そのあいだ理由が出ないため）
+let detailUpdRest = '';
+function showDetailUpd(rest = detailUpdRest){ detailUpdRest = rest; document.getElementById('upd').innerHTML = latestRunErrorHtml() + rest; }
 // 取得が 2 秒を超えると次の tick と重なる。後から始めた取得の結果（成功・失敗とも）を反映した後に届いた、先に始めた取得の結果は捨てる（同じ世代なので selGen では見分けられない）
 let tickSeq = 0, shownSeq = 0;
 const SEG_NAME_MAX = 12; // 「タスク」欄の step の名前を、省略せずに出す長さ（半角の文字数）
@@ -618,12 +622,12 @@ async function tick(){
   // 同じ run の描き直しでは、測れない（カーソルの下・フォーカス中の）区切りに、描き直す前に測った結果を引き継ぐ
   const cutBefore = shownRun === cur ? new Set([...document.querySelectorAll('.bar .step[tabindex]')].map((el) => el.dataset.step)) : null;
   const fa = document.activeElement; const focusInApp = fa && document.getElementById('app').contains(fa) ? locate(fa) : null;
-  const notFoundMsg = (isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '') + latestRunErrorHtml();
+  const notFoundMsg = isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '';
   // run が無いときも #upd を書き直す（isRunMissing でなくても。取得失敗のエラー表示を残さないため）
-  if (!a) { document.getElementById('upd').innerHTML = notFoundMsg; document.getElementById('app').innerHTML = '<section class="wide">takt の run が見つかりません</section>'; shownRun = ''; return; }
+  if (!a) { showDetailUpd(notFoundMsg); document.getElementById('app').innerHTML = '<section class="wide">takt の run が見つかりません</section>'; shownRun = ''; return; }
   const m = a.meta;
   MAX = a.maxSteps ?? null;
-  document.getElementById('upd').innerHTML = notFoundMsg + esc('最終更新 ' + jst(m.updatedAt));
+  showDetailUpd(notFoundMsg + esc('最終更新 ' + jst(m.updatedAt)));
   const end = m.status==='running' ? Date.now() : new Date(m.updatedAt).getTime();
   const stack = (m.resume_point?.stack ?? []).map((s,i,arr) => (i===arr.length-1 ? '<b>'+esc(s.workflow)+' › '+esc(s.step)+'</b>' : esc(s.workflow)+' › '+esc(s.step))).join(' &nbsp;→&nbsp; ');
   const tl = st.timeline;
@@ -1025,7 +1029,7 @@ async function openLatestRun(){
   if (!err && !st.active) err = '直近の run が見つかりません';
   if (err) {
     latestRunError = err;
-    if (isListPage) renderListUpd(); else { lastRaw = null; tick(); } // 詳細のページの #upd は tick が描く
+    if (isListPage) renderListUpd(); else showDetailUpd();
     return;
   }
   if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
