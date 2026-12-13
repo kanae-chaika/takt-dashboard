@@ -1,0 +1,11 @@
+{
+  "task": "Issue #42: 一覧を CSV で書き出せるようにする",
+  "workflow": "feature",
+  "status": "completed",
+  "currentStep": "supervise",
+  "currentIteration": 7,
+  "iterations": 7,
+  "startTime": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:46:15.000Z",
+  "endTime": "2026-01-01T00:46:15.000Z"
+}

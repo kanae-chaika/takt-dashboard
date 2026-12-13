@@ -1,0 +1,11 @@
+{
+  "task": "Issue #43: 絞り込みの条件を URL に保存する",
+  "workflow": "feature",
+  "status": "completed",
+  "currentStep": "supervise",
+  "currentIteration": 5,
+  "iterations": 5,
+  "startTime": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:32:56.000Z",
+  "endTime": "2026-01-01T00:32:56.000Z"
+}

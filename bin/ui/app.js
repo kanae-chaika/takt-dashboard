@@ -550,6 +550,8 @@ function selectRun(v){
     return;
   }
   if (v) isRunMissing = false;
+  latestRunError = ''; showDetailUpd(); // 「直近の run」を開けなかった理由は、ほかの run を選んだら、その run の取得を待たずに消す（もう関係が無いため）
+  latestRunSeq++; // 「直近の run」を押した後、応答が届く前に選んだ run を、遅れて届いた応答で上書きしない
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
@@ -570,7 +572,11 @@ function runOptions(st, cur){
 }
 // 状態を取得できなかったことを #upd に出す。#app は消さず、最後に表示できていた画面を残す。
 // lastRaw を捨てるのは、復旧後の応答が失敗前と同じでも描き直して、このエラー表示を消すため
-function showStateError(){ lastRaw = null; document.getElementById('upd').innerHTML = '<span class="err">サーバーから取得できません</span>'; }
+function showStateError(){ lastRaw = null; showDetailUpd('<span class="err">サーバーから取得できません</span>'); }
+// 詳細のページの #upd。「直近の run」を開けなかった理由は、ほかの表示（rest）の前に出す。
+// rest を覚えておき、「直近の run」が失敗したときに次の取得を待たずに描き直す（応答の遅い取得を待つと、そのあいだ理由が出ないため）
+let detailUpdRest = '';
+function showDetailUpd(rest = detailUpdRest){ detailUpdRest = rest; document.getElementById('upd').innerHTML = latestRunErrorHtml() + rest; }
 // 取得が 2 秒を超えると次の tick と重なる。後から始めた取得の結果（成功・失敗とも）を反映した後に届いた、先に始めた取得の結果は捨てる（同じ世代なので selGen では見分けられない）
 let tickSeq = 0, shownSeq = 0;
 const SEG_NAME_MAX = 12; // 「タスク」欄の step の名前を、省略せずに出す長さ（半角の文字数）
@@ -602,6 +608,8 @@ async function tick(){
   const sel = document.getElementById('runsel');
   const cur = a ? a.runDir : '';
   sel.innerHTML = runOptions(st, cur);
+  // 「直近の run」はヘッダーを一覧と同じ並びにするために詳細にも出す。<run_dir> で起動したときは run が 1つだけなので出さない
+  if (!isFixedRun) document.getElementById('latest').hidden = !(st.runs || []).length;
   if (!selectedRun && cur) {
     selectedRun = cur; // 自動選択を固定（他の run が更新されても切り替わらない）
     if (isRunMissing) showRunUrl(cur); // / はタスクの一覧なので、代わりに出した run を URL にも書く（URL と表示を食い違わせない）
@@ -616,10 +624,10 @@ async function tick(){
   const fa = document.activeElement; const focusInApp = fa && document.getElementById('app').contains(fa) ? locate(fa) : null;
   const notFoundMsg = isRunMissing ? '<span class="err">指定した run が見つかりません</span> ' : '';
   // run が無いときも #upd を書き直す（isRunMissing でなくても。取得失敗のエラー表示を残さないため）
-  if (!a) { document.getElementById('upd').innerHTML = notFoundMsg; document.getElementById('app').innerHTML = '<section class="wide">takt の run が見つかりません</section>'; shownRun = ''; return; }
+  if (!a) { showDetailUpd(notFoundMsg); document.getElementById('app').innerHTML = '<section class="wide">takt の run が見つかりません</section>'; shownRun = ''; return; }
   const m = a.meta;
   MAX = a.maxSteps ?? null;
-  document.getElementById('upd').innerHTML = notFoundMsg + esc('最終更新 ' + jst(m.updatedAt));
+  showDetailUpd(notFoundMsg + esc('最終更新 ' + jst(m.updatedAt)));
   const end = m.status==='running' ? Date.now() : new Date(m.updatedAt).getTime();
   const stack = (m.resume_point?.stack ?? []).map((s,i,arr) => (i===arr.length-1 ? '<b>'+esc(s.workflow)+' › '+esc(s.step)+'</b>' : esc(s.workflow)+' › '+esc(s.step))).join(' &nbsp;→&nbsp; ');
   const tl = st.timeline;
@@ -697,7 +705,8 @@ function restoreScroll(keep, winY){
 
 // ---------- タスクの一覧 ----------
 // / のページ。?run= があるときと <run_dir> 固定で起動したとき（data-fixed-run はサーバーが付ける）は run の詳細を開く。開いている間は変わらないので 1回だけ決める
-const isListPage = !selectedRun && !document.getElementById('app').hasAttribute('data-fixed-run');
+const isFixedRun = document.getElementById('app').hasAttribute('data-fixed-run');
+const isListPage = !selectedRun && !isFixedRun;
 // 2秒ごとの再描画で #app は作り直されるので、絞り込みと開いた状態はここに持つ。枠の並びは入れ替わるので、位置ではなくキー（goalKey・mgrKey）で覚える
 // listColumn は、見出しで選んだ欄（'mgr'・'loose'。'' は両方）
 let listData = null, listFilter = 'all', isLooseOpen = false, listColumn = '';
@@ -767,12 +776,16 @@ function listView(d, isFolded = false){
 }
 
 // カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
-const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
+const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, mgrBorder: 1, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
 const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
 // マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか。「終了したゴール」を開いたときは、終わったゴールも同じ並びに続けるので、その数も足す（上限はカラムに入る数）。
 // カラムの幅はたたんだ状態（isDoneOpen が偽）から決めるので、開いても変わらない
 const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length + (v.isDoneOpen ? v.done.length : 0)));
-const mgrsWidth = (cols, mgrCount) => spanW(cols, SZ.goal) + SZ.mgrPad * Math.min(cols, mgrCount); // マネージャーの枠の線と余白は枚数に入れず、そのぶん広げる
+// ゴールの枠 n 枚分のマネージャーの枠の幅。1枚分の枠を n 個並べたのと同じ幅にする（上下に並んだ枠の右端をそろえるため。1枚分より広げた分は、左右の余白に回す）。
+// マネージャーが 1つだけ（isAlone）なら、そろえる相手がいないので広げない（広げると、1枚増えるごとに余白の分だけ中に入るゴールの枠が減るため）
+const mgrWidth = (n, isAlone) => isAlone ? spanW(n, SZ.goal) + SZ.mgrPad : spanW(n, SZ.goal + SZ.mgrPad);
+// mgrWidth にするための左右の余白（枠の線の内側）
+const mgrPadX = (n, isAlone) => (mgrWidth(n, isAlone) - spanW(n, SZ.goal)) / 2 - SZ.mgrBorder;
 // 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
 function rowsHeight(hs, cols){
   let h = 0;
@@ -798,30 +811,39 @@ function mgrHeight(v, cols){
   return SZ.mgrHead + SZ.mgrPadH + goalsHeight(v.goals, n) + (v.done.length ? SZ.doneRow : 0);
 }
 function mgrsHeight(mgrs, cols){
-  return packBoxes(mgrs.map((v) => ({ w: spanW(mgrCols(v, cols), SZ.goal) + SZ.mgrPad, h: mgrHeight(v, cols) })), mgrsWidth(cols, mgrs.length)).height;
+  const isAlone = mgrs.length === 1;
+  return packBoxes(mgrs.map((v) => ({ w: mgrWidth(mgrCols(v, cols), isAlone), h: mgrHeight(v, cols) })), mgrWidth(cols, isAlone)).height;
 }
 const looseHeight = (loose, cols) => rowsHeight(loose.tiles.map(() => SZ.tileH), cols) + (loose.hidden ? SZ.goalMore : 0);
-// 左（マネージャー）と右（バラ）に分ける枚数。許される分け方のうち、高さの差が一番小さいもの
-const maxLeft = (view) => Math.max(1, view.mgrs.reduce((n, v) => n + v.goals.length, 0));
-function splitColumns(count, view){
-  let best = 1, bestDiff = Infinity;
-  for (let left = 1; left <= Math.min(count - 1, maxLeft(view)); left++) {
-    const diff = Math.abs(mgrsHeight(view.mgrs, left) - looseHeight(view.loose, count - left));
-    if (diff < bestDiff) { best = left; bestDiff = diff; }
+// 左（マネージャー）に割り当てる枚数の上限。マネージャーの枠の数と、ゴールの枠の数（終わったゴールも数える）の大きいほう
+// （終わっていないゴールだけで数えると、ゴールが全部終わったマネージャーが多いときに 1列に縦に積まれ、右ばかり広くなるため）
+function maxLeft(view){ return Math.max(view.mgrs.length, view.mgrs.reduce((n, v) => n + v.goals.length + v.done.length, 0)); }
+// 左（マネージャー）と右（バラ）に分ける枚数。rightOf(left) は、左に left 枚を割り当てたときに右に入る枚数。
+// 左右の高さの差が一番小さい分け方にする。ただし、左を広げてもマネージャーの欄が低くならない分け方は選ばない（枠が横に並びきっていて、広げた分が空くだけのため）
+function splitColumns(view, rightOf){
+  let best = null, prevHeight = Infinity;
+  for (let left = 1; left <= maxLeft(view); left++) {
+    const right = rightOf(left);
+    if (right < 1) break;
+    const height = mgrsHeight(view.mgrs, left);
+    if (height >= prevHeight) continue;
+    prevHeight = height;
+    const diff = Math.abs(height - looseHeight(view.loose, right));
+    if (!best || diff < best.diff) best = { left, right, diff };
   }
-  return { left: best, right: count - best };
+  return { left: best.left, right: best.right };
 }
 const hasLoose = (view) => view.loose.tiles.length + view.loose.hidden > 0;
 // 画面の幅から、左右の枚数を決める。isTwo は 2カラムかどうか（片方が 0件・横に 2枚しか入らないときは 1カラム）
 function listLayout(width, view){
   const room = width - SZ.scrollbar - SZ.colPad;
   const fit = (widthOf) => { let n = 1; while (n < 100 && widthOf(n + 1) <= room) n++; return n; };
-  const mgrFit = fit((n) => mgrsWidth(n, view.mgrs.length)), looseFit = fit((n) => spanW(n, SZ.tile));
+  const isAlone = view.mgrs.length === 1;
+  const mgrFit = fit((n) => mgrWidth(n, isAlone)), looseFit = fit((n) => spanW(n, SZ.tile));
   if (!view.mgrs.length) return { isTwo: false, left: 0, right: looseFit };
   if (!hasLoose(view)) return { isTwo: false, left: mgrFit, right: 0 };
-  // ゴールの枠はタイルより広いので、左に一番多く割り当てても入る枚数にする
-  const both = fit((n) => { const left = Math.min(n - 1, maxLeft(view)); return mgrsWidth(left, view.mgrs.length) + SZ.colPad + SZ.divider + spanW(n - left, SZ.tile); });
-  return both <= 2 ? { isTwo: false, left: mgrFit, right: looseFit } : { isTwo: true, ...splitColumns(both, view) };
+  const rightOf = (left) => { const rest = room - mgrWidth(left, isAlone) - SZ.colPad - SZ.divider; let n = 0; while (spanW(n + 1, SZ.tile) <= rest) n++; return n; };
+  return rightOf(1) < 2 ? { isTwo: false, left: mgrFit, right: looseFit } : { isTwo: true, ...splitColumns(view, rightOf) };
 }
 
 const runHref = (runDir) => '/?run=' + encodeURIComponent(runDir);
@@ -849,14 +871,14 @@ function goalHtml({ g, tiles, hidden, isClosable }){
     + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
 }
-function mgrHtml(v, cols){
+function mgrHtml(v, cols, isAlone){
   const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
   const counts = Object.entries({ ...GOAL_STATUS, aborted: GOAL_EXEC.aborted }).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
   const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
   // 「終了したゴール」を開いたら、終わったゴールを終わっていないゴールの後ろに続けて 1つの並びにする。
   // ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
   const isDoneShown = v.isDoneOpen && v.done.length > 0;
-  return '<div class="mgr" style="width:' + (spanW(n, SZ.goal) + SZ.mgrPad) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
+  return '<div class="mgr" style="width:' + mgrWidth(n, isAlone) + 'px;padding-left:' + mgrPadX(n, isAlone) + 'px;padding-right:' + mgrPadX(n, isAlone) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
     + (isDoneShown ? '<button type="button" class="more" data-open="mgr" data-i="' + i + '">閉じる</button>'
       : v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="false">終了したゴール ' + v.done.length + '件</button>' : '') + '</div>';
 }
@@ -873,7 +895,7 @@ function columnHeading(view, col){
   return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') + all : button(own)) + '</h2>';
 }
 function listHtml(view, layout){
-  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrsWidth(layout.left, view.mgrs.length) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left)).join('') + '</div></div>' : '';
+  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrWidth(layout.left, view.mgrs.length === 1) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left, view.mgrs.length === 1)).join('') + '</div></div>' : '';
   const right = hasLoose(view) ? '<div class="lcol">' + columnHeading(view, 'loose') + '<div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
     + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.isClosable ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
   if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
@@ -977,10 +999,12 @@ async function loadListRuns(){
   sel.hidden = !(st.runs || []).length;
   document.getElementById('latest').hidden = sel.hidden;
 }
-// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）の詳細のページへ移る。
-// 一覧のページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
-// 開けなかった理由は、押し直すまで #upd に出し続ける（一覧の 2秒ごとの処理は /api/tasks を取れれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
+// 「直近の run」: /api/state が ?run= なしで返す run（実行中の run があればそれ、無ければ最後に更新された run）を開く。
+// 一覧のページではその run の詳細のページへ移り、詳細のページではプルダウンで選んだときと同じくその場で切り替える。
+// ページは開いたままにされることが多いので、プルダウンを取ったときの run ではなく、押したときに取り直す（後から始まった run を開けるように）
+// 開けなかった理由は、押し直すまで #upd に出し続ける（2秒ごとの処理は取得できれば #upd を書き直すので、1回書くだけでは 2秒以内に消える）
 let latestRunError = '';
+const latestRunErrorHtml = () => latestRunError ? '<span class="err">' + esc(latestRunError) + '</span> ' : '';
 // 一覧のページの #upd は、「直近の run」を開けなかった理由・一覧の取得の失敗・最後に一覧を取れた時刻から、どの処理でもこの関数で描く
 // （一覧の 2秒ごとの処理と「直近の run」の応答は、どちらが後に届くか決まらないので、後から描いたほうが先に出したエラーを消さないように）
 let isListFetchFailed = false, listFetchedAt = 0;
@@ -993,7 +1017,8 @@ function renderListUpd(){
 let latestRunSeq = 0;
 async function openLatestRun(){
   const seq = ++latestRunSeq;
-  latestRunError = '';
+  // 押し直したら、前に押した分の理由は応答を待たずに消す（応答が遅いあいだ、古い理由が残らないように）
+  if (latestRunError) { latestRunError = ''; if (isListPage) renderListUpd(); else showDetailUpd(); }
   let st, err = '';
   try {
     const res = await fetch('/api/state');
@@ -1003,8 +1028,13 @@ async function openLatestRun(){
   if (seq !== latestRunSeq) return;
   // ボタンはページを開いたときの run の一覧で出しているので、その後に run が消されていると、run が無い応答が返る
   if (!err && !st.active) err = '直近の run が見つかりません';
-  if (err) { latestRunError = err; renderListUpd(); return; }
-  location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
+  if (err) {
+    latestRunError = err;
+    if (isListPage) renderListUpd(); else showDetailUpd();
+    return;
+  }
+  if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
+  else selectRun(st.active.runDir);
 }
 // 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
 const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
@@ -1108,7 +1138,6 @@ function startListPage(){
   if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
   document.getElementById('runsel').hidden = true;
   loadListRuns();
-  document.getElementById('latest').addEventListener('click', openLatestRun);
   document.getElementById('filters').hidden = false;
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;
@@ -1157,6 +1186,7 @@ function startDetailFilters(){
   load();
 }
 if (isListPage) startListPage();
-else if (!document.getElementById('app').hasAttribute('data-fixed-run')) startDetailFilters();
+else if (!isFixedRun) startDetailFilters();
+if (!isFixedRun) document.getElementById('latest').addEventListener('click', openLatestRun);
 const poll = isListPage ? tickTasks : tick;
 poll(); setInterval(poll, 2000);

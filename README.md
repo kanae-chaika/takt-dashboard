@@ -6,6 +6,8 @@ A local web dashboard for watching [TAKT](https://github.com/nrslib/takt) runs i
 It has no dependencies (Node.js standard library only).
 This is an unofficial tool and is not affiliated with the TAKT project.
 
+![Demo: open a run from the task list, then view the judge and the report](docs/demo.gif)
+
 ![Task list: the manager's tasks on the left, loose tasks on the right](docs/screenshot-task-list.png)
 
 ![A completed run: plan → write_tests → implement → parallel reviews → arbitration → final-gate](docs/screenshot-completed.png)
@@ -39,7 +41,7 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
   - Hover over a goal's objective or a tile's title to see the full text in a tooltip. The tooltip is at most as tall as the free space above or below the text (16 lines for a goal's objective); for longer text, move the pointer into the tooltip and scroll inside it. You can then also select and copy the text in the tooltip; while text in it is selected, the tooltip stays until you click elsewhere or press Esc. Press Esc to close the tooltip. Click a goal's objective (or press Enter on it) to read the full text in a dialog.
   - Pick a run from the run drop-down in the header to open its details (the same drop-down as in the run's details). The list of runs is read when the page opens; reload the page to see runs that started after that.
   - Each entry in the drop-down shows the title (long titles are cut at 30 characters) and the start time.
-  - Click "直近の run" (latest run), to the right of the drop-down, to open the details of the running run, or of the most recently updated run if none is running. It looks again when clicked, so it also opens runs that started after the page was opened. It is not shown when there are no runs.
+  - Click "直近の run" (latest run), to the right of the drop-down, to open the details of the running run, or of the most recently updated run if none is running. It looks again when clicked, so it also opens runs that started after the page was opened. It is not shown when there are no runs. It is also shown in the header of the run details, where clicking it switches to that run in place (it is not shown when started with `<run_dir>`).
   - When started with `<run_dir>`, the dashboard opens that run's details instead of the list. Clicking the logo then opens the same run's details, not the list.
 - **Timeline**: step starts and ends in time order. A parallel step is shown as a tree with one branch per child, listing the end times of execute / report / judge.
 - **Judge results**: the judge result of each step and child (`approved` / `needs_fix` / the name of the matched rule) is shown on its row. Click it to open the judge's reason (the `reason` of the structured output).

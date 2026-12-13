@@ -190,7 +190,7 @@ test('一覧のヘッダーは、run のドロップダウン、絞り込み「�
   assert.ok(has(page.document.getElementById('upd'), /最終更新/), textOf(page.document.getElementById('upd')));
 });
 
-test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンも出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
+test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンと「直近の run」も出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
   const { w, runs } = await standardWorld(t);
   const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
@@ -198,8 +198,7 @@ test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数�
   assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
   assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
   assert.equal(isShown(page.document.getElementById('runsel')), true);
-  // 「直近の run」は一覧のページだけ（詳細ではプルダウンの先頭から選べる）
-  assert.equal(isShown(page.document.getElementById('latest')), false);
+  assert.equal(isShown(page.document.getElementById('latest')), true);
   filterButton(page, '失敗').click();
   assert.equal(page.ctx.location.href, '/?filter=failed');
   filterButton(page, 'すべて').click();
@@ -313,6 +312,65 @@ test('一覧の「直近の run」は、run があるときだけ出す。押す
   await waitFor(() => page.ctx.location.href, '詳細のページへの移動');
   assert.equal(page.ctx.location.href, '/?run=' + encodeURIComponent(newer));
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state', '/api/state']);
+});
+
+test('run の詳細の「直近の run」は、押すと /api/state を取り直し、そのときの直近の run にその場で切り替えて URL にも書く。取れなければ理由を出し、2秒ごとの再描画でも消さず、ほかの run を選ぶと消す。押した後に選んだ run は、遅れて届いた応答で上書きしない。取れなかった理由は、表示中の run の取り直しを待たずに出し、ほかの run を選ぶか押し直したら、応答を待たずに消す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const old = w.run(repo, '20261201-000000-old', { startTime: day(1), updatedAt: day(1, '00:10:00') });
+  await w.start();
+  const page = await openPage(w, '?run=' + encodeURIComponent(old));
+  const latest = page.document.getElementById('latest'), upd = page.document.getElementById('upd');
+  await waitFor(() => isShown(latest), '「直近の run」の表示');
+  // ページを開いた後に更新された run に切り替える
+  const newer = w.run(repo, '20261202-000000-new', { startTime: day(2), updatedAt: day(2, '00:10:00') });
+  latest.click();
+  await waitFor(() => page.urls.at(-1) === '?run=' + encodeURIComponent(newer), 'URL の書き換え');
+  assert.equal(page.ctx.location.href, undefined, 'ページは移らない');
+  await waitFor(() => page.fetched.includes('/api/state?run=' + encodeURIComponent(newer)), '切り替えた run の取得');
+  // 取れなければ理由を出し、2秒ごとの再描画でも消さない
+  page.failFetch = (u) => u === '/api/state';
+  latest.click();
+  await waitFor(() => has(upd, '直近の run を取得できません'), '取得の失敗の表示');
+  page.failFetch = () => false;
+  await Promise.all(page.intervals.map((fn) => fn()));
+  assert.ok(has(upd, '直近の run を取得できません') && has(upd, '最終更新'), textOf(upd));
+  page.ctx.selectRun(old);
+  await waitFor(() => !has(upd, '直近の run を取得できません') && has(upd, '最終更新'), 'ほかの run を選んだ後の表示');
+  // 押した後、応答が届く前にほかの run を選んだら、遅れて届いた応答では切り替えない
+  let release, held;
+  const gate = new Promise((r) => { release = r; });
+  const realFetch = page.ctx.fetch;
+  page.ctx.fetch = (u) => { if (u !== '/api/state') return realFetch(u); page.fetched.push(u); return (held = gate.then(() => fetch(w.server.base + u))); };
+  latest.click();
+  page.ctx.selectRun(old);
+  release();
+  await held;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(page.urls.at(-1), '?run=' + encodeURIComponent(old));
+  // 取れなかった理由は、表示中の run の取り直し（応答が遅いもの）を待たずに出す
+  page.ctx.fetch = (u) => u === '/api/state' ? Promise.reject(new Error('取得の失敗（テスト）')) : u.startsWith('/api/state?') ? new Promise(() => {}) : realFetch(u);
+  latest.click();
+  await waitFor(() => has(upd, '直近の run を取得できません') && has(upd, '最終更新'), '取得の失敗の即時の表示');
+  // ほかの run を選んだら、その run の取得（応答が遅いもの）を待たずに理由を消す
+  page.ctx.selectRun(old);
+  assert.ok(!has(upd, '直近の run を取得できません') && has(upd, '最終更新'), textOf(upd));
+  // 押し直したら、前に押した分の理由は応答を待たずに消す
+  latest.click();
+  await waitFor(() => has(upd, '直近の run を取得できません'), '2回目の取得の失敗の表示');
+  page.ctx.fetch = (u) => u.startsWith('/api/state') ? new Promise(() => {}) : realFetch(u);
+  latest.click();
+  assert.ok(!has(upd, '直近の run を取得できません') && has(upd, '最終更新'), textOf(upd));
+  page.ctx.fetch = realFetch;
+});
+
+test('<run_dir> を指定して起動したときは、「直近の run」を出さない', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261201-000000-old', { startTime: day(1) });
+  await w.start([run]);
+  const page = await openPage(w);
+  await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
+  assert.equal(isShown(page.document.getElementById('latest')), false);
 });
 
 test('一覧の「直近の run」は、run が 1つも無いときは出さない。押したときに /api/state を取れないか、run が無くなっていれば、移らずに理由を出し、2秒ごとの再描画でも消さない', async (t) => {
@@ -742,12 +800,29 @@ test('「終了したゴール」を開くと、終わったゴールは終わ�
   filterButton(page, 'すべて').click(); // 幅を変えたので描き直す（左のカラムにゴールが 2枚以上入る）
   const widthOf = (name) => Number(/width:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style'))[1]);
   const column = () => page.app.querySelector('.lmgr').getAttribute('style');
-  const one = 222 + 22, three = 222 * 3 + 12 * 2 + 22, before = column();
+  // 3枚分の枠は、1枚分の枠を 3つ並べたのと同じ幅（上下に並んだ枠の右端がそろう）。広げた分は左右の余白に回し、中のゴールの枠の幅は変えない
+  const one = 222 + 22, three = one * 3 + 12 * 2, before = column();
   assert.deepEqual([widthOf('m1'), widthOf('m2')], [one, one]);
   press(mgrFrame(page.app, 'm1'), '終了したゴール 2件');
   press(mgrFrame(page.app, 'm2'), '終了したゴール 1件');
   assert.deepEqual([widthOf('m1'), widthOf('m2')], [three, one]); // m1 は進行中 1 + 完了 2、m2 は完了 1 だけ
+  const padOf = (name) => /padding-left:(\d+)px;padding-right:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style')).slice(1).map(Number);
+  assert.deepEqual(padOf('m1'), [(three - (222 * 3 + 12 * 2)) / 2 - 1, (three - (222 * 3 + 12 * 2)) / 2 - 1]);
+  assert.deepEqual(padOf('m2'), [10, 10]); // app.css の .mgr の余白のまま
   assert.equal(column(), before);
+});
+
+test('マネージャーが 1つだけなら、n 枚分の枠を広げず、ゴールの枠 n 枚と app.css の余白の幅にする（そろえる相手がいないため）。バラのタスクが無ければ、幅 1280px でゴールの枠が 5枚並ぶ', async (t) => {
+  const w = createWorld(t);
+  const m1 = w.repo('m1');
+  for (const n of ['1', '2', '3', '4', '5']) w.goal(m1, uuid(n), { objective: 'm1 の進行中 ' + n, createdAt: day(Number(n)) });
+  await w.start();
+  const page = await openList(w);
+  page.ctx.innerWidth = 1280;
+  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す
+  const style = mgrFrame(page.app, 'm1').getAttribute('style');
+  assert.equal(Number(/width:(\d+)px/.exec(style)[1]), 222 * 5 + 12 * 4 + 22);
+  assert.deepEqual(/padding-left:(\d+)px;padding-right:(\d+)px/.exec(style).slice(1).map(Number), [10, 10]);
 });
 
 test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
@@ -1388,22 +1463,28 @@ test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・
 
 // ---------- カラムの幅（レイアウトは計算しないので、枚数を決める関数を直接呼ぶ） ----------
 
-// perMgr はマネージャーごとのゴールの枠の数（1枠にタイル 4枚）、loose はバラのタイルの数
-const layoutView = (perMgr, loose, hidden = 0) => {
+// perMgr はマネージャーごとのゴールの枠の数（1枠にタイル 4枚）、loose はバラのタイルの数、doneBy はマネージャーごとの「終了したゴール」にたたんだ数
+const layoutView = (perMgr, loose, hidden = 0, doneBy = []) => {
   const goals = (n) => Array.from({ length: n }, () => ({ g: {}, tiles: Array(4).fill({}), hidden: 0 }));
-  return { mgrs: perMgr.map((n) => ({ m: {}, goals: goals(n), done: [], isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
+  return { mgrs: perMgr.map((n, i) => ({ m: {}, goals: goals(n), done: goals(doneBy[i] ?? 0), isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
 };
+// mgrsW はマネージャーが 2つ以上のときの n 枚分の枠の幅、aloneW は 1つだけのときの幅
+const mgrsW = (n) => n * (222 + 22) + (n - 1) * 12, aloneW = (n) => n * 222 + (n - 1) * 12 + 22, tilesW = (n) => n * 200 + (n - 1) * 12;
 const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値は、deepEqual の prototype の比較で別物になるため
 
-test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。左はゴールの枠の数を超えない。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
+test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
   const { w } = await standardWorld(t);
   const { splitColumns, listLayout } = (await openList(w)).ctx;
-  const split = (...a) => plain(splitColumns(5, layoutView(...a)));
+  const split = (...a) => plain(splitColumns(layoutView(...a), (left) => 5 - left));
   assert.deepEqual(split([2], 8), { left: 2, right: 3 });
   assert.deepEqual(split([4, 1], 8), { left: 4, right: 1 });
   assert.deepEqual(split([1], 30), { left: 1, right: 4 });
-  // 5枚の幅: 余白 64 + 222×5 + 隙間 12×4 + マネージャーの枠 22
-  assert.deepEqual(plain(listLayout(64 + 1110 + 48 + 22, layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
+  // 5枚の幅（マネージャーが 2つ以上）: 余白 64 + (ゴールの枠 222 + マネージャーの枠の線と余白 22)×5 + 隙間 12×4
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5), layoutView([5, 1], 0))), { isTwo: false, left: 5, right: 0 });
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5) - 1, layoutView([5, 1], 0))), { isTwo: false, left: 4, right: 0 });
+  // マネージャーが 1つだけなら: 余白 64 + ゴールの枠 222×5 + 隙間 12×4 + 枠の線と余白 22
+  assert.deepEqual(plain(listLayout(64 + aloneW(5), layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
+  assert.deepEqual(plain(listLayout(64 + aloneW(5) - 1, layoutView([5], 0))), { isTwo: false, left: 4, right: 0 });
   assert.deepEqual(plain(listLayout(64 + 1000 + 48, layoutView([], 8))), { isTwo: false, left: 0, right: 5 });
 });
 
@@ -1428,18 +1509,37 @@ test('枠は、上の空いている所へ詰めて並べる。左右の位置�
 test('たたんだタイルの数は、カラムの幅に影響しない', async (t) => {
   const { w } = await standardWorld(t);
   const { splitColumns } = (await openList(w)).ctx;
-  assert.deepEqual(plain(splitColumns(6, layoutView([3], 20, 500))), plain(splitColumns(6, layoutView([3], 20, 1))));
+  assert.deepEqual(plain(splitColumns(layoutView([3], 20, 500), (left) => 6 - left)), plain(splitColumns(layoutView([3], 20, 1), (left) => 6 - left)));
+});
+
+test('左の枚数の上限は、マネージャーの枠の数と、ゴールの枠の数（「終了したゴール」にたたんだものも数える）の大きいほう。ゴールが全部終わったマネージャーも、横に並べられる', async (t) => {
+  const { w } = await standardWorld(t);
+  const { maxLeft, listLayout } = (await openList(w)).ctx;
+  assert.equal(maxLeft(layoutView([0, 0, 0], 8)), 3);
+  assert.equal(maxLeft(layoutView([1, 0, 0], 8, 0, [0, 3, 1])), 5);
+  assert.equal(maxLeft(layoutView([4], 8)), 4);
+  // 進行中のゴールが 1つ（タイル 4枚）と、ゴールが全部終わったマネージャーが 2つ。広い幅では、マネージャーの枠を横に並べて左を広げる
+  assert.ok(listLayout(1728, layoutView([1, 0, 0], 20, 0, [3, 3, 1])).left >= 2);
+});
+
+test('左を広げてもマネージャーの欄が低くならない分け方は選ばない（枠が横に並びきっていて、広げた分が空くだけのため）', async (t) => {
+  const { w } = await standardWorld(t);
+  const { splitColumns, mgrsHeight } = (await openList(w)).ctx;
+  // マネージャーの枠が 2つ（どちらもゴール 1枚）。左は 2枚より広げても低くならないので、右が低くても 2枚で止める
+  const view = layoutView([1, 1], 2, 0, [5, 5]);
+  assert.equal(mgrsHeight(view.mgrs, 3), mgrsHeight(view.mgrs, 2));
+  assert.deepEqual(plain(splitColumns(view, (left) => 10 - left)), { left: 2, right: 8 });
 });
 
 test('どの幅でも左右の枚数は画面に収まり、横に 2枚しか入らない幅とスマホの幅では 1カラムになる', async (t) => {
   const { w } = await standardWorld(t);
   const { listLayout } = (await openList(w)).ctx;
-  const mgrsW = (n, mgrs) => n * 222 + (n - 1) * 12 + 22 * Math.min(n, mgrs), tilesW = (n) => n * 200 + (n - 1) * 12;
   for (let width = 320; width <= 2600; width += 20) for (const [perMgr, loose] of [[[2], 8], [[4, 1], 8], [[1, 1, 1], 30], [[1], 1]]) {
     const { isTwo, left, right } = listLayout(width, layoutView(perMgr, loose));
-    const used = isTwo ? mgrsW(left, perMgr.length) + 49 + tilesW(right) : Math.max(mgrsW(left, perMgr.length), tilesW(right));
+    const mw = perMgr.length === 1 ? aloneW : mgrsW;
+    const used = isTwo ? mw(left) + 49 + tilesW(right) : Math.max(mw(left), tilesW(right));
     assert.ok(used + 48 <= width, `幅 ${width} に ${used + 48} がはみ出す（左 ${left}・右 ${right}）`);
-    if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= perMgr.reduce((a, b) => a + b), JSON.stringify({ width, left, right }));
+    if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= Math.max(perMgr.length, perMgr.reduce((a, b) => a + b)), JSON.stringify({ width, left, right }));
   }
   assert.deepEqual(plain(listLayout(375, layoutView([2], 8))), { isTwo: false, left: 1, right: 1 });
   assert.equal(listLayout(700, layoutView([2], 8)).isTwo, false);

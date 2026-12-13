@@ -1,0 +1,161 @@
+{
+  "task": "Issue #42: 一覧を CSV で書き出せるようにする",
+  "responses": [
+    {
+      "persona": "planner",
+      "content": "要件を確認した。一覧画面に「CSV で書き出す」ボタンを足し、表示中の絞り込み条件のまま書き出す。"
+    },
+    {
+      "persona": "planner",
+      "content": "# 計画\n\n## 要件\n- 一覧画面に「CSV で書き出す」ボタンを置く\n- 表示中の絞り込み条件のまま書き出す\n\n## 変更するファイル\n- src/export/csv.ts（新規）\n- src/pages/list.vue\n\n## テスト\n- 列の順番・エスケープ・空の一覧"
+    },
+    {
+      "persona": "conductor",
+      "content": "要件が明確で、変更範囲も一覧画面と書き出し処理に限られる",
+      "structured_output": {
+        "step": 1,
+        "reason": "要件が明確で、変更範囲も一覧画面と書き出し処理に限られる"
+      }
+    },
+    {
+      "persona": "coder",
+      "content": "テストを書いた。列の順番・カンマと改行のエスケープ・空の一覧の 3件。"
+    },
+    {
+      "persona": "coder",
+      "content": "# テスト\n\n- tests/export/csv.test.ts を追加（3件）\n- 実装前なので 3件とも失敗することを確認"
+    },
+    {
+      "persona": "coder",
+      "content": "CSV の書き出しを実装した。テスト 3件が通る。"
+    },
+    {
+      "persona": "coder",
+      "content": "# 実装\n\n- src/export/csv.ts: 行を CSV に変換する toCsv を追加\n- src/pages/list.vue: 「CSV で書き出す」ボタンを追加\n- テスト: 3件とも成功"
+    },
+    {
+      "persona": "architecture-reviewer",
+      "content": "書き出し処理は画面から分かれていて、責務の分け方に問題はない。"
+    },
+    {
+      "persona": "architecture-reviewer",
+      "content": "# アーキテクチャレビュー\n\n## 結論\n承認\n\n- toCsv は画面に依存しない純粋な関数になっている"
+    },
+    {
+      "persona": "conductor",
+      "content": "書き出し処理が画面から分離されている",
+      "structured_output": {
+        "step": 1,
+        "reason": "書き出し処理が画面から分離されている"
+      }
+    },
+    {
+      "persona": "security-reviewer",
+      "content": "セルの先頭が = + - @ のとき、表計算ソフトで数式として実行される（CSV インジェクション）。",
+      "delay_ms": 1500
+    },
+    {
+      "persona": "security-reviewer",
+      "content": "# セキュリティレビュー\n\n## 結論\n要修正\n\n## 指摘\n- セルの先頭が `=` `+` `-` `@` のとき、数式として実行される（CSV インジェクション）\n  - 先頭に `'` を付けて文字列として扱わせる"
+    },
+    {
+      "persona": "conductor",
+      "content": "CSV インジェクションの対策が無い",
+      "structured_output": {
+        "step": 2,
+        "reason": "CSV インジェクションの対策が無い"
+      }
+    },
+    {
+      "persona": "testing-reviewer",
+      "content": "テストは要件の 3点を押さえている。",
+      "delay_ms": 3000
+    },
+    {
+      "persona": "testing-reviewer",
+      "content": "# テストレビュー\n\n## 結論\n承認\n\n- 列の順番・エスケープ・空の一覧を確認している"
+    },
+    {
+      "persona": "conductor",
+      "content": "要件の 3点をテストしている",
+      "structured_output": {
+        "step": 1,
+        "reason": "要件の 3点をテストしている"
+      }
+    },
+    {
+      "persona": "coder",
+      "content": "セルの先頭が = + - @ のときは先頭に ' を付けるようにした。テストを 1件足した。"
+    },
+    {
+      "persona": "coder",
+      "content": "# 修正\n\n- src/export/csv.ts: 数式として読まれる先頭文字のセルに `'` を付ける\n- tests/export/csv.test.ts: CSV インジェクションのテストを追加（計 4件。すべて成功）"
+    },
+    {
+      "persona": "architecture-reviewer",
+      "content": "修正は toCsv の中に収まっている。"
+    },
+    {
+      "persona": "architecture-reviewer",
+      "content": "# アーキテクチャレビュー\n\n## 結論\n承認"
+    },
+    {
+      "persona": "conductor",
+      "content": "修正は書き出し処理の中に収まっている",
+      "structured_output": {
+        "step": 1,
+        "reason": "修正は書き出し処理の中に収まっている"
+      }
+    },
+    {
+      "persona": "security-reviewer",
+      "content": "数式として読まれるセルに ' が付くことを確認した。",
+      "delay_ms": 1500
+    },
+    {
+      "persona": "security-reviewer",
+      "content": "# セキュリティレビュー\n\n## 結論\n承認\n\n- 前回の指摘（CSV インジェクション）は解消"
+    },
+    {
+      "persona": "conductor",
+      "content": "前回の指摘が解消された",
+      "structured_output": {
+        "step": 1,
+        "reason": "前回の指摘が解消された"
+      }
+    },
+    {
+      "persona": "testing-reviewer",
+      "content": "追加したテストで対策を確認できる。",
+      "delay_ms": 3000
+    },
+    {
+      "persona": "testing-reviewer",
+      "content": "# テストレビュー\n\n## 結論\n承認"
+    },
+    {
+      "persona": "conductor",
+      "content": "対策のテストが足された",
+      "structured_output": {
+        "step": 1,
+        "reason": "対策のテストが足された"
+      }
+    },
+    {
+      "persona": "supervisor",
+      "content": "要件をすべて満たしている。テスト 4件が通る。"
+    },
+    {
+      "persona": "supervisor",
+      "content": "# 最終確認: Issue #42 一覧を CSV で書き出せるようにする\n\n## 結果\n\n**APPROVE**: 要件をすべて満たし、レビューの指摘も解消済み。\n\n## 要件の確認\n\n| 要件 | 結果 | 根拠 |\n|---|---|---|\n| 一覧画面に「CSV で書き出す」ボタンを置く | ✅ | `src/pages/list.vue` |\n| 表示中の絞り込み条件のまま書き出す | ✅ | 画面の条件をそのまま `exportCsv(filters)` に渡している |\n| 列の順番を画面の並びとそろえる | ✅ | テスト「列の順番」 |\n| カンマ・改行・引用符をエスケープする | ✅ | テスト「エスケープ」 |\n| 数式として実行されない（CSV インジェクション対策） | ✅ | 2周目のセキュリティレビューで承認 |\n\n## レビューの経緯\n\n1. 1周目: セキュリティレビューが **要修正**\n   - セルの先頭が `=` `+` `-` `@` のとき、表計算ソフトで数式として実行される\n2. fix: 先頭に `'` を付けて、文字列として扱わせる\n3. 2周目: アーキテクチャ・セキュリティ・テストの 3つの観点すべてが承認\n\n## 変更したファイル\n\n| ファイル | 変更 |\n|---|---|\n| `src/export/csv.ts` | 新規。行を CSV に変換する `toCsv` |\n| `src/pages/list.vue` | 「CSV で書き出す」ボタンを追加 |\n| `tests/export/csv.test.ts` | 新規。テスト 4件 |\n\n## 主な実装\n\n```ts\nconst FORMULA_PREFIX = /^[=+\\-@]/;\n\nexport function toCsvCell(value: string): string {\n  const safe = FORMULA_PREFIX.test(value) ? `'${value}` : value;\n  return /[\",\\n]/.test(safe) ? `\"${safe.replace(/\"/g, '\"\"')}\"` : safe;\n}\n```\n\n## テスト\n\n- [x] 列の順番が画面の並びと同じ\n- [x] カンマ・改行・引用符をエスケープする\n- [x] 空の一覧はヘッダー行だけを書き出す\n- [x] 数式として読まれる先頭文字に `'` を付ける\n\n```\n✓ tests/export/csv.test.ts (4)\nTest Files  1 passed (1)\n     Tests  4 passed (4)\n```\n\n## 残した課題\n\n> 書き出す列を選べるようにするのは、Issue #44 で対応する（このゴールの次のタスクとして積んである）。"
+    },
+    {
+      "persona": "conductor",
+      "content": "要件をすべて満たし、テストも通っている",
+      "structured_output": {
+        "step": 1,
+        "reason": "要件をすべて満たし、テストも通っている"
+      }
+    }
+  ]
+}
