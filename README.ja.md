@@ -6,6 +6,8 @@
 依存ライブラリなし（Node.js 標準ライブラリのみ）で動きます。
 TAKT の公式ツールではなく、TAKT プロジェクトとは関係のない非公式のツールです。
 
+![デモ: タスクの一覧から run を開き、判定とレポートを見る](docs/demo.gif)
+
 ![タスクの一覧: 左にマネージャーのタスク、右にバラのタスク](docs/screenshot-task-list.png)
 
 ![完了した run: plan → write_tests → implement → 並列レビュー → 裁定 → final-gate](docs/screenshot-completed.png)

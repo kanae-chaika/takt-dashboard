@@ -12,7 +12,7 @@
 | `test/*.test.js` | `node:test` のテスト。`bin/takt-dashboard` を子プロセスで起動し、HTTP 応答と終了コードで確認する |
 | `scripts/demo.js` | デモ（`npm run demo`）。仮の名前のリポジトリ・ゴール・タスク・run を一時ディレクトリに作り、それを読むダッシュボードを起動する（既定のポートは 7350。`--port` で変える）。npm のパッケージには入らない |
 | `scripts/demo/` | デモの材料。ワークフロー（`feature.yaml`）・`runtime.yaml`・詳細を開く run のログ（`runs/`）と、そのログを takt の mock provider で作り直す `make-runs.js`（応答は `scenarios/`） |
-| `docs/` | README 用のスクリーンショットのみ |
+| `docs/` | README 用のスクリーンショットと動画（`demo.gif`）のみ |
 | `.coderabbit.yaml` | CodeRabbit の設定（日本語・assertive） |
 | `eslint.config.js` | ESLint の設定（検査のみ。サーバー・テスト・`scripts/` は Node.js の ESM、`bin/ui/app.js` はブラウザのグローバルな script として読む） |
 | `.github/workflows/ci.yml` | CI。push / PR ごとに `npm run lint` と `npm test` を ubuntu / windows / macos × Node 20 / 22 で回す |

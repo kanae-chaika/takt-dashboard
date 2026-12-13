@@ -6,6 +6,8 @@ A local web dashboard for watching [TAKT](https://github.com/nrslib/takt) runs i
 It has no dependencies (Node.js standard library only).
 This is an unofficial tool and is not affiliated with the TAKT project.
 
+![Demo: open a run from the task list, then view the judge and the report](docs/demo.gif)
+
 ![Task list: the manager's tasks on the left, loose tasks on the right](docs/screenshot-task-list.png)
 
 ![A completed run: plan → write_tests → implement → parallel reviews → arbitration → final-gate](docs/screenshot-completed.png)
