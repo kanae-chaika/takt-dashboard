@@ -984,22 +984,28 @@ const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8, t = tip.querySelector('.tipt');
-  tipFor = el; t.textContent = el.dataset.tip;
-  t.scrollTop = 0; // 前に出した文の中でスクロールした位置を持ち越さない
+  tipFor = el;
+  // 同じ文のまま出し直すとき（描き直し・スクロールの後）は、中でスクロールした位置を残す。別の文に替えるときは先頭に戻す
+  if (t.textContent !== el.dataset.tip) { t.textContent = el.dataset.tip; t.scrollTop = 0; }
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
-  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。画面に入る行数まで。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
-  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、32 は上下の余白（margin 8 × 2・padding 8 × 2）
-  const fit = Math.max(3, Math.floor(((window.innerHeight || 0) - 32) / 21));
+  const r = el.getBoundingClientRect(), H = window.innerHeight || 0;
+  const below = H - r.bottom - gap - margin, above = r.top - gap - margin;
+  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。要素の下と上の空きの広いほうに入る行数まで。
+  // 要素を覆うと、カーソルが吹き出しの中に入ったことになって、要素に戻れず吹き出しも消えないため。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
+  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
+  const fit = Math.max(1, Math.floor((Math.max(below, above) - 16) / 21));
   tip.style.setProperty?.('--tip-lines', String(el.matches('.go') ? Math.min(16, fit) : fit));
   tip.hidden = false;
-  const r = el.getBoundingClientRect(), w = tip.offsetWidth || 0, h = tip.offsetHeight || 0, H = window.innerHeight || 0;
-  // 要素の下に出す。下に入らないときは上に出す。左右は画面からはみ出さないようにずらす
+  // 中をスクロールできる吹き出しだけ、カーソルを受け止める（data-scrollable）。収まる吹き出しは今までどおり下の要素へ通す（タイルの吹き出しが下のタイルの上を覆い、押せなくなるため）
+  if (t.scrollHeight > t.clientHeight) tip.setAttribute('data-scrollable', ''); else tip.removeAttribute('data-scrollable');
+  const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
+  // 要素の下に出す。下に入らないときは、上のほうが広ければ上に出す。左右は画面からはみ出さないようにずらす
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
-  tip.style.top = (r.bottom + gap + h <= H ? r.bottom + gap : Math.max(margin, r.top - gap - h)) + 'px';
+  tip.style.top = (r.bottom + gap + h <= H || below >= above ? r.bottom + gap : Math.max(margin, r.top - gap - h)) + 'px';
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
-function hideTip(){ cancelHideTip(); tipFor = null; const tip = document.getElementById('tip'); if (tip) tip.hidden = true; }
+function hideTip(){ cancelHideTip(); tipFor = null; const tip = document.getElementById('tip'); if (tip) { tip.hidden = true; tip.querySelector('.tipt').textContent = ''; } } // 文を消すのは、次に同じ文を出したときに中のスクロールの位置を先頭に戻すため
 function hideTipSoon(){ if (!tipHideTimer) tipHideTimer = setTimeout(hideTip, TIP_HIDE_DELAY); }
 const underCursor = () => document.elementFromPoint?.(tipAt.x, tipAt.y) ?? null;
 // スクロールした後に呼ぶ。吹き出しは画面に固定なので、カーソルの下の要素（スクロールで変わる）に出し直す。無ければ消す。
@@ -1023,6 +1029,7 @@ function refreshTip(){
 function startListPage(){
   document.addEventListener('mouseover', (e) => {
     tipAt.x = e.clientX; tipAt.y = e.clientY;
+    if (tipFor && (e.buttons & 1)) return; // 吹き出しの文を選びながら外までドラッグしたときに消さない（選んだ途中で消えるため）
     if (e.target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
     const el = e.target.closest?.('[data-tip]') ?? null;
     if (el) { cancelHideTip(); if (el !== tipFor) showTip(el); } else if (tipFor) hideTipSoon();
@@ -1031,6 +1038,10 @@ function startListPage(){
   document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
   document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) hideTip(); }); // ページの外へ出た
   window.addEventListener('scroll', followTip, { passive: true });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTip(); }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
+  // 吹き出しの余白（文の外）でホイールを回しても、後ろのページを動かさない（文の中は .tipt の overscroll-behavior で止める）。
+  // ページが動くと、カーソルが吹き出しの中にあるあいだは出し直さないので、吹き出しが別の要素の上に残るため
+  document.getElementById('tip').addEventListener('wheel', (e) => { if (!e.target.closest?.('.tipt')) e.preventDefault(); }, { passive: false });
   document.body.classList.add('list-page');
   const initialFilter = new URLSearchParams(location.search).get('filter');
   if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;

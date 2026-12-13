@@ -802,6 +802,76 @@ test('吹き出しにカーソルを入れても消えない（要素との隙�
   await waitFor(() => !isTipShown(), '吹き出しから出た後に消える');
 });
 
+test('吹き出しの高さは、要素の上と下の空きの広いほうに入る行数までにする（要素を覆わない）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip');
+  const props = {};
+  tip.style.setProperty = (k, v) => { props[k] = v; };
+  tip.offsetHeight = 300;
+  page.ctx.innerHeight = 700;
+  const go = page.app.querySelector('.go');
+  const showAt = (top, bottom) => {
+    go.getBoundingClientRect = () => ({ left: 0, top, right: 200, bottom, width: 200, height: bottom - top });
+    page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+    go.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  };
+  // 下の空き 700 - 360 - 6 - 8 = 326 が上の空き 300 - 6 - 8 = 286 より広い → 下に (326 - 16) / 21 → 14行
+  showAt(300, 360);
+  assert.equal(props['--tip-lines'], '14');
+  assert.equal(tip.style.top, '366px');
+  // 上の空き 400 - 14 = 386 が下の空き 700 - 460 - 14 = 226 より広い → 上に (386 - 16) / 21 → 17行。ゴールの目的なので 16行まで
+  tip.offsetHeight = 352;
+  showAt(400, 460);
+  assert.equal(props['--tip-lines'], '16');
+  assert.equal(tip.style.top, (400 - 6 - 352) + 'px');
+});
+
+test('吹き出しは、中をスクロールできるときだけカーソルを受け止める。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  const isTipShown = () => tip.hidden === false;
+  const over = (el, init = {}) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10, ...init }));
+  const esc = () => page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+  // 収まる吹き出しは、カーソルを下の要素へ通す
+  over(page.app.querySelector('.go'));
+  assert.equal(tip.hasAttribute('data-scrollable'), false);
+  esc();
+  assert.equal(isTipShown(), false, 'Esc で閉じない');
+  // 中をスクロールできる吹き出しは、カーソルを受け止める
+  tipt.scrollHeight = 500; tipt.clientHeight = 100;
+  over(page.app.querySelector('.go'));
+  assert.equal(tip.hasAttribute('data-scrollable'), true);
+  // 余白でホイールを回しても後ろのページを動かさない。文の中のホイールは止めない（文をスクロールする）
+  const wheel = (el) => { const e = new FakeEvent('wheel'); el.dispatchEvent(e); return e.defaultPrevented; };
+  assert.equal(wheel(tip), true);
+  assert.equal(wheel(tipt), false);
+  // 文を選びながら吹き出しの外までドラッグしても消さない
+  over(tipt);
+  over(page.app, { buttons: 1 });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(isTipShown(), true, 'ドラッグで外へ出たときに消えた');
+  // 中でスクロールした後、カーソルを目的に戻したまま描き直されても、スクロールの位置は残す
+  tipt.scrollTop = 120;
+  over(page.app.querySelector('.go'));
+  page.document.elementFromPoint = () => page.app.querySelector('.go');
+  const added = w.run(w.repo('alpha'), '20261211-000000-b', { startTime: day(11) });
+  await tick(page, () => tileOfRun(page.app, added), '目的にカーソルがあるあいだの描き直し');
+  assert.equal(isTipShown(), true);
+  assert.equal(tipt.scrollTop, 120);
+  // 一度消してから同じ文を出すときは、先頭から見せる
+  esc();
+  over(page.app.querySelector('.go'));
+  assert.equal(tipt.scrollTop, 0);
+});
+
 test('吹き出しを出したまま描き直されたら、カーソルの下に同じ文言の要素があれば出したまま、なければ消す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
