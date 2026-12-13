@@ -13,8 +13,8 @@ export default [
     },
   },
   {
-    // サーバー（拡張子なし）とテスト。ESM で Node.js のグローバルを使う
-    files: ['bin/takt-dashboard', 'test/**/*.js', 'eslint.config.js'],
+    // サーバー（拡張子なし）・テスト・デモのスクリプト。ESM で Node.js のグローバルを使う
+    files: ['bin/takt-dashboard', 'test/**/*.js', 'scripts/**/*.js', 'eslint.config.js'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.node },
   },
   {

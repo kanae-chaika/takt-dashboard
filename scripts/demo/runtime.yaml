@@ -1,0 +1,15 @@
+# デモ（scripts/demo.js）の takt の設定。並列の子の provider / model は、イベントに無いのでここから引かれる
+version: 1
+provider:
+  defaults:
+    profile: opus
+  profiles:
+    opus: { provider: claude, model: opus }
+    sonnet: { provider: claude, model: sonnet }
+    fable: { provider: claude, model: fable }
+    codex: { provider: codex }
+  targets:
+    steps:
+      architecture-review: { profile: codex }
+      testing-review: { profile: sonnet }
+      supervise: { profile: fable }

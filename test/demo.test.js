@@ -1,0 +1,33 @@
+// デモ（npm run demo）: 仮の環境を作ってダッシュボードを起動し、一覧と run の詳細が README の動画に使える形で出ること。
+// ダッシュボードの読み方や takt の形式が変わってデモが壊れたときに気付くためのもの。
+// Windows では、子プロセスを止めても孫（ダッシュボード）が残って出力のパイプが閉じず、テストが終わらないので回さない
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startDashboard, stopDashboard } from './helpers.js';
+
+const DEMO = fileURLToPath(new URL('../scripts/demo.js', import.meta.url));
+
+test('デモは、仮の名前のマネージャー・タスクを一覧に出し、完了した run の詳細はタイムラインとレポートが step に結び付いて出る。止めると一時ディレクトリを消す', { skip: process.platform === 'win32' }, async (t) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
+  const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('takt-dashboard-demo-')));
+  const demo = await startDashboard({ cwd: tmp, home: tmp, bin: DEMO });
+  t.after(async () => { await stopDashboard(demo); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const tasks = await (await fetch(demo.base + '/api/tasks')).json();
+  assert.deepEqual(tasks.counts, { all: 20, pending: 3, running: 1, failed: 3, completed: 13 });
+  assert.deepEqual(tasks.managers.map((m) => m.name), ['ネットショップ', 'docs-site']);
+  const tile = tasks.managers[0].goals.flatMap((g) => g.tasks).find((x) => x.label.startsWith('Issue #42'));
+  const st = await (await fetch(demo.base + '/api/state?run=' + encodeURIComponent(tile.runDir))).json();
+  assert.equal(st.active.meta.status, 'completed');
+  assert.ok(st.timeline.length > 30, '行の数: ' + st.timeline.length);
+  // レポートは更新時刻で step に結び付けるので、デモが更新時刻を合わせそこねると「未分類のレポート」に入る
+  assert.deepEqual(st.active.reports, []);
+  assert.equal(st.timeline.flatMap((r) => r.reports ?? []).length, fs.readdirSync(new URL('../scripts/demo/runs/csv-export/reports', import.meta.url)).length);
+  const made = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('takt-dashboard-demo-') && !before.has(n));
+  assert.equal(made.length, 1);
+  await stopDashboard(demo);
+  assert.equal(fs.existsSync(path.join(os.tmpdir(), made[0])), false);
+});

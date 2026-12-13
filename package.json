@@ -14,7 +14,8 @@
   ],
   "scripts": {
     "test": "node --test",
-    "lint": "eslint bin/takt-dashboard bin/ui test eslint.config.js"
+    "demo": "node scripts/demo.js",
+    "lint": "eslint bin/takt-dashboard bin/ui test scripts eslint.config.js"
   },
   "engines": {
     "node": ">=20"
