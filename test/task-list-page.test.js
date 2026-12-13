@@ -742,11 +742,15 @@ test('「終了したゴール」を開くと、終わったゴールは終わ�
   filterButton(page, 'すべて').click(); // 幅を変えたので描き直す（左のカラムにゴールが 2枚以上入る）
   const widthOf = (name) => Number(/width:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style'))[1]);
   const column = () => page.app.querySelector('.lmgr').getAttribute('style');
-  const one = 222 + 22, three = 222 * 3 + 12 * 2 + 22, before = column();
+  // 3枚分の枠は、1枚分の枠を 3つ並べたのと同じ幅（上下に並んだ枠の右端がそろう）。広げた分は左右の余白に回し、中のゴールの枠の幅は変えない
+  const one = 222 + 22, three = one * 3 + 12 * 2, before = column();
   assert.deepEqual([widthOf('m1'), widthOf('m2')], [one, one]);
   press(mgrFrame(page.app, 'm1'), '終了したゴール 2件');
   press(mgrFrame(page.app, 'm2'), '終了したゴール 1件');
   assert.deepEqual([widthOf('m1'), widthOf('m2')], [three, one]); // m1 は進行中 1 + 完了 2、m2 は完了 1 だけ
+  const padOf = (name) => /padding-left:(\d+)px;padding-right:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style')).slice(1).map(Number);
+  assert.deepEqual(padOf('m1'), [(three - (222 * 3 + 12 * 2)) / 2 - 1, (three - (222 * 3 + 12 * 2)) / 2 - 1]);
+  assert.deepEqual(padOf('m2'), [10, 10]); // app.css の .mgr の余白のまま
   assert.equal(column(), before);
 });
 
@@ -1388,22 +1392,24 @@ test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・
 
 // ---------- カラムの幅（レイアウトは計算しないので、枚数を決める関数を直接呼ぶ） ----------
 
-// perMgr はマネージャーごとのゴールの枠の数（1枠にタイル 4枚）、loose はバラのタイルの数
-const layoutView = (perMgr, loose, hidden = 0) => {
+// perMgr はマネージャーごとのゴールの枠の数（1枠にタイル 4枚）、loose はバラのタイルの数、doneBy はマネージャーごとの「終了したゴール」にたたんだ数
+const layoutView = (perMgr, loose, hidden = 0, doneBy = []) => {
   const goals = (n) => Array.from({ length: n }, () => ({ g: {}, tiles: Array(4).fill({}), hidden: 0 }));
-  return { mgrs: perMgr.map((n) => ({ m: {}, goals: goals(n), done: [], isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
+  return { mgrs: perMgr.map((n, i) => ({ m: {}, goals: goals(n), done: goals(doneBy[i] ?? 0), isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
 };
+const mgrsW = (n) => n * (222 + 22) + (n - 1) * 12, tilesW = (n) => n * 200 + (n - 1) * 12;
 const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値は、deepEqual の prototype の比較で別物になるため
 
-test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。左はゴールの枠の数を超えない。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
+test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
   const { w } = await standardWorld(t);
   const { splitColumns, listLayout } = (await openList(w)).ctx;
-  const split = (...a) => plain(splitColumns(5, layoutView(...a)));
+  const split = (...a) => plain(splitColumns(layoutView(...a), (left) => 5 - left));
   assert.deepEqual(split([2], 8), { left: 2, right: 3 });
   assert.deepEqual(split([4, 1], 8), { left: 4, right: 1 });
   assert.deepEqual(split([1], 30), { left: 1, right: 4 });
-  // 5枚の幅: 余白 64 + 222×5 + 隙間 12×4 + マネージャーの枠 22
-  assert.deepEqual(plain(listLayout(64 + 1110 + 48 + 22, layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
+  // 5枚の幅: 余白 64 + (ゴールの枠 222 + マネージャーの枠の線と余白 22)×5 + 隙間 12×4
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5), layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
+  assert.deepEqual(plain(listLayout(64 + mgrsW(5) - 1, layoutView([5], 0))), { isTwo: false, left: 4, right: 0 });
   assert.deepEqual(plain(listLayout(64 + 1000 + 48, layoutView([], 8))), { isTwo: false, left: 0, right: 5 });
 });
 
@@ -1428,18 +1434,36 @@ test('枠は、上の空いている所へ詰めて並べる。左右の位置�
 test('たたんだタイルの数は、カラムの幅に影響しない', async (t) => {
   const { w } = await standardWorld(t);
   const { splitColumns } = (await openList(w)).ctx;
-  assert.deepEqual(plain(splitColumns(6, layoutView([3], 20, 500))), plain(splitColumns(6, layoutView([3], 20, 1))));
+  assert.deepEqual(plain(splitColumns(layoutView([3], 20, 500), (left) => 6 - left)), plain(splitColumns(layoutView([3], 20, 1), (left) => 6 - left)));
+});
+
+test('左の枚数の上限は、マネージャーの枠の数と、ゴールの枠の数（「終了したゴール」にたたんだものも数える）の大きいほう。ゴールが全部終わったマネージャーも、横に並べられる', async (t) => {
+  const { w } = await standardWorld(t);
+  const { maxLeft, listLayout } = (await openList(w)).ctx;
+  assert.equal(maxLeft(layoutView([0, 0, 0], 8)), 3);
+  assert.equal(maxLeft(layoutView([1, 0, 0], 8, 0, [0, 3, 1])), 5);
+  assert.equal(maxLeft(layoutView([4], 8)), 4);
+  // 進行中のゴールが 1つ（タイル 4枚）と、ゴールが全部終わったマネージャーが 2つ。広い幅では、マネージャーの枠を横に並べて左を広げる
+  assert.ok(listLayout(1728, layoutView([1, 0, 0], 20, 0, [3, 3, 1])).left >= 2);
+});
+
+test('左を広げてもマネージャーの欄が低くならない分け方は選ばない（枠が横に並びきっていて、広げた分が空くだけのため）', async (t) => {
+  const { w } = await standardWorld(t);
+  const { splitColumns, mgrsHeight } = (await openList(w)).ctx;
+  // マネージャーの枠が 2つ（どちらもゴール 1枚）。左は 2枚より広げても低くならないので、右が低くても 2枚で止める
+  const view = layoutView([1, 1], 2, 0, [5, 5]);
+  assert.equal(mgrsHeight(view.mgrs, 3), mgrsHeight(view.mgrs, 2));
+  assert.deepEqual(plain(splitColumns(view, (left) => 10 - left)), { left: 2, right: 8 });
 });
 
 test('どの幅でも左右の枚数は画面に収まり、横に 2枚しか入らない幅とスマホの幅では 1カラムになる', async (t) => {
   const { w } = await standardWorld(t);
   const { listLayout } = (await openList(w)).ctx;
-  const mgrsW = (n, mgrs) => n * 222 + (n - 1) * 12 + 22 * Math.min(n, mgrs), tilesW = (n) => n * 200 + (n - 1) * 12;
   for (let width = 320; width <= 2600; width += 20) for (const [perMgr, loose] of [[[2], 8], [[4, 1], 8], [[1, 1, 1], 30], [[1], 1]]) {
     const { isTwo, left, right } = listLayout(width, layoutView(perMgr, loose));
-    const used = isTwo ? mgrsW(left, perMgr.length) + 49 + tilesW(right) : Math.max(mgrsW(left, perMgr.length), tilesW(right));
+    const used = isTwo ? mgrsW(left) + 49 + tilesW(right) : Math.max(mgrsW(left), tilesW(right));
     assert.ok(used + 48 <= width, `幅 ${width} に ${used + 48} がはみ出す（左 ${left}・右 ${right}）`);
-    if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= perMgr.reduce((a, b) => a + b), JSON.stringify({ width, left, right }));
+    if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= Math.max(perMgr.length, perMgr.reduce((a, b) => a + b)), JSON.stringify({ width, left, right }));
   }
   assert.deepEqual(plain(listLayout(375, layoutView([2], 8))), { isTwo: false, left: 1, right: 1 });
   assert.equal(listLayout(700, layoutView([2], 8)).isTwo, false);
