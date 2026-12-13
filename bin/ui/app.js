@@ -550,7 +550,7 @@ function selectRun(v){
     return;
   }
   if (v) isRunMissing = false;
-  latestRunError = ''; // 「直近の run」を開けなかった理由は、ほかの run を選んだら消す（もう関係が無いため）
+  latestRunError = ''; showDetailUpd(); // 「直近の run」を開けなかった理由は、ほかの run を選んだら、その run の取得を待たずに消す（もう関係が無いため）
   latestRunSeq++; // 「直近の run」を押した後、応答が届く前に選んだ run を、遅れて届いた応答で上書きしない
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
@@ -1017,7 +1017,8 @@ function renderListUpd(){
 let latestRunSeq = 0;
 async function openLatestRun(){
   const seq = ++latestRunSeq;
-  latestRunError = '';
+  // 押し直したら、前に押した分の理由は応答を待たずに消す（応答が遅いあいだ、古い理由が残らないように）
+  if (latestRunError) { latestRunError = ''; if (isListPage) renderListUpd(); else showDetailUpd(); }
   let st, err = '';
   try {
     const res = await fetch('/api/state');
