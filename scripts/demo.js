@@ -21,7 +21,9 @@ const STEP_MS = 6000; // 実行中の run のイベントを書き足す間隔
 
 // tasks.yaml の worktree_path・workspace.json の repositoryDirectories と文字列で比べられるので、実パスにそろえる
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-demo-')));
-const home = path.join(root, 'home'), taktDir = path.join(home, '.takt'), reposDir = path.join(root, 'repos'), wtDir = path.join(root, 'wt'), cwd = path.join(root, 'cwd');
+console.log('takt-dashboard-demo: ' + root);
+// リポジトリ・worktree は HOME の下に作る（画面のパスがダッシュボードで ~ に縮まり、OS の一時ディレクトリのパスが写らないように。Windows では %TEMP% にユーザー名が入る）
+const home = path.join(root, 'home'), taktDir = path.join(home, '.takt'), reposDir = path.join(home, 'git'), wtDir = path.join(home, 'worktrees'), cwd = home;
 for (const d of [path.join(taktDir, 'workflows'), reposDir, wtDir, cwd]) fs.mkdirSync(d, { recursive: true });
 fs.copyFileSync(path.join(FIXTURES, 'feature.yaml'), path.join(taktDir, 'workflows', 'feature.yaml'));
 fs.copyFileSync(path.join(FIXTURES, 'runtime.yaml'), path.join(taktDir, 'runtime.yaml'));
@@ -161,7 +163,8 @@ const timer = setInterval(() => {
 // ---------- ダッシュボード ----------
 const env = { ...process.env, HOME: home, USERPROFILE: home, TAKT_CONFIG_DIR: taktDir };
 const server = spawn(process.execPath, [path.join(HERE, '..', 'bin', 'takt-dashboard'), '--roots', reposDir, '--port', PORT], { cwd, env, stdio: 'inherit' });
-const cleanup = () => { clearInterval(timer); server.kill(); fs.rmSync(root, { recursive: true, force: true }); };
-process.on('SIGINT', () => { cleanup(); process.exit(0); });
-process.on('SIGTERM', () => { cleanup(); process.exit(0); });
-server.on('exit', (code) => { clearInterval(timer); fs.rmSync(root, { recursive: true, force: true }); process.exit(code ?? 0); });
+// 一時ディレクトリは、ダッシュボードが終わってから消す（動いているあいだに消すと、Windows では cwd のディレクトリを消せず、終わる前の書き込みで残ることもあるため）
+const stop = () => { clearInterval(timer); server.kill(); };
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
+server.on('exit', (code) => { clearInterval(timer); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); process.exit(code ?? 0); });

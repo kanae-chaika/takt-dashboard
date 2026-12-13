@@ -60,7 +60,7 @@
 - **2秒ごとに応答を取り、前回と違えば画面全体を描き直す**（`tick()` / `tickTasks()`）。UI を足すときは、2秒後の再描画で消えないか・守る仕組みが要るかを考える。選択中の run は `selGen`（選択の世代番号）で古い応答を捨て、スクロール位置は `restoreScroll` で戻している
 - `app.js` は `index.html` の `onclick` から呼ぶ関数があるので、モジュールではなくグローバルな script として読まれる（ESLint の設定もそれに合わせている）
 - `app.css` も「既存のスタイルを勝手に変えない」の対象。見た目が変わる変更は、手を動かす前にユーザーに確認する
-- `?demo=1` を付けると `demoize()`（一覧では `demoizeList()`）がリポジトリ名・タスク名・ブランチなどをサンプル値に置き換える。実名を写さないためのもの
+- `?demo=1` を付けると `demoize()`（一覧では `demoizeList()`）がリポジトリ名・タスク名・ブランチなどをサンプル値に置き換える。実名を写さないためのもの。
 - README のスクリーンショット・動画は `npm run demo` の画面で撮る（名前がすべて仮の値なので `?demo=1` は要らず、タイルを押して run の詳細へ移れる）
 
 ## 開発
@@ -77,8 +77,8 @@ npm run demo                 # デモ（README のスクリーンショット・
 
 - `engines.node >= 20` は実行時の要件。開発ツールの ESLint 10 は Node.js 20.19 以上 / 22.13 以上 / 24 以上が必要（21・23 は対象外）なので、手元の Node が古いと `npm install` が失敗することがある
 - `node:test` を使うので別のテストランナーは入れない
-- デモの「Issue #43」は実行中の run で、起動してから残りのイベントを 6秒ごとに書き足す（約3分で完了になる）。動画を撮るときは起動してすぐ撮る
-- デモの run のログ（`scripts/demo/runs/`）を変えるときは、`scripts/demo/scenarios/` の応答か `feature.yaml` を直して `node scripts/demo/make-runs.js` で作り直す（PATH に takt が要る）
+- デモの「Issue #43」は実行中の run で、起動してから残りのイベントを 6秒ごとに書き足す（約3分で完了になる）。動画を撮るときは起動してすぐ撮る。
+- デモの run のログ（`scripts/demo/runs/`）を変えるときは、`scripts/demo/scenarios/` の応答か `feature.yaml` を直して `node scripts/demo/make-runs.js` で作り直す（PATH に takt が要る。macOS / Linux で実行する）
 - **push 前にローカルで `npm run lint` と `npm test` を通す。** CI（GitHub Actions）でも同じものが回るが、CI 待ちで直すのではなく手元で通してから push する
 - ESLint は検査だけで、formatter は無い。シングルクォート・セミコロンあり・1行に詰める既存の書き方に揃える。ESLint の指摘を黙らせるルール追加は、既存の書き方を守るために必要な場合だけにする（既存の `allowEmptyCatch` / `no-regex-spaces` / `ignoreRestSiblings` がその例）
 - テストは実環境の `~/.takt` / `~/.config/takt-dashboard` を読まないよう、`HOME`（Windows では `os.homedir()` が見る `USERPROFILE` も）と cwd を一時ディレクトリにし、`TAKT_CONFIG_DIR` を外して起動する（起動・停止は `test/helpers.js` の `startDashboard` / `stopDashboard` を使う。`--port 0` で起動し、起動メッセージから実際のポートを読む）

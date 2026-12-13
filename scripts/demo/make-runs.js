@@ -8,7 +8,8 @@
 //   - プロンプト（instruction など）は読まないうえに大きく、一時ディレクトリのパスを含むので落とす
 //   - レポートごとに書いた step を reports.json に書く（ダッシュボードはレポートをファイルの更新時刻で step に結び付けるので、デモが更新時刻をその step の report の終了時刻に合わせる）
 //   - 並列の子の judge は、report を書き終えた順に呼ばれ、シナリオの conductor の応答を前から使う。終わる順を決めるため、シナリオでは子の execute の応答に delay_ms を付けている
-// 実行: node scripts/demo/make-runs.js（PATH に takt が要る。takt 0.79.0 で確認）
+// 実行: node scripts/demo/make-runs.js（PATH に takt が要る。takt 0.79.0 で確認）。
+// macOS / Linux で実行する（Windows の takt は takt.cmd で、shell なしの execFileSync では起動できないため）
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -31,8 +32,10 @@ function gapBefore(e) {
 }
 
 function convert(runDir, outDir) {
-  const logFile = fs.readdirSync(path.join(runDir, 'logs')).find((f) => f.endsWith('.jsonl'));
-  const events = fs.readFileSync(path.join(runDir, 'logs', logFile), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  // logs/ には type の無い jsonl（*-usage-events.jsonl など）も書かれるので、type が文字列の記録だけをイベントとして読む
+  const events = fs.readdirSync(path.join(runDir, 'logs')).filter((f) => f.endsWith('.jsonl')).sort()
+    .flatMap((f) => fs.readFileSync(path.join(runDir, 'logs', f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)))
+    .filter((e) => typeof e.type === 'string');
   let t = BASE_TIME;
   const iso = () => new Date(t).toISOString();
   const out = events.map((e) => {
@@ -60,7 +63,7 @@ function convert(runDir, outDir) {
 
 function makeRun(name) {
   const { task, responses } = JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', name + '.json'), 'utf8'));
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-demo-gen-')));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-make-runs-')));
   try {
     // 実環境の ~/.takt を読ませず書き換えないよう、HOME と TAKT_CONFIG_DIR を一時ディレクトリにする（takt 0.78.0 以降は runtime.yaml の先頭に version: 1 が要る）
     const home = path.join(tmp, 'home'), taktDir = path.join(home, '.takt'), repo = path.join(tmp, 'repo');
@@ -80,6 +83,4 @@ function makeRun(name) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const f of fs.readdirSync(path.join(HERE, 'scenarios'))) if (f.endsWith('.json')) makeRun(path.basename(f, '.json'));
-}
+for (const f of fs.readdirSync(path.join(HERE, 'scenarios'))) if (f.endsWith('.json')) makeRun(path.basename(f, '.json'));

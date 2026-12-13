@@ -13,7 +13,6 @@ const DEMO = fileURLToPath(new URL('../scripts/demo.js', import.meta.url));
 
 test('デモは、仮の名前のマネージャー・タスクを一覧に出し、完了した run の詳細はタイムラインとレポートが step に結び付いて出る。止めると一時ディレクトリを消す', { skip: process.platform === 'win32' }, async (t) => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
-  const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('takt-dashboard-demo-')));
   const demo = await startDashboard({ cwd: tmp, home: tmp, bin: DEMO });
   t.after(async () => { await stopDashboard(demo); fs.rmSync(tmp, { recursive: true, force: true }); });
   const tasks = await (await fetch(demo.base + '/api/tasks')).json();
@@ -26,8 +25,11 @@ test('デモは、仮の名前のマネージャー・タスクを一覧に出�
   // レポートは更新時刻で step に結び付けるので、デモが更新時刻を合わせそこねると「未分類のレポート」に入る
   assert.deepEqual(st.active.reports, []);
   assert.equal(st.timeline.flatMap((r) => r.reports ?? []).length, fs.readdirSync(new URL('../scripts/demo/runs/csv-export/reports', import.meta.url)).length);
-  const made = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('takt-dashboard-demo-') && !before.has(n));
-  assert.equal(made.length, 1);
+  // デモは作った一時ディレクトリを最初に出力する（ほかのデモ・テストの一時ディレクトリと取り違えないよう、名前で探さずに読む）
+  const made = demo.out.stdout.match(/^takt-dashboard-demo: (.+)$/m)[1];
+  assert.equal(fs.existsSync(made), true);
+  // 画面に出るパスは HOME の下なので ~ に縮み、OS の一時ディレクトリのパスが写らない
+  assert.match(st.tasksPath, /^~[\\/]git[\\/]shop-web[\\/]/);
   await stopDashboard(demo);
-  assert.equal(fs.existsSync(path.join(os.tmpdir(), made[0])), false);
+  assert.equal(fs.existsSync(made), false);
 });
