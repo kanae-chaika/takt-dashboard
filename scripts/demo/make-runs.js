@@ -7,7 +7,7 @@
 //   - provider / model は mock から claude / opus にする（並列の子はイベントに無く、デモの runtime.yaml から引かれる）
 //   - プロンプト（instruction など）は読まないうえに大きく、一時ディレクトリのパスを含むので落とす
 //   - レポートごとに書いた step を reports.json に書く（ダッシュボードはレポートをファイルの更新時刻で step に結び付けるので、デモが更新時刻をその step の report の終了時刻に合わせる）
-//   - シナリオの status は、run の終わりの status（省略時は completed）。失敗する run を作るときは failed と書く。
+//   - 失敗する run を作るときは、シナリオの failure に失敗する step とエラーを書く。書いたとおりに失敗しなければ、run を書き換えずに止まる。
 //     execute のエラーは takt が 1回やり直す（takt 0.79.0 で確認）ので、失敗で終わらせるには status: error の応答を 2つ続ける
 //   - 並列の子の judge は、report を書き終えた順に呼ばれ、シナリオの conductor の応答を前から使う。終わる順を決めるため、シナリオでは子の execute の応答に delay_ms を付けている
 // 実行: node scripts/demo/make-runs.js（PATH に takt が要る。takt 0.79.0 で確認）。
@@ -64,7 +64,7 @@ function convert(runDir, outDir) {
 }
 
 function makeRun(name) {
-  const { task, status = 'completed', responses } = JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', name + '.json'), 'utf8'));
+  const { task, failure, responses } = JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', name + '.json'), 'utf8'));
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-make-runs-')));
   try {
     // 実環境の ~/.takt を読ませず書き換えないよう、HOME と TAKT_CONFIG_DIR を一時ディレクトリにする（takt 0.78.0 以降は runtime.yaml の先頭に version: 1 が要る）
@@ -79,15 +79,14 @@ function makeRun(name) {
     delete env.TAKT_PROVIDER; delete env.TAKT_MODEL; // 設定されていると runtime.yaml の割り当てより優先されるため
     const git = (...a) => execFileSync('git', ['-c', 'user.name=demo', '-c', 'user.email=demo@example.com', ...a], { cwd: repo, env });
     git('init', '-q'); fs.writeFileSync(path.join(repo, 'README.md'), '# demo\n'); git('add', '.'); git('commit', '-qm', 'init');
-    // run が失敗すると takt は 0 以外で終わる。失敗する run を作るシナリオもあるので、終了コードではなく meta.json の status で確かめる
-    let taktError = null;
-    try { execFileSync('takt', ['-w', 'feature', '-t', task, '--pipeline', '--skip-git', '-q'], { cwd: repo, env, stdio: 'inherit' }); } catch (e) { taktError = e; }
+    // run が失敗すると takt は 0 以外で終わる。失敗する run を作るシナリオ（failure がある）だけは、終了コードではなく meta.json の失敗の内容で確かめる
+    try { execFileSync('takt', ['-w', 'feature', '-t', task, '--pipeline', '--skip-git', '-q'], { cwd: repo, env, stdio: 'inherit' }); } catch (e) { if (!failure) throw e; }
     const runsDir = path.join(repo, '.takt', 'runs');
-    const slug = fs.existsSync(runsDir) ? fs.readdirSync(runsDir)[0] : undefined;
-    if (!slug) throw taktError ?? new Error(name + ': run が作られなかった');
-    const actual = JSON.parse(fs.readFileSync(path.join(runsDir, slug, 'meta.json'), 'utf8')).status;
-    if (actual !== status) throw new Error(name + ': run の status が ' + status + ' ではなく ' + actual + ' になった', { cause: taktError });
-    convert(path.join(runsDir, slug), path.join(HERE, 'runs', name));
+    const runDir = path.join(runsDir, fs.readdirSync(runsDir)[0]);
+    const meta = JSON.parse(fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'));
+    const isExpected = failure ? meta.status === 'failed' && meta.failure?.step === failure.step && meta.failure?.error === failure.error : meta.status === 'completed';
+    if (!isExpected) throw new Error(name + ': run がシナリオどおりに終わらなかった（status: ' + meta.status + '、failure: ' + JSON.stringify(meta.failure) + '）');
+    convert(runDir, path.join(HERE, 'runs', name));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
