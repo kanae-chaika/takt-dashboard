@@ -7,6 +7,8 @@
 //   - provider / model は mock から claude / opus にする（並列の子はイベントに無く、デモの runtime.yaml から引かれる）
 //   - プロンプト（instruction など）は読まないうえに大きく、一時ディレクトリのパスを含むので落とす
 //   - レポートごとに書いた step を reports.json に書く（ダッシュボードはレポートをファイルの更新時刻で step に結び付けるので、デモが更新時刻をその step の report の終了時刻に合わせる）
+//   - 失敗する run を作るときは、シナリオの failure に失敗する step とエラーを書く。書いたとおりに失敗しなければ、run を書き換えずに止まる。
+//     execute のエラーは takt が 1回やり直す（takt 0.79.0 で確認）ので、失敗で終わらせるには status: error の応答を 2つ続ける
 //   - 並列の子の judge は、report を書き終えた順に呼ばれ、シナリオの conductor の応答を前から使う。終わる順を決めるため、シナリオでは子の execute の応答に delay_ms を付けている
 // 実行: node scripts/demo/make-runs.js（PATH に takt が要る。takt 0.79.0 で確認）。
 // macOS / Linux で実行する（Windows の takt は takt.cmd で、shell なしの execFileSync では起動できないため）
@@ -43,12 +45,12 @@ function convert(runDir, outDir) {
     const x = Object.fromEntries(Object.entries(e).filter(([k]) => !DROP.includes(k)));
     if ('timestamp' in x) x.timestamp = iso();
     if (x.type === 'workflow_start') x.startTime = new Date(BASE_TIME).toISOString();
-    if (x.type === 'workflow_complete') x.endTime = iso();
+    if (x.type === 'workflow_complete' || x.type === 'workflow_abort') x.endTime = iso();
     if (x.provider === 'mock') { x.provider = 'claude'; x.model = x.step === 'supervise' ? 'fable' : 'opus'; }
     return x;
   });
   const meta = JSON.parse(fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'));
-  const keep = ['task', 'workflow', 'status', 'currentStep', 'currentIteration', 'iterations'];
+  const keep = ['task', 'workflow', 'status', 'currentStep', 'currentIteration', 'iterations', 'reason', 'failure']; // reason・failure は失敗した run にだけ入る（ダッシュボードが失敗の理由を読む）
   const outMeta = { ...Object.fromEntries(keep.filter((k) => k in meta).map((k) => [k, meta[k]])), startTime: new Date(BASE_TIME).toISOString(), updatedAt: iso(), endTime: iso() };
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, 'reports'), { recursive: true });
@@ -62,7 +64,7 @@ function convert(runDir, outDir) {
 }
 
 function makeRun(name) {
-  const { task, responses } = JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', name + '.json'), 'utf8'));
+  const { task, failure, responses } = JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', name + '.json'), 'utf8'));
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-make-runs-')));
   try {
     // 実環境の ~/.takt を読ませず書き換えないよう、HOME と TAKT_CONFIG_DIR を一時ディレクトリにする（takt 0.78.0 以降は runtime.yaml の先頭に version: 1 が要る）
@@ -77,9 +79,14 @@ function makeRun(name) {
     delete env.TAKT_PROVIDER; delete env.TAKT_MODEL; // 設定されていると runtime.yaml の割り当てより優先されるため
     const git = (...a) => execFileSync('git', ['-c', 'user.name=demo', '-c', 'user.email=demo@example.com', ...a], { cwd: repo, env });
     git('init', '-q'); fs.writeFileSync(path.join(repo, 'README.md'), '# demo\n'); git('add', '.'); git('commit', '-qm', 'init');
-    execFileSync('takt', ['-w', 'feature', '-t', task, '--pipeline', '--skip-git', '-q'], { cwd: repo, env, stdio: 'inherit' });
+    // run が失敗すると takt は 0 以外で終わる。失敗する run を作るシナリオ（failure がある）だけは、終了コードではなく meta.json の失敗の内容で確かめる
+    try { execFileSync('takt', ['-w', 'feature', '-t', task, '--pipeline', '--skip-git', '-q'], { cwd: repo, env, stdio: 'inherit' }); } catch (e) { if (!failure) throw e; }
     const runsDir = path.join(repo, '.takt', 'runs');
-    convert(path.join(runsDir, fs.readdirSync(runsDir)[0]), path.join(HERE, 'runs', name));
+    const runDir = path.join(runsDir, fs.readdirSync(runsDir)[0]);
+    const meta = JSON.parse(fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'));
+    const isExpected = failure ? meta.status === 'failed' && meta.failure?.step === failure.step && meta.failure?.error === failure.error : meta.status === 'completed';
+    if (!isExpected) throw new Error(name + ': run がシナリオどおりに終わらなかった（status: ' + meta.status + '、failure: ' + JSON.stringify(meta.failure) + '）');
+    convert(runDir, path.join(HERE, 'runs', name));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 

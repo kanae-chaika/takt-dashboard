@@ -1,0 +1,16 @@
+{
+  "task": "Issue #6: 設定ファイルの読み込みを速くする",
+  "workflow": "feature",
+  "status": "failed",
+  "currentStep": "supervise",
+  "currentIteration": 7,
+  "iterations": 7,
+  "reason": "Step \"supervise\" failed: Query interrupted",
+  "failure": {
+    "step": "supervise",
+    "error": "Query interrupted"
+  },
+  "startTime": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:47:39.000Z",
+  "endTime": "2026-01-01T00:47:39.000Z"
+}

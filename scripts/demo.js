@@ -3,7 +3,7 @@
 // 名前はすべて仮の値なので ?demo=1 は使わない（タイルを押して run の詳細へ移れる）。Ctrl+C で止めると一時ディレクトリを消す。
 //   - HOME・TAKT_CONFIG_DIR を一時ディレクトリにする（実環境の ~/.takt / ~/.config/takt-dashboard を読まず、書き換えない）
 //   - 時刻はすべて起動した時刻からの相対で書く（「12分経過」などが撮影した日の値になる）
-//   - 詳細を開く 2つの run のログは scripts/demo/runs/（make-runs.js で takt の mock provider から作ったもの）。
+//   - 詳細を開く 3つの run（完了・失敗・実行中）のログは scripts/demo/runs/（make-runs.js で takt の mock provider から作ったもの）。
 //     「Issue #43」は実行中として途中までを書き、残りのイベントを数秒ごとに書き足す（タイルと詳細の step が進む）。書き終えたら完了にする
 // 実行: npm run demo（ポートは --port で変えられる。既定は 7350）
 import { spawn } from 'node:child_process';
@@ -133,7 +133,7 @@ startedTask(docs, '使い方のページを書く', { goalId: g5, startMin: 2900
 // バラのタスク
 startedTask(cli, 'Issue #5: Windows のパスの区切りに対応する', { startMin: 70, minutes: 28, pr: 9 });
 pendingTask(cli, 'Issue #7: --json オプションを足す', { createdMin: 10 });
-startedTask(cli, 'Issue #6: 設定ファイルの読み込みを速くする', { status: 'failed', startMin: 150, minutes: 12, step: 'fix' });
+startedTask(cli, 'Issue #6: 設定ファイルの読み込みを速くする', { status: 'failed', startMin: 150, minutes: 47, fixture: 'config-cache' });
 startedTask(api, 'Issue #49: レート制限のヘッダーを返す', { startMin: 190, minutes: 35, pr: 55 });
 startedTask(shop, 'Issue #38: ログイン画面の文言を直す', { startMin: 260, minutes: 18, pr: 59 });
 startedTask(api, 'README の起動手順を直す', { startMin: 330, minutes: 11 });

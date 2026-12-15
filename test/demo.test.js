@@ -11,7 +11,7 @@ import { startDashboard, stopDashboard } from './helpers.js';
 
 const DEMO = fileURLToPath(new URL('../scripts/demo.js', import.meta.url));
 
-test('デモは、仮の名前のマネージャー・タスクを一覧に出し、完了した run の詳細はタイムラインとレポートが step に結び付いて出る。止めると一時ディレクトリを消す', { skip: process.platform === 'win32' }, async (t) => {
+test('デモは、仮の名前のマネージャー・タスクを一覧に出し、完了した run・失敗した run の詳細はタイムラインとレポートが step に結び付いて出る。止めると一時ディレクトリを消す', { skip: process.platform === 'win32' }, async (t) => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
   const demo = await startDashboard({ cwd: tmp, home: tmp, bin: DEMO });
   t.after(async () => { await stopDashboard(demo); fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -25,6 +25,16 @@ test('デモは、仮の名前のマネージャー・タスクを一覧に出�
   // レポートは更新時刻で step に結び付けるので、デモが更新時刻を合わせそこねると「未分類のレポート」に入る
   assert.deepEqual(st.active.reports, []);
   assert.equal(st.timeline.flatMap((r) => r.reports ?? []).length, fs.readdirSync(new URL('../scripts/demo/runs/csv-export/reports', import.meta.url)).length);
+  // 失敗した run も詳細を開ける（README のスクリーンショット用）。失敗の行は run の終わりの時刻で出る
+  const failedTile = tasks.loose.find((x) => x.label.startsWith('Issue #6'));
+  const failed = await (await fetch(demo.base + '/api/state?run=' + encodeURIComponent(failedTile.runDir))).json();
+  assert.equal(failed.active.meta.status, 'failed');
+  const last = failed.timeline.at(-1);
+  assert.equal(last.step, 'supervise');
+  assert.match(last.reason, /Query interrupted/);
+  assert.equal(last.ts, failed.active.meta.endTime);
+  assert.deepEqual(failed.active.reports, []);
+  assert.equal(failed.timeline.flatMap((r) => r.reports ?? []).length, fs.readdirSync(new URL('../scripts/demo/runs/config-cache/reports', import.meta.url)).length);
   // デモは作った一時ディレクトリを最初に出力する（ほかのデモ・テストの一時ディレクトリと取り違えないよう、名前で探さずに読む）
   const made = demo.out.stdout.match(/^takt-dashboard-demo: (.+)$/m)[1];
   assert.equal(fs.existsSync(made), true);
