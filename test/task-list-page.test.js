@@ -948,6 +948,18 @@ test('Tab で出した吹き出しは、スクロールで選んだ要素に付�
   top = -50;
   page.scroll();
   assert.equal(tip.hidden, true, '選んだ要素が画面の外へ出ても残った');
+  // ウィンドウを低くしたときの描き直しでも、画面の中なら付いていき、外へ出たら消える
+  top = 300;
+  tab();
+  page.ctx.innerHeight = 400;
+  top = 350;
+  page.resize();
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.style.top, '350px');
+  top = 500;
+  page.resize();
+  assert.equal(tip.hidden, true, '描き直しで選んだ要素が画面の外へ出ても残った');
+  page.ctx.innerHeight = 900;
   top = 300;
   tab();
   // 吹き出しの文を選んでいるあいだに描き直され、その後に中を押して選択を外す
@@ -1073,7 +1085,10 @@ test('カーソルを置いて出した吹き出しは、文を選んでいて�
   // Tab 以外（描き直した後に戻した）のフォーカスでは閉じない
   focus(filterButton(page, '完了'));
   assert.equal(tip.hidden, false);
+  // ブラウザは、中をスクロールできる要素に、tabindex が無くても Tab で入る（Chrome で確認）。仮の DOM はスクロールできるかを見ないので、tabindex で入れるようにする
+  tipt.setAttribute('tabindex', '0');
   tabTo(tipt);
+  assert.equal(page.document.activeElement, tipt);
   assert.equal(tip.hidden, false, '吹き出しの中へ移っただけで閉じた');
   tabTo(filterButton(page, '完了'));
   assert.equal(tip.hidden, true);

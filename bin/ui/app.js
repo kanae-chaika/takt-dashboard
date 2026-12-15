@@ -1106,15 +1106,16 @@ function keepTip(){
   const el = currentTipEl();
   if (el && !isTipMoved(el)) tipFor = el; else hideTip();
 }
-// ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、要素が動いていたら消す。キーボードで出した吹き出しは、選んだ要素に付いていく（要素が画面の外へ出たら消す）
+// キーボードで出した吹き出しを、選んだ要素の今の位置に出し直す。要素が無くなったか、画面の外へ出たら消す（画面の端に残ると、何の吹き出しか分からないため）
+function followTip(){
+  const el = currentTipEl(), r = el && tipAnchor(el);
+  if (!r || r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(el);
+}
+// ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、要素が動いていたら消す。キーボードで出した吹き出しは、選んだ要素に付いていく
 function onPageScroll(){
   if (isTipHeld()) return;
+  if (tipFor && isTipByKey) { followTip(); return; }
   const el = tipFor && currentTipEl();
-  if (tipFor && isTipByKey) {
-    const r = el && tipAnchor(el);
-    if (!r || r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(el);
-    return;
-  }
   if (el && !isTipMoved(el)) return; // 描き直しの後にスクロールの位置を戻しただけ
   hideTip(); isTipPaused = true;
 }
@@ -1122,7 +1123,7 @@ function onPageScroll(){
 // 外へ出た直後（消すのを待っている）は、そのままにする
 function refreshTip(){
   if (!tipFor || tipHideTimer || isTipHeld()) return;
-  if (isTipByKey) { const el = currentTipEl(); if (el) showTip(el); else hideTip(); return; }
+  if (isTipByKey) { followTip(); return; }
   if (isCursorInTip()) { keepTip(); return; }
   const el = underCursor()?.closest('[data-tip]');
   if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
