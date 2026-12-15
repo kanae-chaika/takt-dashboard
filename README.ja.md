@@ -10,9 +10,9 @@ TAKT の公式ツールではなく、TAKT プロジェクトとは関係のな�
 
 ![タスクの一覧: 左にマネージャーのタスク、右にバラのタスク](docs/screenshot-task-list.png)
 
-![完了した run: plan → write_tests → implement → 並列レビュー → 裁定 → final-gate](docs/screenshot-completed.png)
+![完了した run: plan → write_tests → implement → 並列レビュー → 修正 → 2周目のレビュー → 最終確認（supervise）](docs/screenshot-completed.png)
 
-![失敗した run: レビュー → 裁定 → 修正ループを 2周したあと、裁定ステップで失敗](docs/screenshot-failed.png)
+![失敗した run: レビューの指摘を修正して 2周目のレビューを通ったあと、最終確認（supervise）で失敗](docs/screenshot-failed.png)
 
 ## 5分で試す
 

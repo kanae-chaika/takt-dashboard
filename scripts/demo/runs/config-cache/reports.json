@@ -1,0 +1,9 @@
+{
+  "plan.md": "plan",
+  "test-report.md": "write_tests",
+  "coder-report.md": "implement",
+  "architecture-review.md": "architecture-review",
+  "security-review.md": "security-review",
+  "testing-review.md": "testing-review",
+  "fix-report.md": "fix"
+}

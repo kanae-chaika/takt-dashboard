@@ -10,9 +10,9 @@ This is an unofficial tool and is not affiliated with the TAKT project.
 
 ![Task list: the manager's tasks on the left, loose tasks on the right](docs/screenshot-task-list.png)
 
-![A completed run: plan → write_tests → implement → parallel reviews → arbitration → final-gate](docs/screenshot-completed.png)
+![A completed run: plan → write_tests → implement → parallel reviews → fix → second round of reviews → final check (supervise)](docs/screenshot-completed.png)
 
-![A failed run: after two rounds of the review → arbitration → fix loop, it failed at the arbitration step](docs/screenshot-failed.png)
+![A failed run: after fixing the review findings and passing the second round of reviews, it failed at the final check (supervise)](docs/screenshot-failed.png)
 
 ## Try it in 5 minutes
 
