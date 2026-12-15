@@ -1156,8 +1156,9 @@ function startListPage(){
     // 描き直した後も、押した見出しにフォーカスを残す（「両方を表示」は両方に戻すと消えるので、出していた欄の見出しへ移す）
     if (col) { const prev = listColumn; listColumn = col === 'all' || col === listColumn ? '' : col; focusTo = 'col ' + (col === 'all' ? prev : col); }
     else if (filter) {
-      // 開いたたたみは、別の絞り込みに移ったら閉じる（残すと、移った先でも全部開いて、カラムの幅まで変わるため）
-      if (filter !== listFilter) { openGoals.clear(); openMgrs.clear(); isLooseOpen = false; }
+      // 開いたたたみは、絞り込みを押したら閉じる。別の絞り込みに移ったときに残すと、移った先でも全部開くため。
+      // 選んでいる絞り込みを押し直したときも閉じる（「すべて」はロゴと同じ / なのに、ロゴだけ閉じると食い違って見えるため）
+      openGoals.clear(); openMgrs.clear(); isLooseOpen = false;
       listFilter = filter;
       showFilterUrl(filter);
     }

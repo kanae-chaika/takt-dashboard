@@ -1290,7 +1290,7 @@ test('枠を詰めて並べる: たたみを開いても枠の左右の位置は
 
 // ---------- 絞り込みを変えたとき ----------
 
-test('「すべて表示（ほか N件）」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る（どちらの向きでも。同じ絞り込みを押し直しても閉じない）', async (t) => {
+test('「すべて表示（ほか N件）」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる絞り込みを押し直しても）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   looseRuns(w, repo);
@@ -1301,14 +1301,16 @@ test('「すべて表示（ほか N件）」を開いた後に別の絞り込み
     press(page.app, 'すべて表示（ほか 5件）');
     await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分の表示');
     filterButton(page, from).click();
-    assert.equal(tiles(page.app).length, 25, '同じ絞り込みの押し直しで閉じた');
+    assert.equal(tiles(page.app).length, 20, from + ' の押し直し');
+    press(page.app, 'すべて表示（ほか 5件）');
+    await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分をもう一度表示');
     filterButton(page, to).click();
     assert.equal(tiles(page.app).length, 20, from + ' → ' + to);
     assert.ok(byText(page.app, 'すべて表示（ほか 5件）'));
   }
 });
 
-test('「ほか N件を表示」「終了したゴール N件」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る', async (t) => {
+test('「ほか N件を表示」「終了したゴール N件」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる「すべて」を押し直しても）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: '進行中のゴール', createdAt: day(5) });
@@ -1324,6 +1326,12 @@ test('「ほか N件を表示」「終了したゴール N件」を開いた後�
   filterButton(page, 'すべて').click();
   assert.equal(tiles(page.app).length, 3);
   assert.ok(byText(page.app, 'ほか 2件を表示'));
+  assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
+  press(page.app, 'ほか 2件を表示');
+  press(page.app, '終了したゴール 1件');
+  await waitFor(() => tiles(page.app).length === 6, '「すべて」のたたんだ分の表示');
+  filterButton(page, 'すべて').click();
+  assert.equal(tiles(page.app).length, 3);
   assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
 });
 
