@@ -399,6 +399,10 @@ test('stepCount は、積み直していない run では currentIteration と�
   const run = runPath('20261102-101700-count');
   writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, [devStep('plan', 1), devStep('write_tests', 2), devStep('implement', 3)]);
   assert.equal((await getState(run)).stepCount, 3);
+  // ログの先頭の step_start が読めなくても、少なく数えない
+  const broken = runPath('20261102-101705-count-broken');
+  writeRun(broken, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 3 }, [devStep('implement', 3)]);
+  assert.equal((await getState(broken)).stepCount, 3);
 });
 
 test('stepCount は、積み直した run では、前の run の分を除いて、この run で始まった step だけを数える（並列の子と、同じ iteration のリトライは数えない）', async (t) => {
