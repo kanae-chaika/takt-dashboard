@@ -33,7 +33,7 @@
 
 - **run**: takt の 1回の実行。`<root>/.takt/runs/<slug>/` に `meta.json`（status・currentStep・startTime など）・`logs/*.jsonl`（イベント）・`reports/*.md` が入る。`takt ui` から起動した run は `~/.takt/state/projects/<id>/runs/` にある
 - **takt の設定ディレクトリ**: `~/.takt`。環境変数 `TAKT_CONFIG_DIR` があればそのディレクトリ（takt の `getGlobalConfigDir()` と同じ決め方。サーバーでは `TAKT_DIR`）。この文書の `~/.takt` はこれを指す。`path.join(HOME, '.takt')` を直接書かず `TAKT_DIR` を使う
-- **step / iteration**: ワークフローのステップ（plan・implement など）と、run 全体で何個目の step の実行か（`plan#1` → `write_tests#2` → … と、step をまたいで通しで増える。`meta.json` の `currentIteration` も同じ数）。タイムラインのキーは `step#iteration`
+- **step / iteration**: ワークフローのステップ（plan・implement など）と、run 全体で何個目の step の実行か（`plan#1` → `write_tests#2` → … と、step をまたいで通しで増える。`meta.json` の `currentIteration` も同じ数）。積み直した（requeue した）run では 1 に戻らず、前の run の続きから数える（takt 0.79.0 で確認）ので、画面の「Nstep経過」はこの run の最初の `step_start` から数える（`stepCountOf()`）。タイムラインのキーは `step#iteration`
 - **phase**: step の中の execute → report → judge。judge の結果は `phase_complete`（phaseName が judge）の `content` に一致した rule のラベル（`approved` / `needs_fix` など）、理由は `phase_judge_stage` の `response`（structured output の JSON）に入る
 - **並列の子（sub）**: 並列ステップの子。イベントに provider / model が無いので、usage_events のログがあればそこから、無ければ run 開始時点の routing から引く（`ladder` / `pool` / `assignments` / `personas` のように設定から決まらないものは null）
 - 読んでいるイベント種別: `step_start` / `step_complete` / `phase_start` / `phase_complete` / `phase_judge_stage`

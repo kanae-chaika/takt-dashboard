@@ -1992,8 +1992,8 @@ async function pageWithSteps(steps) {
   let n = 0, cur = steps;
   page.setSteps = (s) => { cur = s; };
   stubState(page, () => {
-    const { segments, stepName, stepIndex, meta = {}, maxSteps = 30 } = cur;
-    const body = { ...real, active: { ...real.active, segments, stepName, stepIndex, maxSteps, meta: { ...real.active.meta, ...meta, updatedAt: '2026-10-29T01:03:' + String(n++).padStart(2, '0') + '.000Z' } } };
+    const { segments, stepName, stepIndex, stepCount, meta = {}, maxSteps = 30 } = cur;
+    const body = { ...real, active: { ...real.active, segments, stepName, stepIndex, stepCount, maxSteps, meta: { ...real.active.meta, ...meta, updatedAt: '2026-10-29T01:03:' + String(n++).padStart(2, '0') + '.000Z' } } };
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
   });
   await page.ctx.tick();
@@ -2024,9 +2024,9 @@ function stepBar(page) {
     now: texts.filter((x, i) => nameEls[i][0].classList.contains('now')),
   };
 }
-const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 7 } };
+const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, stepCount: 7, meta: { status: 'running', currentStep: 'develop' } };
 
-test('タスク欄の「step」の行は「いまの step の名前 · Nstep経過」（N は run 全体の通し番号）で、何番目・上限（max_steps）は出さない', async () => {
+test('タスク欄の「step」の行は「いまの step の名前 · Nstep経過」（N はこの run で何個目の step か）で、何番目・上限（max_steps）は出さない', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
   assert.equal(stepRowText(page), 'peer-review · 7step経過');
   assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
@@ -2129,8 +2129,8 @@ test('タスク欄は、再描画してもスクロール位置が残る', async
 test('区切りは .bar の中に区切りの数だけ並び、状態ごとのクラスが付く。名前はその下に同じ順で並ぶ', async (t) => {
   const cases = {
     '進行中': [RUNNING_AT_REVIEW, ['done', 'pending', 'done', 'done', 'run']],
-    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, meta: { status: 'failed', currentIteration: 3 } }, ['done', 'pending', 'done', 'err', 'pending']],
-    '中断': [{ segments: segsOf(['done', 'intr', 'pending', 'pending', 'pending']), stepName: 'replan', stepIndex: 2, meta: { status: 'interrupted', currentIteration: 2 } }, ['done', 'intr', 'pending', 'pending', 'pending']],
+    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, stepCount: 3, meta: { status: 'failed' } }, ['done', 'pending', 'done', 'err', 'pending']],
+    '中断': [{ segments: segsOf(['done', 'intr', 'pending', 'pending', 'pending']), stepName: 'replan', stepIndex: 2, stepCount: 2, meta: { status: 'interrupted' } }, ['done', 'intr', 'pending', 'pending', 'pending']],
   };
   for (const [name, [steps, bar]] of Object.entries(cases)) {
     await t.test(name, async () => {
@@ -2144,9 +2144,9 @@ test('区切りは .bar の中に区切りの数だけ並び、状態ごとの�
 test('名前を黄（now）にするのは進行中の run のいまの step だけ。前に戻って run の区切りが複数あっても 1つ、終わった run では付けない', async (t) => {
   const cases = {
     '先頭から順に進んでいる': [RUNNING_AT_REVIEW, ['peer-review']],
-    'peer-review から replan に戻った': [{ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, meta: { status: 'running', currentIteration: 8 } }, ['replan']],
-    '完了': [{ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'completed', currentIteration: 7 } }, []],
-    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, meta: { status: 'failed', currentIteration: 3 } }, []],
+    'peer-review から replan に戻った': [{ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, stepCount: 8, meta: { status: 'running' } }, ['replan']],
+    '完了': [{ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, stepCount: 7, meta: { status: 'completed' } }, []],
+    '失敗': [{ segments: segsOf(['done', 'pending', 'done', 'err', 'pending']), stepName: 'implement', stepIndex: 4, stepCount: 3, meta: { status: 'failed' } }, []],
   };
   for (const [name, [steps, now]] of Object.entries(cases)) {
     await t.test(name, async () => {
@@ -2156,23 +2156,34 @@ test('名前を黄（now）にするのは進行中の run のいまの step だ
 });
 
 test('完了した run の「step」の行は、最後の step の名前を出さず「Nstepで完了」', async () => {
-  const page = await pageWithSteps({ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, meta: { status: 'completed', currentIteration: 7 } });
+  const page = await pageWithSteps({ segments: segsOf(['done', 'pending', 'done', 'done', 'done']), stepName: 'peer-review', stepIndex: 5, stepCount: 7, meta: { status: 'completed' } });
   assert.equal(stepRowText(page), '7stepで完了');
 });
 
+test('積み直した run の「step」の行は、前の run の続きの番号（currentIteration）ではなく、この run で始まった step の数を出す。完了した run も同じ', async () => {
+  const steps = { ...RUNNING_AT_REVIEW, stepCount: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 8 } };
+  assert.equal(stepRowText(await pageWithSteps(steps)), 'peer-review · 5step経過');
+  assert.equal(stepRowText(await pageWithSteps({ ...steps, meta: { ...steps.meta, status: 'completed' } })), '5stepで完了');
+});
+
+test('何個目の step か分からない run（stepCount が null）は、いまの step の名前だけを出す', async () => {
+  const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, stepCount: null, meta: { status: 'running', currentStep: 'develop', currentIteration: 8 } });
+  assert.equal(stepRowText(page), 'peer-review');
+});
+
 test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · Nstep経過」', async () => {
-  const page = await pageWithSteps({ segments: [], stepName: 'plan', stepIndex: null, meta: { status: 'running', currentStep: 'develop', currentIteration: 1 } });
+  const page = await pageWithSteps({ segments: [], stepName: 'plan', stepIndex: null, stepCount: 1, meta: { status: 'running', currentStep: 'develop' } });
   assert.deepEqual(stepBar(page), { bar: null, names: null });
   assert.equal(stepRowText(page), 'plan · 1step経過');
 });
 
 test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「Nstep経過」だけにする（先頭に「·」を出さない）', async () => {
-  const page = await pageWithSteps({ segments: [], stepName: null, stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
+  const page = await pageWithSteps({ segments: [], stepName: null, stepIndex: null, stepCount: 1, meta: { status: 'running' } });
   assert.equal(stepRowText(page), '1step経過');
 });
 
 test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · Nstep経過」', async () => {
-  const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, meta: { status: 'running', currentIteration: 1 } });
+  const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, stepCount: 1, meta: { status: 'running' } });
   const b = stepBar(page);
   assert.deepEqual(b.bar, ['pending', 'pending', 'pending']);
   assert.deepEqual(b.now, []);
@@ -2180,7 +2191,7 @@ test('いまの step がどの区切りにも当たらないときは、バー�
 });
 
 test('step の名前（yaml・ログ由来）は HTML として解釈せず、文字のまま出す', async () => {
-  const page = await pageWithSteps({ segments: [{ name: '<i>x</i>', state: 'run' }], stepName: '<i>x</i>', stepIndex: 1, meta: { status: 'running', currentIteration: 1 } });
+  const page = await pageWithSteps({ segments: [{ name: '<i>x</i>', state: 'run' }], stepName: '<i>x</i>', stepIndex: 1, stepCount: 1, meta: { status: 'running' } });
   assert.equal(page.document.querySelectorAll('section.c2 i').length, 0, '<i> の要素ができていない');
   assert.equal(stepRowText(page), '<i>x</i> · 1step経過');
   assert.deepEqual(stepBar(page).names, ['<i>x</i>']);
@@ -2189,7 +2200,7 @@ test('step の名前（yaml・ログ由来）は HTML として解釈せず、�
 test('2秒ごとの再描画で区切りの状態が変わっても、バーと名前の行は 1組のまま、新しい状態で描き直される', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
   assert.deepEqual(stepBar(page).bar, ['done', 'pending', 'done', 'done', 'run'], '最初の描画（前提）');
-  page.setSteps({ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, meta: { status: 'running', currentIteration: 8 } });
+  page.setSteps({ segments: segsOf(['done', 'run', 'run', 'run', 'run']), stepName: 'replan', stepIndex: 2, stepCount: 8, meta: { status: 'running' } });
   await page.ctx.tick();
   await page.ctx.tick();
   const b = stepBar(page);
