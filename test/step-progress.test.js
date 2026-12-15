@@ -407,7 +407,7 @@ test('stepCount は、積み直していない run では currentIteration と�
 
 test('stepCount は、積み直した run では、前の run の分を除いて、この run で始まった step だけを数える（並列の子と、同じ iteration のリトライは数えない）', async (t) => {
   // takt 0.79.0 は、積み直した run の iteration を前の run の続きから始める
-  const events = [devStep('write_tests', 4), devStep('implement', 5), devStep('implement', 5),
+  const events = [{ type: 'workflow_start', workflowName: 'devwf' }, { type: 'workflow_call_start', step: 'develop' }, devStep('write_tests', 4), devStep('implement', 5), devStep('implement', 5),
     { type: 'phase_start', step: 'kid', iteration: 5, phaseName: 'execute', workflow: 'core', timestamp: at(5) }, devStep('peer-review', 6)];
   for (const status of ['running', 'completed', 'failed']) {
     await t.test(status, async () => {
@@ -416,6 +416,16 @@ test('stepCount は、積み直した run では、前の run の分を除いて
       assert.equal((await getState(run)).stepCount, 3);
     });
   }
+});
+
+test('stepCount は、積み直した run のログの先頭が欠けていて、最初の step_start が分からなければ null（少なく数えない）', async () => {
+  const start = { type: 'workflow_start', workflowName: 'devwf' };
+  const phase = { type: 'phase_start', step: 'write_tests', iteration: 4, phaseName: 'execute', workflow: 'core', timestamp: at(4) };
+  const rest = [devStep('implement', 5), devStep('peer-review', 6)];
+  const get = async (slug, events) => { const run = runPath(slug); writeRun(run, { status: 'running', workflow: 'devwf', currentStep: 'develop', currentIteration: 6, resume_mode: 'requeue' }, events); return (await getState(run)).stepCount; };
+  assert.equal(await get('20261102-101716-requeue-whole', [start, devStep('write_tests', 4), phase, ...rest]), 3);
+  assert.equal(await get('20261102-101717-requeue-nostep', [start, phase, ...rest]), null, '最初の step_start だけが読めない');
+  assert.equal(await get('20261102-101718-requeue-nohead', rest), null, 'ログの先頭がまとめて無い');
 });
 
 test('step_start が無い run の stepCount は、積み直した run なら null（前の run の分が分からない）、それ以外は currentIteration、currentIteration も無ければ null', async () => {

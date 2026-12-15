@@ -619,13 +619,15 @@ function timeline(runDir, events, routing, meta, stepTagsOf) {
 // 前の run の分まで入り、タイムラインに並ぶ step より多くなるので、この run の最初の step_start の番号から数える。
 // step_start の数を数えないのは、レート上限などのリトライで同じ iteration の step_start がもう一度書かれるため。
 // 積み直した印（source_run_slug・resume_mode）の無い run は 1 から始まるので、currentIteration をそのまま出す（ログの先頭の step_start が読めないときに、数を少なく出さないため）。
-// 積み直した run で step_start が読めないときは、前の run の分が分からないので null（数を出さない）
+// 積み直した run で最初の step_start が読めないときは、前の run の分が分からないので null（数を出さない）。
+// ログは workflow_start で始まり、最初の step_start より前に step の記録は無い（takt 0.79.0 の run で確認）。そうなっていなければ、先頭が欠けていて、残った step_start は最初のものではないとみなす
 function stepCountOf(events, meta) {
   const n = meta.currentIteration;
   if (!Number.isInteger(n)) return null;
   if (!meta.source_run_slug && !meta.resume_mode) return n;
-  const first = events.find((e) => e.type === 'step_start' && Number.isInteger(e.iteration))?.iteration;
-  return first !== undefined && n >= first ? n - first + 1 : null;
+  const at = events.findIndex((e) => /^(step|phase)_/.test(e.type)), first = events[at];
+  if (events[0]?.type !== 'workflow_start' || first?.type !== 'step_start' || !Number.isInteger(first.iteration)) return null;
+  return n >= first.iteration ? n - first.iteration + 1 : null;
 }
 // タスク欄のバーの区切りごとの状態と、いまの step。segs は stepSegmentsFor の結果（null ならバーを出さない）。
 // いまの step は step_start の stack から取る（takt 0.79.0。入れ子のワークフローでは meta.currentStep に最上位の step が入るため）。
