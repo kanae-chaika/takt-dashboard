@@ -2166,9 +2166,12 @@ test('積み直した run の「step」の行は、前の run の続きの番号
   assert.equal(stepRowText(await pageWithSteps({ ...steps, meta: { ...steps.meta, status: 'completed' } })), '5stepで完了');
 });
 
-test('何個目の step か分からない run（stepCount が null）は、いまの step の名前だけを出す', async () => {
+test('何個目の step か分からない run（stepCount が null）は、いまの step の名前だけを出す。完了した run は、最後の step の名前を出さず「完了」だけ', async () => {
   const page = await pageWithSteps({ ...RUNNING_AT_REVIEW, stepCount: null, meta: { status: 'running', currentStep: 'develop', currentIteration: 8 } });
   assert.equal(stepRowText(page), 'peer-review');
+  page.setSteps({ ...RUNNING_AT_REVIEW, stepCount: null, meta: { status: 'completed', currentStep: 'develop', currentIteration: 8 } });
+  await page.ctx.tick();
+  assert.equal(stepRowText(page), '完了');
 });
 
 test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · Nstep経過」', async () => {

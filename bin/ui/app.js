@@ -642,9 +642,9 @@ async function tick(){
   const segs = a.segments ?? [];
   // 「step」の行。stepCount はこの run で何個目の step の実行か（step をまたいで通しで増える）なので「Nstep経過」と書く。
   // meta の currentIteration は、積み直した run では前の run の続きの番号なので使わない（サーバーの stepCountOf）
-  // 完了した run は、最後の step の名前を出さず「Nstepで完了」にする（最後の step を「いま」のように見せないため）。失敗・中断は、止まった step が分かるよう名前を残す
+  // 完了した run は、最後の step の名前を出さず「Nstepで完了」にする（最後の step を「いま」のように見せないため。数が分からなければ「完了」だけ）。失敗・中断は、止まった step が分かるよう名前を残す
   const n = a.stepCount;
-  const stepVal = m.status === 'completed' && n != null ? esc(n) + 'stepで完了' : [a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : ''].filter(Boolean).join(' · ');
+  const stepVal = m.status === 'completed' ? (n != null ? esc(n) + 'stepで' : '') + '完了' : [a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : ''].filter(Boolean).join(' · ');
   // SEG_NAME_MAX より長い名前は「…」になるので、Tab でフォーカスして全部の名前を出せるようにする（短い名前まで Tab の止まる所を増やさない）。
   // 狭い幅で短い名前まで「…」になったときは、描画の後に markCutSteps が測って足す
   // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）。ここでは文字数で見積もり、描画の後に fitStepColumns が実際の幅に詰める
