@@ -1057,12 +1057,16 @@ function isTipHeld(){
 }
 function showTip(el){
   const tip = document.getElementById('tip'), gap = 6, margin = 8, t = tip.querySelector('.tipt');
-  const r = el.getBoundingClientRect(), H = window.innerHeight || 0;
+  // タイルの吹き出しは、タイトルの文字（.tt）の上に重ねて出す。タイルの下に出すと、タイトルから離れるうえに、下の段のタイルを覆うため。
+  // カーソルは下のタイルへ通る（pointer-events:none）ので、重ねてもタイルは押せる。ゴールの目的は、文字をドラッグで選べるように重ねず、下か上に出す
+  const title = el.querySelector('.tt');
+  const r = (title ?? el).getBoundingClientRect(), H = window.innerHeight || 0;
   const below = H - r.bottom - gap - margin, above = r.top - gap - margin;
   // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。要素の下と上の空きの広いほうに入る行数まで。
   // 要素を覆うと、カーソルが吹き出しの中に入ったことになって、要素に戻れず吹き出しも消えないため。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
   // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
-  const fit = Math.floor((Math.max(below, above) - 16) / 21);
+  // 重ねるタイルは、画面の高さに入る行数まで
+  const fit = Math.floor(((title ? H - margin * 2 : Math.max(below, above)) - 16) / 21);
   // 1行も入らないときは出さない（縮めても上下の padding の分は要素を覆い、1行に満たない高さでは読めないため）
   if (fit < 1) { hideTip(); return; }
   tipFor = el;
@@ -1075,8 +1079,10 @@ function showTip(el){
   // 中をスクロールできる吹き出しだけ、カーソルを受け止める（data-scrollable）。収まる吹き出しは今までどおり下の要素へ通す（タイルの吹き出しが下のタイルの上を覆い、押せなくなるため）
   if (t.scrollHeight > t.clientHeight) tip.setAttribute('data-scrollable', ''); else tip.removeAttribute('data-scrollable');
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 要素の下に出す。下に入らないときは、上のほうが広ければ上に出す。左右は画面からはみ出さないようにずらす
+  // 左右は画面からはみ出さないようにずらす。重ねるときは、吹き出しの左上の角をタイトルの文字の左上にそろえる
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
+  if (title) { tip.style.top = Math.max(margin, Math.min(r.top, H - h - margin)) + 'px'; return; }
+  // 要素の下に出す。下に入らないときは、上のほうが広ければ上に出す
   tip.style.top = (r.bottom + gap + h <= H || below >= above ? r.bottom + gap : Math.max(margin, r.top - gap - h)) + 'px';
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }

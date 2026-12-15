@@ -1009,6 +1009,29 @@ test('吹き出しの高さは、要素の上と下の空きの広いほうに�
   assert.equal(tip.hidden, true);
 });
 
+test('タイルの吹き出しは、タイルの下ではなく、タイトルの文字に重ねて出す。画面の端では、はみ出さないようにずらす', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261210-000000-loose', { startTime: day(10) });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip');
+  tip.offsetWidth = 300; tip.offsetHeight = 37;
+  page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
+  const tile = tileOfRun(page.app, run), title = tile.querySelector('.tt');
+  const showAt = (left, top) => {
+    tile.getBoundingClientRect = () => ({ left: left - 11, top: top - 32, right: left + 189, bottom: top + 74, width: 200, height: 106 });
+    title.getBoundingClientRect = () => ({ left, top, right: left + 178, bottom: top + 38, width: 178, height: 38 });
+    page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+    title.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+    return [tip.style.left, tip.style.top];
+  };
+  // 左上の角を、タイトルの文字の左上にそろえる
+  assert.deepEqual(showAt(400, 300), ['400px', '300px']);
+  // 右端・下端・左上の端
+  assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
+  assert.deepEqual(showAt(4, 2), ['8px', '8px']);
+});
+
 test('吹き出しは、中をスクロールできるときだけカーソルを受け止める。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
