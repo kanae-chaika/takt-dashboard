@@ -27,7 +27,7 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 async function openPage(w, search = '', { failFetch = () => false } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), failFetch };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
@@ -35,7 +35,7 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -861,7 +861,7 @@ test('「完了」のゴールでも、実行中のタスクがあれば「終�
 
 // ---------- 吹き出し ----------
 
-test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所へ出ると少し待って消え、ページの外へ出るとすぐ消え、スクロールするとカーソルの下の要素に出し直す', async (t) => {
+test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所へ出ると少し待って消え、ページの外へ出るとすぐ消える', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: 'ゴールの目的の全文' });
@@ -884,56 +884,231 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   over(page.app.querySelector('.go'));
   page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
   assert.equal(isTipShown(), false);
-  // スクロールで、カーソルの下がタイルに変わったら、タイルの吹き出しに出し直す。吹き出しの無い所に変わったら消す
-  over(page.app.querySelector('.go'));
-  page.document.elementFromPoint = () => tile.querySelector('.tt');
-  page.scroll();
-  assert.equal(isTipShown(), true);
-  assert.equal(tip.querySelector('.tipt').textContent, tile.getAttribute('data-tip'));
-  page.document.elementFromPoint = () => page.app;
-  page.scroll();
-  assert.equal(isTipShown(), false);
-  // 同じ要素の中で動いた後のスクロールは、動いた後の位置で探し直す（mouseover は要素に入ったときにしか起きない）
-  over(page.app.querySelector('.go'));
-  page.app.querySelector('.go').dispatchEvent(new FakeEvent('mousemove', { clientX: 40, clientY: 50 }));
-  const asked = [];
-  page.document.elementFromPoint = (x, y) => { asked.push([x, y]); return page.app.querySelector('.go'); };
-  page.scroll();
-  assert.deepEqual(asked, [[40, 50]]);
-  assert.equal(isTipShown(), true);
 });
 
-test('ゴールの目的を押す（Enter でも）と、全文を表示窓に出す。閉じると、描き直しで作り直された目的にフォーカスが戻る', async (t) => {
+// 要素の位置を、セレクタごとに決めた値にする（描き直しで作り直された要素にも効くよう、要素の共通の関数を差し替える）
+function placeAt(t, page, rectOf) {
+  const proto = Object.getPrototypeOf(page.app), orig = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function () { const at = rectOf(this); return at ? { left: at[0], top: at[1], right: at[0] + 200, bottom: at[1] + 20, width: 200, height: 20 } : orig.call(this); };
+  t.after(() => { proto.getBoundingClientRect = orig; });
+}
+
+test('ページをスクロールすると吹き出しが消え（カーソルが吹き出しの中でも）、カーソルを動かすまで出さない。描き直しで要素が動いたときも消える', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
-  const full = 'ゴールの目的の1行目\n' + Array.from({ length: 30 }, (_, i) => '- 項目' + (i + 1)).join('\n');
-  w.goal(repo, uuid('1'), { objective: full });
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
   await w.start();
   const page = await openList(w);
-  const viewer = page.document.getElementById('viewer');
-  page.app.querySelector('.go').click();
-  assert.equal(viewer.open, true);
-  assert.equal(page.document.getElementById('vtitle').textContent, 'ゴールの目的');
-  assert.equal(page.document.getElementById('vbody').textContent, full);
-  // 開いている間に描き直されて、目的の要素が作り直される
-  const before = page.app.querySelector('.go');
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  const isTipShown = () => tip.hidden === false;
+  let top = 300;
+  placeAt(t, page, (el) => el.matches('.go') ? [20, top] : null);
+  const go = () => page.app.querySelector('.go');
+  const over = (el, x) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: x, clientY: 10 }));
+  const move = (el, x) => el.dispatchEvent(new FakeEvent('mousemove', { clientX: x, clientY: 10 }));
+  over(go(), 10);
+  over(tipt, 11);
+  page.document.elementFromPoint = () => tipt;
+  // 描き直しの後にスクロールの位置を戻しただけなら（要素は動いていない）、出したまま
+  page.scroll();
+  assert.equal(isTipShown(), true);
+  top = 100;
+  page.scroll();
+  assert.equal(isTipShown(), false, 'スクロールしても元の位置に残った');
+  // スクロールでカーソルの下に来ただけでは出さない（出すと、ホイールが吹き出しの中のスクロールに取られる）
+  over(go(), 11);
+  move(go(), 11);
+  assert.equal(isTipShown(), false, 'カーソルを動かしていないのに出た');
+  move(go(), 12);
+  assert.equal(isTipShown(), true, 'カーソルを動かしても出ない');
+  // 中にいるあいだの描き直しで、要素が動いたら消す
+  over(tipt, 13);
+  top = 180;
   const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '開いている間の描き直し');
-  assert.notEqual(page.app.querySelector('.go'), before);
-  viewer.close();
-  await waitFor(() => page.document.activeElement === page.app.querySelector('.go'), '閉じた後に目的へフォーカスが戻る');
-  // キーボードでも開ける
-  page.app.querySelector('.go').dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
-  assert.equal(viewer.open, true);
-  assert.equal(page.document.getElementById('vbody').textContent, full);
-  viewer.close();
-  // 目的の文字をドラッグで選んだ後の click では開かない（選択が消えないように）
-  page.ctx.getSelection = () => ({ toString: () => 'ゴールの目的' });
-  page.app.querySelector('.go').click();
-  assert.equal(viewer.open, false);
+  await tick(page, () => tileOfRun(page.app, added), '要素が動く描き直し');
+  assert.equal(isTipShown(), false, '要素が動いても元の位置に残った');
 });
 
-test('吹き出しにカーソルを入れても消えない（要素との隙間を渡るあいだも消さない）。中にいるあいだは、描き直し・ページのスクロールでもそのまま。出ると少し待って消える', async (t) => {
+test('Tab で出した吹き出しは、スクロールで選んだ要素に付いていき、画面の外へ出たら消える。中を押した後は、描き直しても同じ位置に残る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  let top = 300;
+  placeAt(t, page, (el) => el.matches('.go') ? [20, top] : null);
+  const go = () => page.app.querySelector('.go');
+  const tab = () => { page.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' })); go().focus(); go().dispatchEvent(new FakeEvent('focusin')); };
+  tab();
+  assert.equal(tip.style.top, '300px');
+  top = 120;
+  page.scroll();
+  assert.equal(tip.style.top, '120px');
+  top = -50;
+  page.scroll();
+  assert.equal(tip.hidden, true, '選んだ要素が画面の外へ出ても残った');
+  // ウィンドウを低くしたときの描き直しでも、画面の中なら付いていき、外へ出たら消える
+  top = 300;
+  tab();
+  page.ctx.innerHeight = 400;
+  top = 350;
+  page.resize();
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.style.top, '350px');
+  top = 500;
+  page.resize();
+  assert.equal(tip.hidden, true, '描き直しで選んだ要素が画面の外へ出ても残った');
+  page.ctx.innerHeight = 900;
+  top = 300;
+  tab();
+  // 吹き出しの文を選んでいるあいだに描き直され、その後に中を押して選択を外す
+  page.document.elementFromPoint = () => tipt;
+  let selected = 'ゴール';
+  page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
+  tipt.dispatchEvent(new FakeEvent('mousedown'));
+  page.document._focused = null; // ブラウザは、フォーカスできない所を押すとフォーカスを外す
+  tipt.dispatchEvent(new FakeEvent('mouseup'));
+  const a = w.run(repo, '20261211-000000-a', { startTime: day(11) });
+  await tick(page, () => tileOfRun(page.app, a), '文を選んでいるあいだの描き直し');
+  tipt.dispatchEvent(new FakeEvent('mousedown'));
+  selected = '';
+  tipt.dispatchEvent(new FakeEvent('mouseup'));
+  page.scroll();
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.style.top, '300px', '別の位置へ飛んだ');
+  const b = w.run(repo, '20261212-000000-b', { startTime: day(12) });
+  await tick(page, () => tileOfRun(page.app, b), '中を押した後の描き直し');
+  assert.equal(tip.hidden, false, '中を押した後の描き直しで消えた');
+});
+
+test('指で触れると吹き出しが出たままになる（マウスで押したときだけ消す）。Tab でページの外へ抜けた後に押しても、吹き出しは出ない', async (t) => {
+  const w = createWorld(t);
+  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
+  const fire = (type, init) => go.dispatchEvent(new FakeEvent(type, init));
+  page.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' }));
+  fire('mousedown');
+  fire('focusin');
+  assert.notEqual(tip.hidden, false);
+  page.document.elementFromPoint = () => tip.hidden === false ? tip.querySelector('.tipt') : go;
+  // 指で触れると、ブラウザは pointerdown の後に mouseover・mousedown・mouseup を続けて起こす
+  fire('pointerdown', { pointerType: 'touch' });
+  fire('mouseover', { clientX: 10, clientY: 10 });
+  fire('mousedown');
+  fire('mouseup');
+  assert.equal(tip.hidden, false);
+});
+
+test('ゴールの目的を押しても、Enter を押しても、表示窓は開かない（全文は吹き出しで読める）', async (t) => {
+  const w = createWorld(t);
+  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const go = page.app.querySelector('.go');
+  go.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  go.click();
+  page.document.getElementById('tip').querySelector('.tipt').click();
+  go.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
+  assert.equal(page.document.getElementById('viewer').open, false);
+  assert.equal(go.hasAttribute('role'), false);
+});
+
+test('Tab でゴールの目的・タイルを選ぶと吹き出しが出る。上下の矢印キーで中をスクロールでき、描き直しでも残り、Esc か次の Tab で消える', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  const key = (k) => { const e = new FakeEvent('keydown', { key: k }); page.document.activeElement.dispatchEvent(e); return e.defaultPrevented; };
+  const focus = (el) => { el.focus(); el.dispatchEvent(new FakeEvent('focusin')); };
+  const tabTo = (el) => { key('Tab'); focus(el); el.dispatchEvent(new FakeEvent('keyup', { key: 'Tab' })); };
+  // Tab 以外（マウスで押した・描き直した後に戻した）のフォーカスでは出さない
+  focus(page.app.querySelector('.go'));
+  assert.notEqual(tip.hidden, false);
+  tabTo(page.app.querySelector('.go'));
+  assert.equal(tip.hidden, false);
+  assert.equal(tipt.textContent, 'ゴールの目的');
+  // 収まる文では、矢印キーはページのスクロールのまま
+  assert.equal(key('ArrowDown'), false);
+  tipt.scrollHeight = 500; tipt.clientHeight = 100;
+  assert.equal(key('ArrowDown'), true);
+  assert.equal(tipt.scrollTop, 42);
+  assert.equal(key('ArrowUp'), true);
+  assert.equal(tipt.scrollTop, 0);
+  key('ArrowDown');
+  // カーソルの下に何も無くても、描き直し・ページのスクロールでは消えない。中のスクロールの位置も残る
+  page.document.elementFromPoint = () => page.app;
+  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
+  await tick(page, () => tileOfRun(page.app, added), 'キーボードで出しているあいだの描き直し');
+  page.scroll();
+  assert.equal(tip.hidden, false);
+  assert.equal(tipt.scrollTop, 42);
+  // カーソルを動かさずに起きた mouseover では替えない
+  page.app.dispatchEvent(new FakeEvent('mouseover', { clientX: 5, clientY: 5 }));
+  tileOfRun(page.app, run).dispatchEvent(new FakeEvent('mouseover', { clientX: 5, clientY: 5 }));
+  assert.equal(tipt.textContent, 'ゴールの目的');
+  tabTo(tileOfRun(page.app, run));
+  assert.equal(tipt.textContent, tileOfRun(page.app, run).getAttribute('data-tip'));
+  key('Escape');
+  assert.equal(tip.hidden, true);
+  // 吹き出しの無い所へ移ったら消える
+  tabTo(page.app.querySelector('.go'));
+  assert.equal(tip.hidden, false);
+  tabTo(filterButton(page, '完了'));
+  assert.equal(tip.hidden, true);
+  // ほかを押したら消える
+  tabTo(page.app.querySelector('.go'));
+  page.app.dispatchEvent(new FakeEvent('mousedown'));
+  assert.equal(tip.hidden, true);
+});
+
+test('カーソルを置いて出した吹き出しは、文を選んでいても、Tab で吹き出しの無い所・ページの外へ移ると閉じ、カーソルを動かすまで出直さない。吹き出しの中へ移ったときは残る', async (t) => {
+  const w = createWorld(t);
+  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  let selected = '';
+  page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
+  const focus = (el) => { el.focus(); el.dispatchEvent(new FakeEvent('focusin')); };
+  const tabTo = (el) => { page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' })); focus(el); el.dispatchEvent(new FakeEvent('keyup', { key: 'Tab' })); };
+  page.app.querySelector('.go').dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  tipt.dispatchEvent(new FakeEvent('mousedown'));
+  selected = '目的';
+  tipt.dispatchEvent(new FakeEvent('mouseup'));
+  assert.equal(tip.hidden, false);
+  // Tab 以外（描き直した後に戻した）のフォーカスでは閉じない
+  focus(filterButton(page, '完了'));
+  assert.equal(tip.hidden, false);
+  // ブラウザは、中をスクロールできる要素に、tabindex が無くても Tab で入る（Chrome で確認）。仮の DOM はスクロールできるかを見ないので、tabindex で入れるようにする
+  tipt.setAttribute('tabindex', '0');
+  tabTo(tipt);
+  assert.equal(page.document.activeElement, tipt);
+  assert.equal(tip.hidden, false, '吹き出しの中へ移っただけで閉じた');
+  tabTo(filterButton(page, '完了'));
+  assert.equal(tip.hidden, true);
+  // 閉じると、カーソルを動かさなくても、下にある目的で mouseover が起きる。それでは出し直さない
+  selected = '';
+  const over = (x) => page.app.querySelector('.go').dispatchEvent(new FakeEvent('mouseover', { clientX: x, clientY: 10 }));
+  over(10);
+  assert.equal(tip.hidden, true, 'カーソルを動かしていないのに出直した');
+  over(11);
+  assert.equal(tip.hidden, false);
+  // Tab 以外（ほかのアプリへの切り替えなど）でページの外へ移ったときは残し、Tab で抜けたときは閉じる
+  selected = '目的';
+  page.blur();
+  assert.equal(tip.hidden, false);
+  page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' }));
+  page.blur();
+  assert.equal(tip.hidden, true, 'Tab でページの外へ抜けても残った');
+});
+
+test('吹き出しにカーソルを入れても消えない（要素との隙間を渡るあいだも消さない）。中にいるあいだは、要素が動かなければ描き直してもそのまま。出ると少し待って消える', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const full = 'ゴールの目的の1行目\n' + Array.from({ length: 30 }, (_, i) => '- 項目' + (i + 1)).join('\n');
@@ -953,7 +1128,7 @@ test('吹き出しにカーソルを入れても消えない（要素との隙�
   over(tipt);
   await sleep(500);
   assert.equal(isTipShown(), true, '吹き出しの中へ入った後に消えた');
-  // 中にいるあいだに描き直されても、ページがスクロールしても、出したまま（中でスクロールした位置も変えない）
+  // 中にいるあいだに描き直されても（スクロールの位置を戻すときの scroll も）、出したまま（中でスクロールした位置も変えない）
   page.document.elementFromPoint = () => tipt;
   tipt.scrollTop = 120;
   const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
@@ -974,60 +1149,108 @@ test('吹き出しにカーソルを入れても消えない（要素との隙�
   await waitFor(() => !isTipShown(), '吹き出しから出た後に消える');
 });
 
-test('吹き出しの高さは、要素の上と下の空きの広いほうに入る行数までにする（要素を覆わない）', async (t) => {
+test('吹き出しは、タイル・ゴールの目的の下ではなく、タイトルの文字に左上の角をそろえて重ねて出す。画面の端では、はみ出さないようにずらす', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip');
+  tip.offsetWidth = 300; tip.offsetHeight = 37;
+  page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
+  const tile = tileOfRun(page.app, run);
+  for (const title of [tile.querySelector('.tt'), page.app.querySelector('.go')]) {
+    const showAt = (left, top) => {
+      tile.getBoundingClientRect = () => ({ left: left - 11, top: top - 32, right: left + 189, bottom: top + 74, width: 200, height: 106 });
+      title.getBoundingClientRect = () => ({ left, top, right: left + 178, bottom: top + 38, width: 178, height: 38 });
+      page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+      title.dispatchEvent(new FakeEvent('mouseover', { clientX: left, clientY: top }));
+      return [tip.style.left, tip.style.top];
+    };
+    assert.deepEqual(showAt(400, 300), ['400px', '300px']);
+    // 右端・下端・左上の端
+    assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
+    assert.deepEqual(showAt(4, 2), ['8px', '8px']);
+  }
+});
+
+test('吹き出しの高さは、画面の高さに入る行数まで（ゴールの目的は 16行まで）にする。1行も入らない高さでは出さない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
   await w.start();
   const page = await openList(w);
   const tip = page.document.getElementById('tip');
   const props = {};
   tip.style.setProperty = (k, v) => { props[k] = v; };
-  tip.offsetHeight = 300;
-  page.ctx.innerHeight = 700;
-  const go = page.app.querySelector('.go');
-  const showAt = (top, bottom) => {
-    go.getBoundingClientRect = () => ({ left: 0, top, right: 200, bottom, width: 200, height: bottom - top });
+  let x = 0;
+  const linesAt = (el, height) => {
+    page.ctx.innerHeight = height;
     page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-    go.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+    el.dispatchEvent(new FakeEvent('mouseover', { clientX: ++x, clientY: 10 }));
+    return tip.hidden ? null : props['--tip-lines'];
   };
-  // 下の空き 700 - 360 - 6 - 8 = 326 が上の空き 300 - 6 - 8 = 286 より広い → 下に (326 - 16) / 21 → 14行
-  showAt(300, 360);
-  assert.equal(props['--tip-lines'], '14');
-  assert.equal(tip.style.top, '366px');
-  // 上の空き 400 - 14 = 386 が下の空き 700 - 460 - 14 = 226 より広い → 上に (386 - 16) / 21 → 17行。ゴールの目的なので 16行まで
-  tip.offsetHeight = 352;
-  showAt(400, 460);
-  assert.equal(props['--tip-lines'], '16');
-  assert.equal(tip.style.top, (400 - 6 - 352) + 'px');
-  // 上下とも 1行も入らない（上の空き 40 - 14 = 26 < 16 + 21）ときは出さない（要素を覆う）。上下の padding も入らない空きでも同じ
-  page.ctx.innerHeight = 150;
-  showAt(40, 146);
-  assert.equal(tip.hidden, true);
-  page.ctx.innerHeight = 130;
-  showAt(20, 126);
-  assert.equal(tip.hidden, true);
+  const go = page.app.querySelector('.go'), tile = tileOfRun(page.app, run);
+  // 画面の上下の余白 8 × 2 と、吹き出しの上下の padding 8 × 2 を除いた高さに入る行数（1行 21px）
+  assert.equal(linesAt(go, 32 + 21 * 10), '10');
+  assert.equal(linesAt(go, 32 + 21 * 30), '16');
+  assert.equal(linesAt(tile, 32 + 21 * 30), '30');
+  assert.equal(linesAt(go, 32 + 20), null);
 });
 
-test('吹き出しは、中をスクロールできるときだけカーソルを受け止める。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
+test('ゴールの目的の文字を押すと吹き出しが消える（ドラッグで選ぶ文字を隠さない）。Esc で閉じた後は、カーソルを動かすまで同じ所に出し直さない', async (t) => {
+  const w = createWorld(t);
+  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
+  const over = (x) => go.dispatchEvent(new FakeEvent('mouseover', { clientX: x, clientY: 10 }));
+  over(10);
+  go.dispatchEvent(new FakeEvent('mousedown'));
+  assert.equal(tip.hidden, true);
+  go.dispatchEvent(new FakeEvent('mouseup'));
+  assert.equal(tip.hidden, true);
+  over(10);
+  assert.equal(tip.hidden, false);
+  page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+  over(10); // 吹き出しが消えてカーソルの下が目的に変わったときに、ブラウザが起こす mouseover
+  assert.equal(tip.hidden, true);
+  over(11);
+  assert.equal(tip.hidden, false);
+});
+
+test('カーソルを受け止めるのは、ゴールの吹き出し（長さにかかわらず）と、中をスクロールできる吹き出しだけ。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
+  const loose = w.run(repo, '20261209-000000-loose', { startTime: day(9) });
   await w.start();
   const page = await openList(w);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   const isTipShown = () => tip.hidden === false;
-  const over = (el, init = {}) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10, ...init }));
+  let x = 10;
+  const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: x++, clientY: 10 }));
   const esc = () => page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-  // 収まる吹き出しは、カーソルを下の要素へ通す
+  // 収まるタイルの吹き出しは、カーソルを下のタイルへ通す。ゴールの吹き出しは、収まる長さでも受け止める（文字を選べるように）
+  over(tileOfRun(page.app, loose));
+  assert.equal(tip.hasAttribute('data-hoverable'), false);
   over(page.app.querySelector('.go'));
-  assert.equal(tip.hasAttribute('data-scrollable'), false);
+  assert.equal(tip.hasAttribute('data-hoverable'), true);
+  // スクロールする文が無いときにホイールを回したら、吹き出しを消してページを動かす
+  const short = new FakeEvent('wheel');
+  tipt.dispatchEvent(short);
+  assert.equal(short.defaultPrevented, false);
+  assert.equal(isTipShown(), false);
+  over(page.app.querySelector('.go'));
   esc();
   assert.equal(isTipShown(), false, 'Esc で閉じない');
-  // 中をスクロールできる吹き出しは、カーソルを受け止める
+  // 中をスクロールできる吹き出しは、タイルでも受け止める
   tipt.scrollHeight = 500; tipt.clientHeight = 100;
+  over(tileOfRun(page.app, loose));
+  assert.equal(tip.hasAttribute('data-hoverable'), true);
   over(page.app.querySelector('.go'));
-  assert.equal(tip.hasAttribute('data-scrollable'), true);
   // 余白でホイールを回しても後ろのページを動かさない。文の中のホイールは止めない（文をスクロールする）
   const wheel = (el) => { const e = new FakeEvent('wheel'); el.dispatchEvent(e); return e.defaultPrevented; };
   assert.equal(wheel(tip), true);
@@ -1267,7 +1490,7 @@ test('枠を詰めて並べる: たたみを開いても枠の左右の位置は
 
 // ---------- 絞り込みを変えたとき ----------
 
-test('「すべて表示（ほか N件）」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る（どちらの向きでも。同じ絞り込みを押し直しても閉じない）', async (t) => {
+test('「すべて表示（ほか N件）」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる絞り込みを押し直しても）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   looseRuns(w, repo);
@@ -1278,14 +1501,16 @@ test('「すべて表示（ほか N件）」を開いた後に別の絞り込み
     press(page.app, 'すべて表示（ほか 5件）');
     await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分の表示');
     filterButton(page, from).click();
-    assert.equal(tiles(page.app).length, 25, '同じ絞り込みの押し直しで閉じた');
+    assert.equal(tiles(page.app).length, 20, from + ' の押し直し');
+    press(page.app, 'すべて表示（ほか 5件）');
+    await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分をもう一度表示');
     filterButton(page, to).click();
     assert.equal(tiles(page.app).length, 20, from + ' → ' + to);
     assert.ok(byText(page.app, 'すべて表示（ほか 5件）'));
   }
 });
 
-test('「ほか N件を表示」「終了したゴール N件」を開いた後に別の絞り込みへ移ると、たたんだ状態に戻る', async (t) => {
+test('「ほか N件を表示」「終了したゴール N件」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる「すべて」を押し直しても）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: '進行中のゴール', createdAt: day(5) });
@@ -1301,6 +1526,12 @@ test('「ほか N件を表示」「終了したゴール N件」を開いた後�
   filterButton(page, 'すべて').click();
   assert.equal(tiles(page.app).length, 3);
   assert.ok(byText(page.app, 'ほか 2件を表示'));
+  assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
+  press(page.app, 'ほか 2件を表示');
+  press(page.app, '終了したゴール 1件');
+  await waitFor(() => tiles(page.app).length === 6, '「すべて」のたたんだ分の表示');
+  filterButton(page, 'すべて').click();
+  assert.equal(tiles(page.app).length, 3);
   assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
 });
 
