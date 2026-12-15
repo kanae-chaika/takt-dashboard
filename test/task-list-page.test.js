@@ -27,7 +27,7 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 async function openPage(w, search = '', { failFetch = () => false } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), failFetch };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
@@ -35,7 +35,7 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -1053,6 +1053,44 @@ test('Tab でゴールの目的・タイルを選ぶと吹き出しが出る。�
   tabTo(page.app.querySelector('.go'));
   page.app.dispatchEvent(new FakeEvent('mousedown'));
   assert.equal(tip.hidden, true);
+});
+
+test('カーソルを置いて出した吹き出しは、文を選んでいても、Tab で吹き出しの無い所・ページの外へ移ると閉じ、カーソルを動かすまで出直さない。吹き出しの中へ移ったときは残る', async (t) => {
+  const w = createWorld(t);
+  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
+  await w.start();
+  const page = await openList(w);
+  const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
+  let selected = '';
+  page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
+  const focus = (el) => { el.focus(); el.dispatchEvent(new FakeEvent('focusin')); };
+  const tabTo = (el) => { page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' })); focus(el); el.dispatchEvent(new FakeEvent('keyup', { key: 'Tab' })); };
+  page.app.querySelector('.go').dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
+  tipt.dispatchEvent(new FakeEvent('mousedown'));
+  selected = '目的';
+  tipt.dispatchEvent(new FakeEvent('mouseup'));
+  assert.equal(tip.hidden, false);
+  // Tab 以外（描き直した後に戻した）のフォーカスでは閉じない
+  focus(filterButton(page, '完了'));
+  assert.equal(tip.hidden, false);
+  tabTo(tipt);
+  assert.equal(tip.hidden, false, '吹き出しの中へ移っただけで閉じた');
+  tabTo(filterButton(page, '完了'));
+  assert.equal(tip.hidden, true);
+  // 閉じると、カーソルを動かさなくても、下にある目的で mouseover が起きる。それでは出し直さない
+  selected = '';
+  const over = (x) => page.app.querySelector('.go').dispatchEvent(new FakeEvent('mouseover', { clientX: x, clientY: 10 }));
+  over(10);
+  assert.equal(tip.hidden, true, 'カーソルを動かしていないのに出直した');
+  over(11);
+  assert.equal(tip.hidden, false);
+  // Tab 以外（ほかのアプリへの切り替えなど）でページの外へ移ったときは残し、Tab で抜けたときは閉じる
+  selected = '目的';
+  page.blur();
+  assert.equal(tip.hidden, false);
+  page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' }));
+  page.blur();
+  assert.equal(tip.hidden, true, 'Tab でページの外へ抜けても残った');
 });
 
 test('吹き出しにカーソルを入れても消えない（要素との隙間を渡るあいだも消さない）。中にいるあいだは、要素が動かなければ描き直してもそのまま。出ると少し待って消える', async (t) => {

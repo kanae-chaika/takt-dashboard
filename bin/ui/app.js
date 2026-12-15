@@ -1053,11 +1053,11 @@ const TIP_KEY_SCROLL = 42; // 上下の矢印キーで吹き出しの中を動�
 // 要素・吹き出しから出たときに消すまでの待ち（ms）。カーソルが少し外れただけで消さないため
 const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
-// Esc で閉じたときのカーソルの位置。吹き出しは要素に重なっているので、閉じるとカーソルの下が要素に変わり、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
-let tipEscAt = null;
+// キー（Esc・Tab）で閉じたときのカーソルの位置。吹き出しは要素に重なっているので、閉じるとカーソルの下が要素に変わり、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
+let tipKeyClosedAt = null;
 let isTipDragging = false; // 吹き出しの中でボタンを押したまま（文を選んでいる途中）
 // 吹き出しの文を選んでいる途中か、選んだ文が残っているあいだは、カーソルが外にあっても、描き直し・スクロールでも消さない（消すと選んだ文が消えて、コピーできないため）。
-// 閉じるのは、ほかを押して選択を外したときか Esc
+// 閉じるのは、ほかを押して選択を外したとき・Tab でほかへ移ったとき・Esc
 function isTipHeld(){
   if (isTipDragging) return true;
   const sel = window.getSelection?.();
@@ -1097,6 +1097,7 @@ function showTip(el){
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
 function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; const tip = document.getElementById('tip'); if (tip) { tip.hidden = true; tip.querySelector('.tipt').textContent = ''; } } // 文を消すのは、次に同じ文を出したときに中のスクロールの位置を先頭に戻すため
+function hideTipByKey(){ tipKeyClosedAt = { ...tipAt }; hideTip(); }
 function hideTipSoon(){ if (!tipHideTimer) tipHideTimer = setTimeout(hideTip, TIP_HIDE_DELAY); }
 const underCursor = () => document.elementFromPoint?.(tipAt.x, tipAt.y) ?? null;
 const isCursorInTip = () => Boolean(underCursor()?.closest('#tip'));
@@ -1156,8 +1157,8 @@ function startListPage(){
     const isStill = tipAt.x === e.clientX && tipAt.y === e.clientY;
     tipAt.x = e.clientX; tipAt.y = e.clientY;
     if (isTipHeld() || (isStill && (isTipByKey || isTipPaused))) return;
-    if (tipEscAt && tipEscAt.x === e.clientX && tipEscAt.y === e.clientY) return;
-    tipEscAt = null;
+    if (tipKeyClosedAt && tipKeyClosedAt.x === e.clientX && tipKeyClosedAt.y === e.clientY) return;
+    tipKeyClosedAt = null;
     hoverTip(e.target);
   });
   // 同じ要素の中で動いても mouseover は起きないので、描き直しの後に探し直す位置は mousemove で取っておく。スクロールした後に初めて動いたときは、ここで吹き出しを出す
@@ -1168,20 +1169,23 @@ function startListPage(){
   }, { passive: true });
   document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && !isTipHeld() && !isTipByKey) hideTip(); }); // ページの外へ出た（吹き出しの文を選んでいるあいだは、選択を残すために消さない）
   window.addEventListener('scroll', onPageScroll, { passive: true });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) { tipEscAt = { ...tipAt }; hideTip(); } }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTipByKey(); }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') { isTabbing = true; if (isTipByKey) hideTip(); return; }
+    if (e.key === 'Tab') { isTabbing = true; if (isTipByKey) hideTipByKey(); return; }
     // 長い文は、上下の矢印キーで吹き出しの中をスクロールする（中に収まる文のときは、ページのスクロールのまま）
     const step = { ArrowUp: -TIP_KEY_SCROLL, ArrowDown: TIP_KEY_SCROLL }[e.key];
     if (step && isTipByKey && isTipScrollable()) { e.preventDefault(); document.querySelector('#tip .tipt').scrollTop += step; }
   });
   document.addEventListener('keyup', (e) => { if (e.key === 'Tab') isTabbing = false; });
-  window.addEventListener('blur', () => { isTabbing = false; }); // Tab でページの外（アドレスバーなど）へ抜けると、keyup が届かない
+  // Tab でページの外（アドレスバーなど）へ抜けると、keyup が届かない。#tip はページの末尾にあるので、文を選んだ後の Tab はページの外へ抜ける。そのときも閉じる
+  window.addEventListener('blur', () => { if (isTabbing && tipFor) hideTipByKey(); isTabbing = false; });
   document.addEventListener('focusin', (e) => {
     if (!isTabbing) return;
     isTabbing = false;
     const el = e.target.closest?.('[data-tip]');
     if (el) { cancelHideTip(); showTip(el); isTipByKey = tipFor === el; }
+    // 吹き出しの無い所（リンク・絞り込みなど）へ移ったら、カーソルを置いて出した吹き出し・文を選んでいる吹き出しも閉じる。長い文の吹き出しは中にフォーカスが入るので、そのときは残す
+    else if (tipFor && !e.target.closest?.('#tip')) hideTipByKey();
   });
   // 吹き出しの余白（文の外）でホイールを回しても、後ろのページを動かさない（文の中は .tipt の overscroll-behavior で止める）。
   // ページが動くと、カーソルが吹き出しの中にあるあいだは出し直さないので、吹き出しが別の要素の上に残るため
