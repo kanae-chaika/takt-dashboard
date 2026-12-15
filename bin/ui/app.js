@@ -1044,6 +1044,9 @@ function showFilterUrl(key){ history.replaceState(null, '', filterUrl(key)); }
 // 長い文は吹き出しの中でスクロールして読むので、カーソルを吹き出しの中へ入れても消さない
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
 let tipFor = null; // いま吹き出しを出している要素
+let tipKey = null, tipPos = null; // その要素の listFocusKey と、出したときのタイトルの位置（描き直し・スクロールの後に、同じ要素を探し直し、動いたかを見るため）
+// ページがスクロールした後、カーソルを動かすまでは吹き出しを出さない。スクロールで来たゴールに吹き出しを出すと、ホイールがその中のスクロールに取られて、ページが止まるため
+let isTipPaused = false;
 let isTipByKey = false; // キーボード（Tab）で選んだ要素に出している吹き出し。カーソルの位置に関係なく、フォーカスが移るまで出しておく
 const TIP_KEY_SCROLL = 42; // 上下の矢印キーで吹き出しの中を動かす幅（.tip の 2行ぶん）
 // 要素・吹き出しから出たときに消すまでの待ち（ms）。カーソルが少し外れただけで消さないため
@@ -1061,16 +1064,23 @@ function isTipHeld(){
 }
 // 吹き出しは、タイトルの文字（タイルは .tt、ゴールは .go 自身）に重ねて出す。下に出すと、タイトルから離れたり、下の段のタイルを覆ったりするため。
 // タイルの吹き出しはカーソルを下の要素へ通す（pointer-events:none）ので、重ねてもタイルを押せる。ゴールの吹き出しはカーソルを受け止め、文字を選べる
+const tipAnchor = (el) => (el.querySelector('.tt') ?? el).getBoundingClientRect();
+// 吹き出しを出している要素。描き直しで作り直されていたら、同じものを探し直す（無くなっていれば null）
+function currentTipEl(){
+  if (tipFor.isConnected) return tipFor;
+  return tipKey ? listElOf(tipKey) : [...document.querySelectorAll('#app [data-tip]')].find((x) => x.dataset.tip === tipFor.dataset.tip) ?? null;
+}
+const isTipMoved = (el) => { const r = tipAnchor(el); return r.left !== tipPos.left || r.top !== tipPos.top; };
 const isTipScrollable = () => { const t = document.querySelector('#tip .tipt'); return t.scrollHeight > t.clientHeight; };
 function showTip(el){
   const tip = document.getElementById('tip'), margin = 8, t = tip.querySelector('.tipt');
-  const r = (el.querySelector('.tt') ?? el).getBoundingClientRect(), H = window.innerHeight || 0;
+  const r = tipAnchor(el), H = window.innerHeight || 0;
   // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。画面の高さに入る行数まで。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
   // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
   const fit = Math.floor((H - margin * 2 - 16) / 21);
   // 1行も入らないときは出さない（1行に満たない高さでは読めないため）
   if (fit < 1) { hideTip(); return; }
-  tipFor = el;
+  tipFor = el; tipKey = listFocusKey(el); tipPos = { left: r.left, top: r.top };
   // 同じ文のまま出し直すとき（描き直し・スクロールの後）は、中でスクロールした位置を残す。別の文に替えるときは先頭に戻す
   if (t.textContent !== el.dataset.tip) { t.textContent = el.dataset.tip; t.scrollTop = 0; }
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
@@ -1088,52 +1098,76 @@ function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
 function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; const tip = document.getElementById('tip'); if (tip) { tip.hidden = true; tip.querySelector('.tipt').textContent = ''; } } // 文を消すのは、次に同じ文を出したときに中のスクロールの位置を先頭に戻すため
 function hideTipSoon(){ if (!tipHideTimer) tipHideTimer = setTimeout(hideTip, TIP_HIDE_DELAY); }
 const underCursor = () => document.elementFromPoint?.(tipAt.x, tipAt.y) ?? null;
-// スクロールした後に呼ぶ。吹き出しは画面に固定なので、カーソルの下の要素（スクロールで変わる）に出し直す。無ければ消す。
-// カーソルが吹き出しの中にあるときは、読んでいる途中なのでそのままにする
-function followTip(){
-  if (!tipFor || isTipHeld()) return;
-  if (isTipByKey) {
-    const r = tipFor.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(tipFor); // 選んだ要素が画面の外へ出たら消す
+const isCursorInTip = () => Boolean(underCursor()?.closest('#tip'));
+// カーソルが吹き出しの中にあるとき（読んでいる途中）に、要素が元の位置のままなら、吹き出しもそのままにする（中のスクロールの位置も変えない）。要素が動いたか無くなったら消す
+function keepTip(){
+  const el = currentTipEl();
+  if (el && !isTipMoved(el)) tipFor = el; else hideTip();
+}
+// ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、要素が動いていたら消す。キーボードで出した吹き出しは、選んだ要素に付いていく（要素が画面の外へ出たら消す）
+function onPageScroll(){
+  if (isTipHeld()) return;
+  const el = tipFor && currentTipEl();
+  if (tipFor && isTipByKey) {
+    const r = el && tipAnchor(el);
+    if (!r || r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(el);
     return;
   }
-  const under = underCursor();
-  if (under?.closest('#tip')) return;
-  const el = under?.closest('[data-tip]');
-  if (el) { cancelHideTip(); showTip(el); } else hideTip();
+  if (el && !isTipMoved(el)) return; // 描き直しの後にスクロールの位置を戻しただけ
+  hideTip(); isTipPaused = true;
 }
 // 描き直した後に呼ぶ。出していた要素は作り直されているので、カーソルの下に同じ文言の要素があれば、そこに出し直す。なければ消す。
-// カーソルが吹き出しの中にあるとき（読んでいる途中）と、外へ出た直後（消すのを待っている）は、そのままにする（スクロールした位置も変えない）
+// 外へ出た直後（消すのを待っている）は、そのままにする
 function refreshTip(){
   if (!tipFor || tipHideTimer || isTipHeld()) return;
-  const under = underCursor();
-  if (!isTipByKey && under?.closest('#tip')) return;
-  const el = (isTipByKey ? document.activeElement : under)?.closest('[data-tip]');
+  if (isTipByKey) { const el = currentTipEl(); if (el) showTip(el); else hideTip(); return; }
+  if (isCursorInTip()) { keepTip(); return; }
+  const el = underCursor()?.closest('[data-tip]');
   if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
 }
+// マウスのボタンを離した後に呼ぶ。カーソルの下の要素に合わせ直す（ほかを押して吹き出しの文の選択が外れたときに、吹き出しを閉じるため）
+function recheckTip(){
+  if (!tipFor || isTipHeld() || isTipByKey) return;
+  if (isCursorInTip()) { keepTip(); return; }
+  const el = underCursor()?.closest('[data-tip]');
+  if (el) { cancelHideTip(); showTip(el); } else hideTip();
+}
 function startListPage(){
-  // 吹き出しからはみ出した目的の文字を押したら、吹き出しを消す（重なったままだと、ドラッグで選んでいる文字が見えないため）
-  document.addEventListener('mousedown', (e) => { isTipDragging = Boolean(e.target.closest?.('#tip')); if (e.target.closest?.('.go') || (isTipByKey && !isTipDragging)) hideTip(); });
-  // 離したら、カーソルの下の要素に合わせ直す（ほかを押して吹き出しの文の選択が外れたときに、吹き出しを閉じるため）
-  document.addEventListener('mouseup', () => { isTipDragging = false; followTip(); });
+  // Tab で選んだ要素（ゴールの目的・タイル）にも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
+  let isTabbing = false, isTouch = false;
+  document.addEventListener('pointerdown', (e) => { isTouch = e.pointerType === 'touch'; });
+  document.addEventListener('mousedown', (e) => {
+    isTabbing = false;
+    isTipDragging = Boolean(e.target.closest?.('#tip'));
+    if (isTipDragging) { isTipByKey = false; return; } // 中を押したら、マウスで出した吹き出しと同じ扱いにする（フォーカスが要素から外れるため）
+    // 吹き出しからはみ出した目的の文字を押したら、吹き出しを消す（重なったままだと、ドラッグで選んでいる文字が見えないため）。指で触れたときは、吹き出しを出す操作なので消さない
+    if (isTipByKey || (!isTouch && e.target.closest?.('.go'))) hideTip();
+  });
+  document.addEventListener('mouseup', () => { isTipDragging = false; recheckTip(); });
+  const hoverTip = (target) => {
+    isTipPaused = false;
+    if (target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
+    const el = target.closest?.('[data-tip]') ?? null;
+    if (el) { cancelHideTip(); isTipByKey = false; if (el !== tipFor) showTip(el); } else if (tipFor && !isTipByKey) hideTipSoon();
+  };
   document.addEventListener('mouseover', (e) => {
-    // カーソルを動かさなくても、ページがスクロールすると mouseover が起きる。キーボードで出した吹き出しは、それでは替えない
+    // カーソルを動かさなくても、ページがスクロールすると mouseover が起きる。それでは吹き出しを出さず、キーボードで出した吹き出しも替えない
     const isStill = tipAt.x === e.clientX && tipAt.y === e.clientY;
     tipAt.x = e.clientX; tipAt.y = e.clientY;
-    if (isTipHeld() || (isTipByKey && isStill)) return;
+    if (isTipHeld() || (isStill && (isTipByKey || isTipPaused))) return;
     if (tipEscAt && tipEscAt.x === e.clientX && tipEscAt.y === e.clientY) return;
     tipEscAt = null;
-    if (e.target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
-    const el = e.target.closest?.('[data-tip]') ?? null;
-    if (el) { cancelHideTip(); isTipByKey = false; if (el !== tipFor) showTip(el); } else if (tipFor && !isTipByKey) hideTipSoon();
+    hoverTip(e.target);
   });
-  // 同じ要素の中で動いても mouseover は起きないので、スクロールの後に探し直す位置は mousemove で取っておく
-  document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
+  // 同じ要素の中で動いても mouseover は起きないので、描き直しの後に探し直す位置は mousemove で取っておく。スクロールした後に初めて動いたときは、ここで吹き出しを出す
+  document.addEventListener('mousemove', (e) => {
+    const isStill = tipAt.x === e.clientX && tipAt.y === e.clientY;
+    tipAt.x = e.clientX; tipAt.y = e.clientY;
+    if (isTipPaused && !isStill && !isTipHeld() && !isTipByKey) hoverTip(e.target);
+  }, { passive: true });
   document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && !isTipHeld() && !isTipByKey) hideTip(); }); // ページの外へ出た（吹き出しの文を選んでいるあいだは、選択を残すために消さない）
-  window.addEventListener('scroll', followTip, { passive: true });
+  window.addEventListener('scroll', onPageScroll, { passive: true });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) { tipEscAt = { ...tipAt }; hideTip(); } }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
-  // Tab で選んだ要素（ゴールの目的・タイル）にも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
-  let isTabbing = false;
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') { isTabbing = true; if (isTipByKey) hideTip(); return; }
     // 長い文は、上下の矢印キーで吹き出しの中をスクロールする（中に収まる文のときは、ページのスクロールのまま）
@@ -1141,6 +1175,7 @@ function startListPage(){
     if (step && isTipByKey && isTipScrollable()) { e.preventDefault(); document.querySelector('#tip .tipt').scrollTop += step; }
   });
   document.addEventListener('keyup', (e) => { if (e.key === 'Tab') isTabbing = false; });
+  window.addEventListener('blur', () => { isTabbing = false; }); // Tab でページの外（アドレスバーなど）へ抜けると、keyup が届かない
   document.addEventListener('focusin', (e) => {
     if (!isTabbing) return;
     isTabbing = false;
