@@ -168,6 +168,8 @@
   .group.has-retry .gl { grid-column:1 / -1; }
   .group.has-retry .tries { display:contents; }
   .group.has-retry .tries > .node:first-child { grid-column:1; }
+  /* ほかの子から次の箱への線は、やり直しのカードの列を横切る。線（svg）はカードより手前に描かれるので、カードを上に出して線を後ろに通す */
+  .group.has-retry .node.retry { z-index:1; }
   .node.has-e { cursor:pointer; }
   /* 経路の端の枠でも、試行どうしをつなぐポートは出す（隠すと位置が取れず、線がずれる） */
   .lane > .last .node.retried .port.next, .lane > .first .node.retry .port.prev { display:block; }
