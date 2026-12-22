@@ -231,41 +231,80 @@ function mdBlocks(lines, depth, isTight){
 // 行頭のタブは 4 文字の字下げとして読む
 function renderMarkdown(text){ return mdBlocks(String(text).split(/\r?\n/).map((l) => l.replace(/^[ \t]+/, (w) => w.replaceAll('\t', '    '))), 0, false); }
 // ---------- 経路表示 ----------
-// タイムラインの行から経路のモデルを作る。通常ステップは箱、並列ステップは枠（中に子の箱）。リトライは同じステップの箱がもう 1 つ並ぶ
-function pathModel(tl, meta){
+// 後にやり直しがある並列の子の試行の key の Set。takt は並列の子の execute がエラーで終わると、親の step を中断せず同じ iteration のまま execute から
+// やり直し、サーバーはその試行の key に @n を付ける（x#1 → x#1@2）。同じ親の step 行の中で、@ より前が同じ子の行が後にもあり、
+// その試行の execute が error で終わっていれば「やり直しあり」とする。takt 0.79.0 の ParallelRunner は execute が done でも出力が空なら走り直し、
+// サーバーはそれにも @n を付けるが、エラーの後のやり直しではないので含めない（その試行は今までどおり別のカードとして縦に並べる）。
+// 親の step 行で区切るのは、レート上限で親ごと中断したときも 2つ目の枠の子に @2 が付くため（そちらは枠が 2つ並ぶ表示のままにする）。
+// 経路（pathModel）とタイムライン（rowHtml）が同じ判定を使うよう、ここだけで判定する
+function retriedKeys(tl){
+  const execStatus = {};
+  for (const r of tl) if (r.kind==='phase' && r.phase==='execute') execStatus[r.key] = r.status;
+  const out = new Set(); let last = {};
+  for (const r of tl) {
+    if (r.kind==='step') { last = {}; continue; }
+    if (r.kind!=='sub') continue;
+    const base = r.key.split('@')[0];
+    if (last[base] && execStatus[last[base]]==='error') out.add(last[base]);
+    last[base] = r.key;
+  }
+  return out;
+}
+// タイムラインの行から経路のモデルを作る。通常ステップは箱、並列ステップは枠（中に子の箱）。レート上限のリトライは同じステップの箱がもう 1 つ並び、
+// 枠の中の子のやり直しは、枠の中で 1回目の右に並ぶ（chains: やり直しでつながる試行の並び。先頭の試行の開始順）。
+// 直前の試行が retried（エラーの後にやり直した）のときだけ同じ並びにつなぎ、done の後の走り直しは新しい並びの先頭にする
+function pathModel(tl, meta, retried){
   const nodes = []; let open = null;
   const st = (status) => status==='done' ? 'done' : status==='rate_limited' ? 'warn' : status ? 'err' : (meta.status==='running' ? 'run' : meta.status==='interrupted' ? 'intr' : 'err');
   tl.forEach((r, i) => {
     if (r.kind==='step') { open = { kind:'step', key:r.key, name:r.step, workflow:r.workflow, iter:r.iteration, pm:r, ts:r.ts, status:null, label:null, ji:-1, si:i, children:[] }; nodes.push(open); }
-    else if (r.kind==='sub') { if (open) { open.kind = 'parallel'; open.children.push({ key:r.key, name:r.step, pm:r, ts:r.ts, status:null, label:null, ji:-1, si:i }); } }
-    else if (r.kind==='phase') { const c = open && open.children.find((x) => x.key===r.key); if (c) { c.tsEnd = r.ts; if (r.status==='rate_limited') c.status='rate_limited'; else if (r.status==='error') c.status='error'; if (r.phase==='judge' && r.status==='done') { c.status='done'; c.label=r.judge?.label ?? null; c.ji = r.judge ? i : -1; } } }
+    else if (r.kind==='sub') { if (open) { open.kind = 'parallel'; open.children.push({ key:r.key, name:r.step, pm:r, ts:r.ts, status:null, label:null, ji:-1, ei:-1, si:i }); } }
+    else if (r.kind==='phase') { const c = open && open.children.find((x) => x.key===r.key); if (c) { c.tsEnd = r.ts; if (r.status==='rate_limited') c.status='rate_limited'; else if (r.status==='error') { c.status='error'; if (r.errors && retried.has(r.key)) c.ei = i; } if (r.phase==='judge' && r.status==='done') { c.status='done'; c.label=r.judge?.label ?? null; c.ji = r.judge ? i : -1; } } }
     else if (r.kind==='done') { const n = [...nodes].reverse().find((x) => x.key===r.key && x.status===null); if (n) { n.status=r.status; n.tsEnd=r.ts; n.label=r.judge?.label ?? null; n.ji = r.judge ? i : -1; if (n===open) open = null; } }
     else if (r.kind==='end') { nodes.push({ kind:'end', name: r.status==='interrupted' ? '中断' : r.status, status: r.status, reason:r.reason, ts:r.ts, ji: r.judge ? i : -1, children:[] }); }
   });
   // ri: 判定が無くレポートがあるノードの開始行の添字（判定の代わりにレポートを開く）。無ければ -1
   const ri = (x) => x.ji < 0 && x.si !== undefined && stepReports(tl, x.si).length ? x.si : -1;
-  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.cls = st(c.status); c.ri = ri(c); } }
+  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.isRetried = retried.has(c.key); c.cls = c.isRetried ? 'warn' : st(c.status); c.ri = ri(c); } }
+  for (const n of nodes) {
+    const lastChain = new Map(); n.chains = [];
+    for (const c of n.children) {
+      const base = c.key.split('@')[0], ch = lastChain.get(base);
+      if (ch && retried.has(ch[ch.length - 1].key)) ch.push(c); else { const nc = [c]; n.chains.push(nc); lastChain.set(base, nc); }
+    }
+    for (const ch of n.chains) ch.forEach((c, k) => { c.isRetry = k > 0; });
+    n.hasRetry = n.chains.some((ch) => ch.length > 1);
+  }
   return nodes;
 }
 function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' last'）。端のポートを出さないために使う
-  // 判定かレポートを開けるノードだけキーボードで操作できるようにする。data-si は開始行の添字（失敗のノードには開始行が無い）
+  // 判定かレポート、やり直し前のエラーを開けるノードだけキーボードで操作できるようにする。data-si は開始行の添字（失敗のノードには開始行が無い）
+  // やり直し前のエラー（has-e）は、タイムラインの「エラー」ボタンと同じくエラーの行（data-ei）を開く。同じ子の試行のカードは中身の文言が同じなので、
+  // 読み上げで見分けられるよう、何回目の試行か（key の @n。無ければ 1回目）と押すと何が開くかを名前に入れる
   const si = n.si !== undefined ? '" data-si="'+n.si : '';
-  const j = n.ji>=0 ? ' has-j" role="button" tabindex="0" data-ji="'+n.ji+si : n.ri>=0 ? ' has-r" role="button" tabindex="0'+si : '';
+  const ea = () => escA(n.name+' '+(n.key.split('@')[1] ?? '1')+'回目 error → リトライ（エラーの内容を表示）');
+  const j = n.ei>=0 ? ' has-e" role="button" tabindex="0" aria-label="'+ea()+'" data-ei="'+n.ei+si : n.ji>=0 ? ' has-j" role="button" tabindex="0" data-ji="'+n.ji+si : n.ri>=0 ? ' has-r" role="button" tabindex="0'+si : '';
+  // 試行の位置。retried: 後にやり直しがある（次の試行へ線を出す）、retry: 2回目以降（前の箱からの線を受けない）
+  const pos = (n.isRetried ? ' retried' : '') + (n.isRetry ? ' retry' : '');
   const t = ' title="'+escA((n.ts?jst(n.ts):'')+(n.tsEnd?' → '+jst(n.tsEnd):''))+'"';
   const jc = n.label && judgeClass(n.label) ? ' ' + judgeClass(n.label) : '';
-  const label = n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
-  return '<div class="node st-'+n.cls+edge+j+'"'+t+'><span class="port prev"></span><span class="port next"></span>'
+  const label = n.isRetried ? '<span class="jl">error → リトライ</span>' : n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
+  return '<div class="node st-'+n.cls+edge+pos+j+'"'+t+'><span class="port prev"></span><span class="port next"></span>'
     + '<div class="nm">'+esc(n.name)+(big && n.workflow && n.workflow!=='default' ? ' <span class="wf">['+esc(n.workflow)+']</span>' : '')+(big && n.iter ? ' <span class="wf">· '+esc(n.iter)+'/'+(MAX ?? '?')+'</span>' : '')+'</div>'
     + '<div class="sv"><span class="dot"></span>'+label+'</div>'
     + (n.pm ? '<div class="pmv">'+pm(n.pm)+'</div>' : '') + '</div>';
 }
 function pathHtml(nodes){
   const edgeOf = (i) => (i===0 ? ' first' : '') + (i===nodes.length-1 ? ' last' : '');
-  return '<div class="lane">' + nodes.map((n, i) => n.kind==='parallel'
-    ? '<div class="group st-'+n.cls+edgeOf(i)+'"><span class="gl">parallel · '+esc(n.name)+(n.iter ? ' · '+esc(n.iter)+'/'+(MAX ?? '?') : '')+(n.status && n.status!=='done' ? ' · <span class="jl">'+esc(n.status==='rate_limited' ? 'rate_limited → リトライ' : n.status)+'</span>' : '')+'</span>'+n.children.map((c) => cardHtml(c, false)).join('')+'</div>'
-    : cardHtml(n, true, edgeOf(i))).join('') + '<svg class="edges"></svg></div>';
+  const gl = (n) => '<span class="gl">parallel · '+esc(n.name)+(n.iter ? ' · '+esc(n.iter)+'/'+(MAX ?? '?') : '')+(n.status && n.status!=='done' ? ' · <span class="jl">'+esc(n.status==='rate_limited' ? 'rate_limited → リトライ' : n.status)+'</span>' : '')+'</span>';
+  // やり直しのある枠だけ、子ごとの試行を 1行（.tries）にして横に並べる（列の数は一番多い試行の数）。やり直しの無い枠は今までどおり縦に並べる
+  const groupHtml = (n, i) => n.hasRetry
+    ? '<div class="group st-'+n.cls+edgeOf(i)+' has-retry" style="grid-template-columns:repeat('+Math.max(...n.chains.map((ch) => ch.length))+',auto)">'+gl(n)+n.chains.map((ch) => '<div class="tries">'+ch.map((c) => cardHtml(c, false)).join('')+'</div>').join('')+'</div>'
+    : '<div class="group st-'+n.cls+edgeOf(i)+'">'+gl(n)+n.children.map((c) => cardHtml(c, false)).join('')+'</div>';
+  return '<div class="lane">' + nodes.map((n, i) => n.kind==='parallel' ? groupHtml(n, i) : cardHtml(n, true, edgeOf(i))).join('') + '<svg class="edges"></svg></div>';
 }
-// ポート同士を線で結ぶ。並列の枠は「前の箱 → 各子」「各子 → 次の箱」に扇状に広げる（公式の実行経路と同じ）
+// ポート同士を線で結ぶ。並列の枠は「前の箱 → 各子」「各子 → 次の箱」に扇状に広げる（公式の実行経路と同じ）。
+// 枠の中でやり直した子は、前の箱からは 1回目に、次の箱へは最後の試行からつなぎ、試行どうしは同じ行（.tries）の隣のカードへつなぐ
 function drawEdges(){
   const lane = document.querySelector('#path .lane'); if (!lane) return;
   // 横スクロールが出て、かつバーが常時表示の従来型（場所を取る。offsetHeight と clientHeight の差がバーの太さ）のときだけ下に余白を足す。
@@ -276,11 +315,12 @@ function drawEdges(){
   svg.setAttribute('width', lane.scrollWidth); svg.setAttribute('height', lane.scrollHeight);
   const pt = (el, side) => { const r = el.querySelector('.port.'+side).getBoundingClientRect(); return [r.left + r.width/2 - L.left, r.top + r.height/2 - L.top]; };
   const items = [...lane.children].filter((el) => el.classList.contains('node') || el.classList.contains('group'));
-  const outs = (el) => el.classList.contains('group') ? [...el.querySelectorAll('.node')] : [el];
+  const ins = (el) => el.classList.contains('group') ? [...el.querySelectorAll('.node')].filter((n) => !n.classList.contains('retry')) : [el];
+  const outs = (el) => el.classList.contains('group') ? [...el.querySelectorAll('.node')].filter((n) => !n.classList.contains('retried')) : [el];
   let d = '';
   const curve = (x1,y1,x2,y2,cls) => { const dx = Math.max(18, (x2-x1)/2); return '<path'+(cls?' class="'+cls+'"':'')+' d="M'+x1+' '+y1+' C'+(x1+dx)+' '+y1+' '+(x2-dx)+' '+y2+' '+x2+' '+y2+'"/>'; };
   for (let i = 0; i < items.length - 1; i++) {
-    const A = outs(items[i]), B = outs(items[i+1]);
+    const A = outs(items[i]), B = ins(items[i+1]);
     if (A.length > 1 && B.length > 1) {
       // 並列 → 並列（リトライなど）は総当たりで線が絡むので、中間の 1 点に集めてから広げる
       const pa = A.map((a) => pt(a,'next')), pb = B.map((b) => pt(b,'prev'));
@@ -292,6 +332,10 @@ function drawEdges(){
       continue;
     }
     for (const a of A) for (const b of B) { const [x1,y1] = pt(a,'next'), [x2,y2] = pt(b,'prev'); d += curve(x1,y1,x2,y2, a.classList.contains('st-done') ? 'e-done' : ''); }
+  }
+  for (const a of lane.querySelectorAll('.group .node.retried')) {
+    const row = [...a.parentElement.children], b = row[row.indexOf(a) + 1];
+    if (b) { const [x1,y1] = pt(a,'next'), [x2,y2] = pt(b,'prev'); d += curve(x1,y1,x2,y2,''); }
   }
   svg.innerHTML = d;
 }
@@ -328,17 +372,19 @@ const stepOf = (t) => t && t.closest ? t.closest('.bar .step') : null;
 document.addEventListener('pointerover', (e) => { const s = stepOf(e.target); hoveredStep = s ? s.dataset.step : null; });
 document.addEventListener('pointerout', (e) => { const s = stepOf(e.target); if (s && stepOf(e.relatedTarget) !== s) { hoveredStep = null; markCutSteps(); } });
 document.addEventListener('focusout', (e) => { if (stepOf(e.target)) setTimeout(markCutSteps); }); // focusout の時点ではまだフォーカスが残っているので、移った後に測る
-// 判定のあるノードは判定を、判定が無くレポートだけあるノードは最初のレポートを開く（どちらも下の並びでその step のレポートに切り替えられる）
+// 判定のあるノードは判定を、判定が無くレポートだけあるノードは最初のレポートを開く（どちらも下の並びでその step のレポートに切り替えられる）。
+// 後にやり直しがあるノードは、その試行のエラーを開く（タイムラインの「エラー」ボタンと同じ）
 function openNode(n){
   noteOpener(n);
+  if (n.matches('.has-e')) { openError(TL[Number(n.dataset.ei)]); return; }
   if (n.matches('.has-j')) { const i = Number(n.dataset.ji); openJudge(TL[i], stepReports(TL, i)); return; }
   const reps = stepReports(TL, Number(n.dataset.si));
   openReport(reps[0], { judge: null, reps, run: shownRun });
 }
-document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('.node.has-j, .node.has-r'); if (n) openNode(n); });
+document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('.node.has-j, .node.has-r, .node.has-e'); if (n) openNode(n); });
 // role="button" の <div> は Enter / Space で click にならないので自分で開く。Space の既定動作（ページのスクロール）は止める。
 // ノード自身がフォーカスされているときだけ反応する（モーダルの中などで押したキーを拾わないように）
-document.addEventListener('keydown', (e) => { const n = e.target; if ((e.key === 'Enter' || e.key === ' ') && n.matches && n.matches('.node.has-j, .node.has-r')) { e.preventDefault(); openNode(n); } });
+document.addEventListener('keydown', (e) => { const n = e.target; if ((e.key === 'Enter' || e.key === ' ') && n.matches && n.matches('.node.has-j, .node.has-r, .node.has-e')) { e.preventDefault(); openNode(n); } });
 function openError(r){
   const lines = [];
   for (const e of r.errors) { lines.push(jst(e.ts) + '  ' + e.phase + ' → ' + e.status); lines.push(e.text); lines.push(''); }
@@ -347,16 +393,18 @@ function openError(r){
   fillViewer(lines.join('\n'), '13px');
   showViewer();
 }
-function rowHtml(r, i){
+function rowHtml(r, i, retried){
   if (r.kind==='step') return '<tr'+(i===LATEST?' class="latest"':'')+'><td class="ts">'+jst(r.ts)+'</td><td class="step">▶ '+esc(r.step)+(r.workflow&&r.workflow!=='default'?' <span class="muted">['+esc(r.workflow)+']</span>':'')+' <span class="muted">· '+esc(r.iteration)+'/'+(MAX ?? '?')+'</span></td><td class="pm">'+pm(r)+'</td><td class="reps" colspan="2">'+repLinks(r)+'</td></tr>';
   if (r.kind==='sub')  return '<tr'+(i===LATEST?' class="latest"':'')+'><td class="ts">'+jst(r.ts)+'</td><td class="sub">├▶ '+esc(r.step)+'</td><td class="pm">'+pm(r)+'</td><td class="reps" colspan="2">'+repLinks(r)+'</td></tr>';
   if (r.kind==='phase') {
     // エラーは本文を長々と出さず、「エラー」リンク + 先頭 80 文字。全文はクリックでモーダル
     // レポートのリンクは report フェーズの終了行に出す（開始行と同じ列）。リンクが無い行は td にクラスを付けず、今までの折り返しのまま
     const reps = repLinks(r);
-    const tail = '<td>'+esc(r.phase)+' → '+esc(r.status)+'</td><td'+(reps?' class="reps"':'')+' colspan="2">'+(r.error?judgeLink(r, i)+' <span class="err">'+esc(r.error.slice(0,80))+(r.error.length>80?'…':'')+'</span>':judgeLink(r, i))+(reps?' '+reps:'')+'</td></tr>';
+    // 並列の子の、後にやり直しがあるエラー（retriedKeys）は、やり直しで続いたことが分かるよう黄色の「⚠ execute → error → リトライ」にする
+    const isRetried = r.status==='error' && retried.has(r.key);
+    const tail = '<td>'+(isRetried ? '⚠ ' : '')+esc(r.phase)+' → '+esc(r.status)+(isRetried ? ' → リトライ' : '')+'</td><td'+(reps?' class="reps"':'')+' colspan="2">'+(r.error?judgeLink(r, i)+' <span class="err">'+esc(r.error.slice(0,80))+(r.error.length>80?'…':'')+'</span>':judgeLink(r, i))+(reps?' '+reps:'')+'</td></tr>';
     // 木の中の行: 左端の時刻列は空け、枝（├ / └）の後ろに終了時刻を置く（左端に時刻があるのは開始・完了の行だけ）
-    if (r.tree && r.status!=='rate_limited') return '<tr class="phase'+(i===LATEST?' latest':'')+'"><td class="ts"></td><td class="sub">&nbsp;&nbsp;&nbsp;&nbsp;'+r.tree+'<span class="ts">'+jst(r.ts)+'</span></td>'+tail;
+    if (r.tree && r.status!=='rate_limited') return '<tr class="phase'+(isRetried?' warn':'')+(i===LATEST?' latest':'')+'"><td class="ts"></td><td class="sub">&nbsp;&nbsp;&nbsp;&nbsp;'+r.tree+'<span class="ts">'+jst(r.ts)+'</span></td>'+tail;
     return '<tr class="'+(r.status==='rate_limited'?'warn':'phase')+(i===LATEST?' latest':'')+'"><td class="ts">'+jst(r.ts)+'</td><td class="sub">'+(r.status==='rate_limited'?'⚠':'│')+' '+esc(r.step)+'</td>'+tail;
   }
   if (r.kind==='switch') return '<tr class="warn"><td class="ts">'+jst(r.ts)+'</td><td class="'+(r.top?'step':'sub')+'">⚠ '+esc(r.step)+'</td><td class="pm" colspan="3">'+esc(r.from)+' → <b>'+esc(r.to)+'</b></td></tr>';
@@ -632,6 +680,7 @@ async function tick(){
   const stack = (m.resume_point?.stack ?? []).map((s,i,arr) => (i===arr.length-1 ? '<b>'+esc(s.workflow)+' › '+esc(s.step)+'</b>' : esc(s.workflow)+' › '+esc(s.step))).join(' &nbsp;→&nbsp; ');
   const tl = st.timeline;
   TL = tl;
+  const retried = retriedKeys(tl);
   // 一番新しい行に印を付ける（木にすると最新の行が表の途中に出るため）
   LATEST = tl.reduce((best, r, i) => (best < 0 || r.ts > tl[best].ts) ? i : best, -1);
   // completed の run は、最後の判定（maintenance なら final-gate の APPROVE など）をバッジの横に出す。判定が無ければ出さない
@@ -669,13 +718,13 @@ async function tick(){
     </section>
     <section class="c4 toprow" style="height:${TL_H}px">
       <h2>タイムライン</h2>
-      <div id="tl" class="scroll" style="overflow:auto;height:${TL_H - 62}px"><table>${tl.map(rowHtml).join('')}</table></div>
+      <div id="tl" class="scroll" style="overflow:auto;height:${TL_H - 62}px"><table>${tl.map((r, i) => rowHtml(r, i, retried)).join('')}</table></div>
     </section>
 
     <section class="wide pathsec">
       <div class="rz" id="tlrz" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="上段（タスク・タイムライン）の高さ" aria-valuemin="${TL_H_MIN}" aria-valuemax="${TL_H_MAX}" aria-valuenow="${TL_H}" aria-valuetext="${TL_H}px" title="ドラッグか ↓ / ↑ キーで上段（タスク・タイムライン）の高さを変更。ダブルクリックか Enter で既定に戻す"></div>
       <h2>実行経路</h2>
-      <div id="path" class="scroll path">${pathHtml(pathModel(tl, m))}</div>
+      <div id="path" class="scroll path">${pathHtml(pathModel(tl, m, retried))}</div>
     </section>
 
     ${DEMO ? '' : `<section class="c3">
