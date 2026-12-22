@@ -86,10 +86,25 @@ const PLAIN_EVENTS = [
   { type: 'step_complete', step: 'reviewers', iteration: 1, status: 'done', timestamp: at(8) },
 ];
 
+// 名前に @ を含む子どうし（takt の step の名前に @ の制限は無い）。security はやり直しで通り、quality はやり直し無し
+const AT_NAME_EVENTS = [
+  { type: 'step_start', step: 'reviewers', iteration: 1, provider: 'claude', model: 'sonnet', timestamp: at(1) },
+  { type: 'phase_start', step: 'review@security', iteration: 1, phaseName: 'execute', timestamp: at(2) },
+  { type: 'phase_complete', step: 'review@security', iteration: 1, phaseName: 'execute', status: 'error', error: FIRST_ERROR, timestamp: at(3) },
+  { type: 'phase_start', step: 'review@quality', iteration: 1, phaseName: 'execute', timestamp: at(4) },
+  { type: 'phase_start', step: 'review@security', iteration: 1, phaseName: 'execute', timestamp: at(5) },
+  { type: 'phase_complete', step: 'review@quality', iteration: 1, phaseName: 'execute', status: 'done', timestamp: at(6) },
+  ...judgeDone('review@quality', 1, at(7)),
+  { type: 'phase_complete', step: 'review@security', iteration: 1, phaseName: 'execute', status: 'done', timestamp: at(8) },
+  ...judgeDone('review@security', 1, at(9)),
+  { type: 'step_complete', step: 'reviewers', iteration: 1, status: 'done', timestamp: at(10) },
+];
+
 const RUN_RETRY = path.join(RUNS, '20261105-100000-retry');
 const RUN_LAST_ERROR = path.join(RUNS, '20261105-110000-last-error');
 const RUN_RATE_LIMIT = path.join(RUNS, '20261105-120000-rate-limit');
 const RUN_PLAIN = path.join(RUNS, '20261105-130000-plain');
+const RUN_AT_NAME = path.join(RUNS, '20261105-140000-at-name');
 const metaOf = (runDir, status, updatedAt = at(30)) => ({ status, runSlug: path.basename(runDir), workflow: 'default', currentIteration: 3, startTime: at(0), updatedAt });
 
 function makeRun(runDir, status, events) {
@@ -106,6 +121,7 @@ before(async () => {
   makeRun(RUN_LAST_ERROR, 'failed', LAST_ERROR_EVENTS);
   makeRun(RUN_RATE_LIMIT, 'completed', RATE_LIMIT_EVENTS);
   makeRun(RUN_PLAIN, 'completed', PLAIN_EVENTS);
+  makeRun(RUN_AT_NAME, 'completed', AT_NAME_EVENTS);
   // PATH を空にして、手元にインストールされた takt 本体を読ませない
   server = await startDashboard({ cwd: REPO, home: HOME, env: { PATH: '', TAKT_DASHBOARD_ROOTS: '' } });
   const html = await (await fetch(server.base + '/')).text();
@@ -199,6 +215,13 @@ test('やり直しのある枠では、同じ子の試行が 1回目・2回目�
   // カードはすべてどれかの行の中にあり、枠の直下に残ったカードは無い
   assert.equal(group.querySelectorAll('.node').length, 4);
   assert.equal(group.querySelectorAll('.group > .node').length, 0, '枠の直下にカードを残さない');
+});
+
+test('名前に @ を含む別の子を同じ子の試行とみなさず、やり直した子だけを横に並べる', async () => {
+  const page = await renderedPage(RUN_AT_NAME);
+  const rows = page.document.querySelectorAll('#path .tries').map((row) => row.querySelectorAll('.node').map((n) => nameOf(n) + ': ' + cardLabel(n)));
+  assert.deepEqual(rows, [['review@security: error → リトライ', 'review@security: approved'], ['review@quality: approved']]);
+  assert.match(card(page, 'review@security').getAttribute('aria-label'), /^review@security 1回目 /);
 });
 
 test('やり直しの無い枠は、今までどおり子のカードが枠の直下に縦に並び、横並びの行（.tries）も has-retry も無い', async () => {
@@ -308,8 +331,8 @@ test('後にやり直しがあるカードで Enter / Space を押すとエラ�
   }
 });
 
-test('後にやり直しがあるカードには、何回目の試行かを含む名前（aria-label）が付き、その名前で選んだカードが自分の試行のエラーを開く', async (t) => {
-  const label = (nth) => 'arch-review ' + nth + '回目 error → リトライ（エラーの内容を表示）';
+test('後にやり直しがあるカードには、何回目の試行かと provider / model を含む名前（aria-label）が付き、その名前で選んだカードが自分の試行のエラーを開く', async (t) => {
+  const label = (nth) => 'arch-review ' + nth + '回目 claude error → リトライ（エラーの内容を表示）';
   const page = await renderedPage(RUN_RETRY);
   assert.deepEqual(cardsNamed(page, 'arch-review').map((el) => el.getAttribute('aria-label')), [label(1), label(2), null], '3回目（判定を開くカード）には付けない');
   const cases = [{ nth: 1, text: FIRST_ERROR, other: SECOND_ERROR }, { nth: 2, text: SECOND_ERROR, other: FIRST_ERROR }];

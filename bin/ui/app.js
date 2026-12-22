@@ -231,8 +231,11 @@ function mdBlocks(lines, depth, isTight){
 // 行頭のタブは 4 文字の字下げとして読む
 function renderMarkdown(text){ return mdBlocks(String(text).split(/\r?\n/).map((l) => l.replace(/^[ \t]+/, (w) => w.replaceAll('\t', '    '))), 0, false); }
 // ---------- 経路表示 ----------
+// 並列の子の key（x#1 / x#1@2）を、子の key（x#1）と何回目の試行かに分ける。@ で区切らず末尾の @n だけを見るのは、takt の step の名前に @ を使えるため
+// （review@security#1 と review@quality#1 を同じ子とみなさない）
+const attemptOf = (key) => { const m = /@(\d+)$/.exec(key); return m ? { base: key.slice(0, m.index), nth: Number(m[1]) } : { base: key, nth: 1 }; };
 // 後にやり直しがある並列の子の試行の key の Set。takt は並列の子の execute がエラーで終わると、親の step を中断せず同じ iteration のまま execute から
-// やり直し、サーバーはその試行の key に @n を付ける（x#1 → x#1@2）。同じ親の step 行の中で、@ より前が同じ子の行が後にもあり、
+// やり直し、サーバーはその試行の key に @n を付ける（x#1 → x#1@2）。同じ親の step 行の中で、@n を除いた key が同じ子の行が後にもあり、
 // その試行の execute が error で終わっていれば「やり直しあり」とする。takt 0.79.0 の ParallelRunner は execute が done でも出力が空なら走り直し、
 // サーバーはそれにも @n を付けるが、エラーの後のやり直しではないので含めない（その試行は今までどおり別のカードとして縦に並べる）。
 // 親の step 行で区切るのは、レート上限で親ごと中断したときも 2つ目の枠の子に @2 が付くため（そちらは枠が 2つ並ぶ表示のままにする）。
@@ -244,7 +247,7 @@ function retriedKeys(tl){
   for (const r of tl) {
     if (r.kind==='step') { last = {}; continue; }
     if (r.kind!=='sub') continue;
-    const base = r.key.split('@')[0];
+    const { base } = attemptOf(r.key);
     if (last[base] && execStatus[last[base]]==='error') out.add(last[base]);
     last[base] = r.key;
   }
@@ -269,7 +272,7 @@ function pathModel(tl, meta, retried){
   for (const n of nodes) {
     const lastChain = new Map(); n.chains = [];
     for (const c of n.children) {
-      const base = c.key.split('@')[0], ch = lastChain.get(base);
+      const { base } = attemptOf(c.key), ch = lastChain.get(base);
       if (ch && retried.has(ch[ch.length - 1].key)) ch.push(c); else { const nc = [c]; n.chains.push(nc); lastChain.set(base, nc); }
     }
     for (const ch of n.chains) ch.forEach((c, k) => { c.isRetry = k > 0; });
@@ -280,9 +283,10 @@ function pathModel(tl, meta, retried){
 function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' last'）。端のポートを出さないために使う
   // 判定かレポート、やり直し前のエラーを開けるノードだけキーボードで操作できるようにする。data-si は開始行の添字（失敗のノードには開始行が無い）
   // やり直し前のエラー（has-e）は、タイムラインの「エラー」ボタンと同じくエラーの行（data-ei）を開く。同じ子の試行のカードは中身の文言が同じなので、
-  // 読み上げで見分けられるよう、何回目の試行か（key の @n。無ければ 1回目）と押すと何が開くかを名前に入れる
+  // 読み上げで見分けられるよう、何回目の試行かと押すと何が開くかを名前に入れる。名前を付けるとカードの中身は読まれなくなるので、provider / model も入れる
   const si = n.si !== undefined ? '" data-si="'+n.si : '';
-  const ea = () => escA(n.name+' '+(n.key.split('@')[1] ?? '1')+'回目 error → リトライ（エラーの内容を表示）');
+  const who = n.pm?.provider ? ' '+n.pm.provider+(n.pm.model ? '/'+n.pm.model : '') : '';
+  const ea = () => escA(n.name+' '+attemptOf(n.key).nth+'回目'+who+' error → リトライ（エラーの内容を表示）');
   const j = n.ei>=0 ? ' has-e" role="button" tabindex="0" aria-label="'+ea()+'" data-ei="'+n.ei+si : n.ji>=0 ? ' has-j" role="button" tabindex="0" data-ji="'+n.ji+si : n.ri>=0 ? ' has-r" role="button" tabindex="0'+si : '';
   // 試行の位置。retried: 後にやり直しがある（次の試行へ線を出す）、retry: 2回目以降（前の箱からの線を受けない）
   const pos = (n.isRetried ? ' retried' : '') + (n.isRetry ? ' retry' : '');
