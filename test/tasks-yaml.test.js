@@ -90,18 +90,22 @@ const HEADINGS = {
 const ORDERS = {
   'order': '## 目的\nPR #19 の不具合を直す。Issue #30 は対象外。\n\n次の段落\n',
   'order-crlf': '## 目的\r\n\r\n## 背景\r\n### 手数料を直す\r\n',
+  'order-number': '## 目的\n#35 を直す\n',
   'order-only-heading': '## 目的\n',
 };
 Object.assign(HEADINGS, {
   'order': ['"## 目的"', '目的 PR #19 の不具合を直す。Issue #30 は対象外。'],
   'order-crlf': ['"## 目的"', '目的 手数料を直す'],
+  'order-number': ['"## 目的"', '目的 #35 を直す'],
+  'number-first': ['"#35 を作る"', '#35 を作る'],
   'order-only-heading': ['"## 目的"', ''],
+  'order-outside': ['"## 目的"', ''], // task_dir が .takt/tasks/ の外を指す
 });
 const headingTask = (key) => `  - name: task-${key}
     status: completed
     run_slug: ${slugOf(key)}
     summary: ${HEADINGS[key][0]}
-    task_dir: .takt/tasks/${key}
+    task_dir: ${key === 'order-outside' ? 'outside' : '.takt/tasks/' + key}
     worktree_path: ${wtOf(key)}`;
 
 function writeRun(runDir, slug) {
@@ -127,6 +131,8 @@ before(async () => {
     fs.mkdirSync(path.join(REPO, '.takt', 'tasks', key), { recursive: true });
     fs.writeFileSync(path.join(REPO, '.takt', 'tasks', key, 'order.md'), text);
   }
+  fs.mkdirSync(path.join(REPO, 'outside'), { recursive: true });
+  fs.writeFileSync(path.join(REPO, 'outside', 'order.md'), '## 目的\n外の指示書\n');
   const yaml = ['tasks:', ...FIRST_KEYS.map(taskYaml), TAKT_TASK, MULTI_TASK, EMPTY_TASK, ...Object.keys(HEADINGS).map(headingTask)].join('\n') + '\n';
   fs.writeFileSync(path.join(REPO, '.takt', 'tasks.yaml'), yaml);
   server = await startDashboard({ cwd: REPO, home: HOME });
@@ -186,4 +192,14 @@ test('指示書からつなげた行の「PR #N」「Issue #N」は、そのタ�
   assert.match(t.summary, /PR #19.*Issue #30/); // 前提の確認: つなげた行に番号がある
   assert.deepEqual({ pr: t.pr, issues: t.issues }, { pr: null, issues: [] });
   assert.ok(!('order_file' in t));
+});
+
+// Windows はシンボリックリンクの作成に権限が要る
+test('.takt/tasks/ の中のシンボリックリンクが外の指示書を指すときは、読まずにタスク名を出す', { skip: process.platform === 'win32' }, async () => {
+  const dir = path.join(REPO, '.takt', 'tasks', 'order-only-heading');
+  fs.rmSync(path.join(dir, 'order.md'));
+  fs.symlinkSync(path.join(REPO, 'outside', 'order.md'), path.join(dir, 'order.md'));
+  const body = await getState(runParam(runOf('order-only-heading')));
+  assert.equal(body.currentTask?.summary, '');
+  assert.equal(body.runs.find((r) => r.runDir === runOf('order-only-heading'))?.label, 'task-order-only-heading');
 });

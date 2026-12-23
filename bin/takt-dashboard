@@ -87,6 +87,8 @@ function listDirs(p) {
 // 指示書の節の見出しによく使われる語。これだけではタスクの内容が分からないので、タイトルでは次の行もつなげる
 const SECTION_HEADINGS = new Set(['目的', '概要', '背景', '背景と目的', '目的と背景', '要約', '内容', 'やること', 'タスク', 'ゴール', '依頼', '依頼内容',
   'purpose', 'overview', 'background', 'goal', 'goals', 'objective', 'objectives', 'summary', 'description', 'context', 'introduction', 'task']);
+// 行の先頭の見出しの記号を外す。「#35 を直す」の # は番号の一部なので残す
+const stripHeadingMark = (line) => line.trim().replace(/^#+(?!\d)\s*/, '');
 // 「## 目的」のような節の見出しだけの行か。takt は指示書の 1行目をそのまま summary に保存するので、1行目が節の見出しだと、どのタスクも同じタイトルになる。
 // 「# #35 を作る」「## Goal の一覧を直す」のように、それだけで中身の分かる見出しには次の行をつなげないよう、語が完全に一致するときだけ true にする
 function isSectionHeading(line) {
@@ -97,10 +99,9 @@ function isSectionHeading(line) {
 // つなげる行が無ければ null（見出しだけでは見分けられないので、呼び出し側でタスク名などを出す）
 function instructionTitle(text) {
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  const plain = (l) => l.trim().replace(/^#+\s*/, '');
-  if (!lines.length || !isSectionHeading(lines[0])) return lines.length ? plain(lines[0]) : null;
+  if (!lines.length || !isSectionHeading(lines[0])) return lines.length ? stripHeadingMark(lines[0]) : null;
   const next = lines.find((l) => !isSectionHeading(l));
-  return next ? plain(lines[0]) + ' ' + plain(next) : null;
+  return next ? stripHeadingMark(lines[0]) + ' ' + stripHeadingMark(next) : null;
 }
 // Web UI（takt ui）から起動した run は <repo>/.takt/runs ではなく、takt の設定ディレクトリの state/projects/<id>/runs に書かれる
 const UI_PROJECTS_DIR = path.join(TAKT_DIR, 'state', 'projects');
@@ -866,7 +867,7 @@ function parseTasks(text, repo) {
   // 節の見出しだけの summary は空にし、代わりに order_file（takt が task_dir に書く指示書）を入れる。タイトルは orderTitle が指示書から作る
   const summaryOf = (block) => {
     const line = field(block, 'summary').split('\n')[0], dir = field(block, 'task_dir');
-    return isSectionHeading(line) ? { summary: '', order_file: dir && repo ? path.join(repo, dir, 'order.md') : null } : { summary: line.replace(/^#+\s*/, ''), order_file: null };
+    return isSectionHeading(line) ? { summary: '', order_file: dir && repo ? orderFileOf(repo, dir) : null } : { summary: stripHeadingMark(line), order_file: null };
   };
   // status は tasks.yaml の値のまま返す（中断の読み替えは taskStatus でする）。owner_pid は taskStatus 用で、/api/state の currentTask には出さない
   return items.map((b) => ({
@@ -878,12 +879,23 @@ function parseTasks(text, repo) {
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
   }));
 }
+// タスクの指示書の場所。takt が task_dir を作るのは <repo>/.takt/tasks/ の下だけなので、それ以外を指す値は使わない
+// （書き換えられた tasks.yaml で、関係の無いファイルの行を画面に出したり、ネットワーク上のパスを待ったりしないため）
+function orderFileOf(repo, taskDir) {
+  const base = path.join(repo, '.takt', 'tasks'), p = path.resolve(repo, taskDir, 'order.md');
+  return p.startsWith(base + path.sep) ? { base, path: p } : null;
+}
 // summary が節の見出しだけのタスクの、指示書から作ったタイトル。指示書が読めない・つなげる行が無いときは空文字（画面はタスク名を出す）。
 // parseTasks で読まないのは、1回の要求で同じ tasks.yaml を何度もパースするため（run ごとの worktree の逆引き。タイトルは要らない）。
 // summary に入れないのは、taskLinks が summary の「PR #N」「Issue #N」をそのタスクのものとして扱うため（本文では、触れただけの番号のことがある）
 function orderTitle(t) {
   if (!t.order_file) return '';
-  try { return instructionTitle(readFileSync(t.order_file, 'utf8')) ?? ''; } catch { return ''; }
+  try {
+    // シンボリックリンクの先が .takt/tasks/ の外なら読まない。通常のファイルに限るのは、名前付きパイプなどを開くと応答が返らなくなるため
+    const p = realpathSync(t.order_file.path);
+    if (!p.startsWith(realpathSync(t.order_file.base) + path.sep) || !statSync(p).isFile()) return '';
+    return instructionTitle(readFileSync(p, 'utf8')) ?? '';
+  } catch { return ''; }
 }
 const taskTitle = (t) => t.summary || orderTitle(t) || t.name;
 // 失敗したタスクの理由（failure: の下の error:）の 1行目。無ければ空文字。
