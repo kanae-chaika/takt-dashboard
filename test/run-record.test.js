@@ -22,6 +22,8 @@ const RUNNING_RUN = path.join(WT_RUN, '.takt', 'runs', '20261029-110000-running'
 const CANON = path.join(ROOT, 'canon');
 const UI_PROJ = path.join(HOME, '.takt', 'state', 'projects', 'p1');
 const UI_RUN = path.join(UI_PROJ, 'runs', '20261029-090000-ui');
+const UI_HEADING_RUN = path.join(UI_PROJ, 'runs', '20261029-080000-ui-heading'); // 指示書の先頭が節の見出し
+const UI_ONLY_HEADING_RUN = path.join(UI_PROJ, 'runs', '20261029-070000-ui-only-heading'); // 節の見出しだけ
 
 function writeRun(runDir, meta) {
   fs.mkdirSync(runDir, { recursive: true });
@@ -60,6 +62,8 @@ before(async () => {
   fs.mkdirSync(UI_PROJ, { recursive: true });
   fs.writeFileSync(path.join(UI_PROJ, 'state.json'), JSON.stringify({ canonicalDirectory: CANON }));
   writeRun(UI_RUN, { status: 'completed', runSlug: '20261029-090000-ui', task: '# UI のタスク', updatedAt: '2026-10-29T09:00:00.000Z' });
+  writeRun(UI_HEADING_RUN, { status: 'completed', runSlug: '20261029-080000-ui-heading', task: '## 目的\n\n手数料を直す\n', updatedAt: '2026-10-29T08:00:00.000Z' });
+  writeRun(UI_ONLY_HEADING_RUN, { status: 'completed', runSlug: '20261029-070000-ui-only-heading', task: '## 目的', updatedAt: '2026-10-29T07:00:00.000Z' });
   // allSettled で全部の起動を待ってから、起動できたものを記録する（1 つ失敗しても、起動済みのものを after() で止められるように）
   const results = await Promise.allSettled([
     startServer([]),
@@ -88,7 +92,7 @@ test('REC-LISTED: 一覧経由では、tasks.yaml のタスクが終わった ru
 
 test('REC-INT-RUNPARAM: ?run= で一覧に無い run を開いても、一覧経由と同じ root と中断判定になる', async () => {
   const body = await getState(plain, runParam(INT_RUN));
-  assert.equal(body.runsTotal, 1); // 前提の確認: plain の一覧は UI の run だけで、INT_RUN は探索で見つかっていない
+  assert.equal(body.runsTotal, 3); // 前提の確認: plain の一覧は UI の run だけで、INT_RUN は探索で見つかっていない
   assert.deepEqual(record(body), record(await getState(listed, runParam(INT_RUN))));
   assert.deepEqual(record(body), { root: WT_INT, status: 'interrupted' });
 });
@@ -113,4 +117,10 @@ test('REC-ROOT-FIXED-UI: <run_dir> に Web UI の run を渡すと、一覧経�
   assert.equal(body.active.runDir, UI_RUN);
   assert.equal(body.active.root, CANON);
   assert.deepEqual(record(body), record(viaList));
+});
+
+test('REC-UI-LABEL: Web UI の run のラベルは指示書の先頭行から取り、「## 目的」のような節の見出しは飛ばす', async () => {
+  const { runs } = await getState(plain);
+  const labelOf = (runDir) => runs.find((r) => r.runDir === runDir)?.label;
+  assert.deepEqual([UI_RUN, UI_HEADING_RUN, UI_ONLY_HEADING_RUN].map(labelOf), ['UI: UI のタスク', 'UI: 手数料を直す', 'UI']);
 });

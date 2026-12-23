@@ -84,6 +84,15 @@ function listDirs(p) {
   // stat は項目ごとに失敗を飛ばす。takt list で消した worktree へのリンクや、走査中に消えた項目が 1 つあるだけで、同じディレクトリの run が全部消えないように
   return names.map((d) => path.join(p, d)).filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } });
 }
+// 指示書の節の見出しによく使われる語。タスクの内容を表さないので、タイトルには使わない
+const SECTION_HEADINGS = new Set(['目的', '概要', '背景', '背景と目的', '目的と背景', '要約', '内容', 'やること', 'タスク', 'ゴール', '依頼', '依頼内容',
+  'purpose', 'overview', 'background', 'goal', 'goals', 'objective', 'objectives', 'summary', 'description', 'context', 'introduction', 'task']);
+// 「## 目的」のような節の見出しだけの行か。takt は指示書の 1行目をそのまま summary に保存するので、1行目が節の見出しだと、どのタスクも同じタイトルになる。
+// 「# #35 を作る」「## Goal の一覧を直す」のように中身のある見出しを消さないよう、語が完全に一致するときだけ true にする
+function isSectionHeading(line) {
+  const m = line.trim().match(/^#+\s*(.*)$/);
+  return !!m && SECTION_HEADINGS.has(m[1].replace(/\s*#*$/, '').replace(/\s*[:：]$/, '').toLowerCase());
+}
 // Web UI（takt ui）から起動した run は <repo>/.takt/runs ではなく、takt の設定ディレクトリの state/projects/<id>/runs に書かれる
 const UI_PROJECTS_DIR = path.join(TAKT_DIR, 'state', 'projects');
 // run ディレクトリ（meta.json のある場所）から run の記録を作る。一覧（findRuns）・?run= で一覧に無い run（zip で持ってきたもの等）・<run_dir> のどれもここを通し、
@@ -95,9 +104,10 @@ function runRecord(dir, taskCache) {
   if (path.basename(runsDir) === 'runs' && path.dirname(projDir) === UI_PROJECTS_DIR) {
     // Web UI の run: root は state.json の canonicalDirectory（本体リポジトリ）にして、tasks.yaml の逆引きや repo 名の表示を CLI の run と揃える。
     // tasks.yaml にはエントリが無いので、一覧のラベルは meta.task の先頭行（見出し）から取る。
+    // 名前（name）も無いので、先頭が「## 目的」のような節の見出しなら、その次の行を使う。
     let root = projDir;
     try { root = JSON.parse(readFileSync(path.join(projDir, 'state.json'), 'utf8')).canonicalDirectory || projDir; } catch {}
-    const label = String(meta.task ?? '').split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') ?? null;
+    const label = String(meta.task ?? '').split('\n').find((l) => l.trim() && !isSectionHeading(l))?.replace(/^#+\s*/, '') ?? null;
     return { meta, root, runDir, label: label ? 'UI: ' + label : 'UI' };
   }
   const root = path.resolve(runDir, '..', '..', '..'); // <root>/.takt/runs/<run>
@@ -844,11 +854,13 @@ function parseTasks(text) {
     }
     return v;
   };
+  // 節の見出しだけの summary は空にして、画面でタスク名（name）を出させる
+  const summaryOf = (block) => { const line = field(block, 'summary').split('\n')[0]; return isSectionHeading(line) ? '' : line.replace(/^#+\s*/, ''); };
   // status は tasks.yaml の値のまま返す（中断の読み替えは taskStatus でする）。owner_pid は taskStatus 用で、/api/state の currentTask には出さない
   return items.map((b) => ({
     raw: b, worktree_path: field(b, 'worktree_path'), branch: field(b, 'branch'), run_slug: field(b, 'run_slug'),
     name: field(b, 'name'), status: field(b, 'status'), workflow: field(b, 'workflow'), issue: field(b, 'issue'),
-    summary: field(b, 'summary').replace(/^#+\s*/, '').split('\n')[0],
+    summary: summaryOf(b),
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
     pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'), failure_error: failureErrorOf(b),
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),

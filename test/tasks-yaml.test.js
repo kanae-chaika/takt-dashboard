@@ -76,6 +76,22 @@ const EMPTY_TASK = `  - branch:
     run_slug: ${EMPTY_SLUG}
     worktree_path: ${WT_EMPTY}`;
 
+// summary が見出しのタスク。[tasks.yaml に書く summary, 画面に返す summary]。節の見出しだけなら空（画面はタスク名を出す）
+const HEADINGS = {
+  'purpose-ja': ['"## 目的"', ''],
+  'purpose-en': ['"## Purpose:"', ''],
+  'closed': ['"# OVERVIEW ##"', ''],
+  'issue-number': ['"# #35 を作る"', '#35 を作る'],
+  'contains-word': ['"## 目的の欄を直す"', '目的の欄を直す'],
+  'content-en': ['"## Fix login bug"', 'Fix login bug'],
+  'no-hash': ['目的', '目的'],
+};
+const headingTask = (key) => `  - name: task-${key}
+    status: completed
+    run_slug: ${slugOf(key)}
+    summary: ${HEADINGS[key][0]}
+    worktree_path: ${wtOf(key)}`;
+
 function writeRun(runDir, slug) {
   fs.mkdirSync(runDir, { recursive: true });
   // workflow は入れない（maxStepsFor が PATH 上の takt を探しに行かないように）。completed なので中断判定は走らない
@@ -91,10 +107,11 @@ before(async () => {
   fs.mkdirSync(HOME, { recursive: true });
   fs.mkdirSync(path.join(REPO, '.takt'), { recursive: true });
   for (const key of FIRST_KEYS) writeRun(runOf(key), slugOf(key));
+  for (const key of Object.keys(HEADINGS)) writeRun(runOf(key), slugOf(key));
   writeRun(TAKT_RUN, TAKT_SLUG);
   writeRun(MULTI_RUN, MULTI_SLUG);
   writeRun(EMPTY_RUN, EMPTY_SLUG);
-  const yaml = ['tasks:', ...FIRST_KEYS.map(taskYaml), TAKT_TASK, MULTI_TASK, EMPTY_TASK].join('\n') + '\n';
+  const yaml = ['tasks:', ...FIRST_KEYS.map(taskYaml), TAKT_TASK, MULTI_TASK, EMPTY_TASK, ...Object.keys(HEADINGS).map(headingTask)].join('\n') + '\n';
   fs.writeFileSync(path.join(REPO, '.takt', 'tasks.yaml'), yaml);
   server = await startDashboard({ cwd: REPO, home: HOME });
 });
@@ -135,4 +152,15 @@ test('先頭キーが複数行のブロックスカラーでも、継続行ま�
 test('値が空のキーは、先頭キーでも 2 つ目以降のキーでも空のまま読み、次の行を値にしない', async () => {
   const t = (await getState(runParam(EMPTY_RUN))).currentTask;
   assert.deepEqual({ branch: t?.branch, name: t?.name, summary: t?.summary, status: t?.status }, { branch: '', name: 'empty', summary: '', status: 'completed' });
+});
+
+test('summary が「## 目的」のような節の見出しだけなら空にし、run の一覧とタスクの一覧ではタスク名を出す。中身のある見出しはそのまま出す', async () => {
+  const { loose } = await (await fetch(server.base + '/api/tasks')).json();
+  for (const [key, [, summary]] of Object.entries(HEADINGS)) {
+    const body = await getState(runParam(runOf(key)));
+    const label = summary || 'task-' + key;
+    assert.equal(body.currentTask?.summary, summary, key);
+    assert.equal(body.runs.find((r) => r.runDir === runOf(key))?.label, label, key);
+    assert.ok(loose.some((t) => t.runDir === runOf(key) && t.label === label), key);
+  }
 });
