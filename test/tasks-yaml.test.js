@@ -88,12 +88,12 @@ const HEADINGS = {
 };
 // 指示書を置くタスク。値は order.md の中身
 const ORDERS = {
-  'order': '## 目的\nIssue #12 に対応する。仕様は Issue を正とする。\n\n次の段落\n',
+  'order': '## 目的\nPR #19 の不具合を直す。Issue #30 は対象外。\n\n次の段落\n',
   'order-crlf': '## 目的\r\n\r\n## 背景\r\n### 手数料を直す\r\n',
   'order-only-heading': '## 目的\n',
 };
 Object.assign(HEADINGS, {
-  'order': ['"## 目的"', '目的 Issue #12 に対応する。仕様は Issue を正とする。'],
+  'order': ['"## 目的"', '目的 PR #19 の不具合を直す。Issue #30 は対象外。'],
   'order-crlf': ['"## 目的"', '目的 手数料を直す'],
   'order-only-heading': ['"## 目的"', ''],
 });
@@ -179,4 +179,11 @@ test('summary が「## 目的」のような節の見出しだけなら、指示
     assert.equal(body.runs.find((r) => r.runDir === runOf(key))?.label, label, key);
     assert.ok(loose.some((t) => t.runDir === runOf(key) && t.label === label), key);
   }
+});
+
+test('指示書からつなげた行の「PR #N」「Issue #N」は、そのタスクの PR・Issue として扱わない', async () => {
+  const t = (await getState(runParam(runOf('order')))).currentTask;
+  assert.match(t.summary, /PR #19.*Issue #30/); // 前提の確認: つなげた行に番号がある
+  assert.deepEqual({ pr: t.pr, issues: t.issues }, { pr: null, issues: [] });
+  assert.ok(!('order_file' in t));
 });

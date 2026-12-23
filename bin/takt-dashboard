@@ -863,24 +863,29 @@ function parseTasks(text, repo) {
     }
     return v;
   };
-  // summary には指示書の 1行目しか無いので、節の見出しだけのときは指示書（takt が task_dir に書く order.md）から次の行を取る。
-  // 指示書が読めない・次の行が無いときは空にして、画面でタスク名（name）を出させる
+  // 節の見出しだけの summary は空にし、代わりに order_file（takt が task_dir に書く指示書）を入れる。タイトルは orderTitle が指示書から作る
   const summaryOf = (block) => {
-    const line = field(block, 'summary').split('\n')[0];
-    if (!isSectionHeading(line)) return line.replace(/^#+\s*/, '');
-    const dir = field(block, 'task_dir');
-    try { return (dir && instructionTitle(readFileSync(path.join(repo, dir, 'order.md'), 'utf8'))) || ''; } catch { return ''; }
+    const line = field(block, 'summary').split('\n')[0], dir = field(block, 'task_dir');
+    return isSectionHeading(line) ? { summary: '', order_file: dir && repo ? path.join(repo, dir, 'order.md') : null } : { summary: line.replace(/^#+\s*/, ''), order_file: null };
   };
   // status は tasks.yaml の値のまま返す（中断の読み替えは taskStatus でする）。owner_pid は taskStatus 用で、/api/state の currentTask には出さない
   return items.map((b) => ({
     raw: b, worktree_path: field(b, 'worktree_path'), branch: field(b, 'branch'), run_slug: field(b, 'run_slug'),
     name: field(b, 'name'), status: field(b, 'status'), workflow: field(b, 'workflow'), issue: field(b, 'issue'),
-    summary: summaryOf(b),
+    ...summaryOf(b),
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
     pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'), failure_error: failureErrorOf(b),
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
   }));
 }
+// summary が節の見出しだけのタスクの、指示書から作ったタイトル。指示書が読めない・つなげる行が無いときは空文字（画面はタスク名を出す）。
+// parseTasks で読まないのは、1回の要求で同じ tasks.yaml を何度もパースするため（run ごとの worktree の逆引き。タイトルは要らない）。
+// summary に入れないのは、taskLinks が summary の「PR #N」「Issue #N」をそのタスクのものとして扱うため（本文では、触れただけの番号のことがある）
+function orderTitle(t) {
+  if (!t.order_file) return '';
+  try { return instructionTitle(readFileSync(t.order_file, 'utf8')) ?? ''; } catch { return ''; }
+}
+const taskTitle = (t) => t.summary || orderTitle(t) || t.name;
 // 失敗したタスクの理由（failure: の下の error:）の 1行目。無ければ空文字。
 // takt は step の失敗や後始末（コミット・push・PR の作成）の失敗で failure（step・error・last_message・retryable）を書く。
 // pr_failed の error は PR の本文まで含むので、画面には 1行目だけを出す（全文は raw でタスクキューに出る）。
@@ -1000,7 +1005,7 @@ function runList(active, limit, all, taskCache) {
   if (active && !top.some((r) => r.runDir === active.runDir)) { const me = all.find((r) => r.runDir === active.runDir) ?? active; top.push(me); }
   const list = top.map((r) => {
     const t = taskForRun(r.root, r.meta, taskCache);
-    return { runDir: r.runDir, status: r.meta.status, slug: r.meta.runSlug, step: r.meta.currentStep, startTime: r.meta.startTime, updatedAt: r.meta.updatedAt, label: t ? (t.summary || t.name) : (r.label ?? null) };
+    return { runDir: r.runDir, status: r.meta.status, slug: r.meta.runSlug, step: r.meta.currentStep, startTime: r.meta.startTime, updatedAt: r.meta.updatedAt, label: t ? taskTitle(t) : (r.label ?? null) };
   });
   list.total = all.length;
   return list;
@@ -1020,8 +1025,8 @@ function state(sel, showAll = false) {
   const task = taskForRun(active.root, active.meta, taskCache);
   let currentTask = null;
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
-  // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）は応答に出さない。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
-  if (task) { const { owner_pid, goal_id, started_at, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, status: taskStatus(task), pr: links.pr, issues: links.issues }; }
+  // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と order_file は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
+  if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), stepCount: stepCountOf(events, active.meta), ...progress },
@@ -1045,7 +1050,7 @@ function reportText(rel, sel) {
 }
 
 // ---------- タスクの一覧 ----------
-// ログ（timeline）と routing は読まない。2秒ごとに全 run を対象にするので、meta.json・tasks.yaml・goal.json だけで組み立てる
+// ログ（timeline）と routing は読まない。2秒ごとに全 run を対象にするので、meta.json・tasks.yaml・goal.json と、タイトルに要るタスクの指示書（orderTitle）だけで組み立てる
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const stringOrNull = (v) => typeof v === 'string' && v.trim() ? v : null;
 const timeOf = (v) => { const ms = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isNaN(ms) ? 0 : ms; };
@@ -1139,7 +1144,7 @@ function taskList() {
   }
   const loose = [];
   for (const { e: { t, run, oldRuns }, repo } of entries) {
-    const label = t.summary || t.name;
+    const label = taskTitle(t);
     // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
     // run が完了していてもタスクは failed のことがあり、完了と見せると失敗を見落とす。完了していない run は、run の状態のほうが詳しい（中断・aborted など）のでそのまま出す
     const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
