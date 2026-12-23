@@ -1,12 +1,16 @@
 // 実行: node --test test/task-list-page.test.js
-// タスクの一覧のページ（/。Issue #57）: URL ごとに開くページ、ヘッダーの絞り込みと件数、タイル・マネージャーの枠・ゴールの枠の中身、たたみ方、
-// 2秒ごとの再描画で絞り込み・開いた状態・スクロール位置が消えないこと、?demo=1 で実名が残らないこと。
+// タスクの一覧のページ（/。Issue #57・#82）: URL ごとに開くページ、ヘッダーの並び、左のタブ（全体・マネージャーごと・バラ）と数、「全体」の表と「いま実行中」、
+// ゴールの小見出しとタスクの行、たたみ方、タブの中の絞り込みと件数、失敗の件数の数え方、URL のタブ、
+// 2秒ごとの再描画でタブ・絞り込み・開いた状態・フォーカス・スクロール位置が消えないこと、?demo=1 で実名が残らないこと。
 // テストごとに一時ディレクトリへ takt のファイルを置いて bin/takt-dashboard を起動し（task-list-world.js）、/ の HTML の <script> を node:vm で動かす。
 // document は fake-dom.js の FakeDocument。一覧のデータは起動中のサーバーから取り、再描画のテストは、置いたファイルを書き換えてから 2秒ごとの処理（setInterval に渡された関数）を呼ぶ。
 // 画面の要素は次のクラスで探す（実装はこのクラスを付ける）:
-//   .tile  タイル 1枚（run があるタイルは <a href="/?run=…">）   .goal  ゴールの枠   .mgr  マネージャーの枠   .badge  状態のバッジ（いまの画面と同じクラス）
-// 絞り込みは <header> の中の <button>。たたみの行（「ほか N件を表示」など）は文言で探す。
-// レイアウトは計算しないので、枠の線・点線・行の切り方は確かめない（カラムの幅は、枚数を決める関数を直接呼んで確かめる）
+//   .tab  左のタブ 1つ（role="tab"。選んでいるタブは aria-selected="true"）   .sum  「全体」の表（マネージャー・バラの行は、名前のセルに <button>）
+//   .trow  タスクの 1行（run がある行は <a href="/?run=…">）   .goal  ゴールの小見出しとその下の行のまとまり   .go  ゴールの目的   .badge  状態の印
+//   #app .filters  タブの中の絞り込み（<button>）
+// タブの名前・行のタイトル・表の行の名前は、それだけを文字に持つ要素に入れる（数や補足とつながった文字からは探さない）。
+// たたみの行（「ほか N件を表示」など）は文言で探す。
+// レイアウトは計算しないので、線・色・折り返し・720px 以下の配置は確かめない
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,12 +26,12 @@ const WS_ID = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
 // 画面はブラウザのタイムゾーンで日時を出す（MM/DD HH:mm）
 const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
 
-// / の HTML を読み込んだ 1枚のページ。search は URL の ? 以降（'?run=…'・'?demo=1'）。
+// / の HTML を読み込んだ 1枚のページ。search は URL の ? 以降（'?run=…'・'?tab=…'・'?demo=1'）。
 // failFetch(u) が true を返す取得は失敗させる（ページの script が最初に取るものから効くよう、script を動かす前に渡す。後から page.failFetch を差し替えてもよい）
 async function openPage(w, search = '', { failFetch = () => false } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], resizes: [], resize: () => page.resizes.forEach((fn) => fn()), onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), failFetch };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
@@ -35,7 +39,7 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'resize') page.resizes.push(fn); if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -45,16 +49,22 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
   new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1], { filename: 'takt-dashboard-browser.js' }).runInContext(ctx);
   return page;
 }
-// 一覧のページを開き、最初の描画（タイルか枠が出る）を待つ
+// 一覧のページを開き、最初の描画（タブが出る）を待つ
 async function openList(w, search = '') {
   const page = await openPage(w, search);
-  await waitFor(() => page.app.querySelector('.tile, .goal, .mgr'), '一覧の最初の描画');
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
   return page;
 }
 // 2秒ごとの処理を 1回進め、cond が成り立つ（描き直された）のを待つ
 async function tick(page, cond, what) {
   for (const fn of page.intervals) fn();
   await waitFor(cond, what);
+}
+// 応答が変わるようにファイルを書き換えた後に呼ぶ。2秒ごとの処理を進め、sel の要素が作り直されるのを待つ
+async function redrawn(page, sel, what) {
+  const before = page.app.querySelector(sel);
+  assert.ok(before, '描き直しの前に ' + sel + ' が出ていない');
+  await tick(page, () => { const now = page.app.querySelector(sel); return now && now !== before; }, what);
 }
 
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
@@ -67,47 +77,118 @@ const has = (el, what) => [textOf(el), spacedText(el)].some((x) => typeof what =
 const isHidden = (el) => typeof el.hidden === 'boolean' ? el.hidden : el.hasAttribute('hidden');
 const isShown = (el) => { for (let n = el; n; n = n.parentElement) if (isHidden(n)) return false; return true; };
 const shown = (root, sel) => root.querySelectorAll(sel).filter(isShown);
-const tiles = (root) => shown(root, '.tile');
-// タイル・枠の中の吹き出しの文言（data-tip。タイトル・目的の全文はここに出る）
-const titlesIn = (el) => [el, ...el.descendants()].filter((x) => x.hasAttribute('data-tip')).map((x) => x.getAttribute('data-tip'));
-const tilesTitled = (root, label) => tiles(root).filter((x) => titlesIn(x).includes(label));
-const tileTitled = (root, label) => { const hits = tilesTitled(root, label); assert.equal(hits.length, 1, '「' + label + '」のタイルが 1枚でない（' + hits.length + '枚）'); return hits[0]; };
-// known のうち、出ているタイルのタイトル（出ている順）
-const shownLabels = (root, known) => tiles(root).map((x) => known.find((l) => titlesIn(x).includes(l)) ?? '(不明なタイル: ' + textOf(x) + ')');
-// タイルが開く run の runDir。リンクでなければ null
-function runOfTile(tile) {
-  const a = tile.localName === 'a' ? tile : tile.querySelector('a');
+// el か、その中の要素の文字が name と同じ（名前・タイトルは、それだけを文字に持つ要素にある。「run-1」で「run-10」を拾わないよう、部分一致では探さない）
+const nameIs = (el, name) => textOf(el) === name || el.descendants().some((x) => textOf(x) === name);
+// known のうち el の名前になっているもの
+const labelOf = (el, known) => known.find((l) => nameIs(el, l)) ?? '(不明: ' + textOf(el) + ')';
+
+// ----- タスクの行 -----
+const rows = (root) => shown(root, '.trow');
+const rowsTitled = (root, label) => rows(root).filter((x) => nameIs(x, label));
+const rowTitled = (root, label) => { const hits = rowsTitled(root, label); assert.equal(hits.length, 1, '「' + label + '」の行が 1つでない（' + hits.length + '）'); return hits[0]; };
+// known のうち、出ている行のタイトル（出ている順）
+const shownLabels = (root, known) => rows(root).map((x) => labelOf(x, known));
+// 行が開く run の runDir。リンクでなければ null
+function runOfRow(row) {
+  const a = row.localName === 'a' ? row : row.querySelector('a');
   if (!a || !a.hasAttribute('href')) return null;
   const href = a.getAttribute('href');
-  assert.ok(href.startsWith('/?'), 'タイルのリンク先が /?run=… でない: ' + href);
+  assert.ok(href.startsWith('/?'), '行のリンク先が /?run=… でない: ' + href);
   return new URLSearchParams(href.slice(1)).get('run');
 }
-const tileOfRun = (root, runDir) => tiles(root).find((x) => runOfTile(x) === runDir) ?? null;
+const rowOfRun = (root, runDir) => rows(root).find((x) => runOfRow(x) === runDir) ?? null;
+
+// ----- ゴール -----
 const goalFrames = (root) => shown(root, '.goal');
-const goalFrame = (root, objective) => { const hits = goalFrames(root).filter((g) => titlesIn(g).includes(objective)); assert.equal(hits.length, 1, '目的「' + objective + '」のゴールの枠が 1つでない（' + hits.length + '）'); return hits[0]; };
-const mgrFrame = (root, name) => { const hits = shown(root, '.mgr').filter((m) => has(m, name)); assert.equal(hits.length, 1, '「' + name + '」のマネージャーの枠が 1つでない（' + hits.length + '）'); return hits[0]; };
+const isGoalOf = (g, objective) => g.querySelectorAll('.go').some((x) => x.textContent === objective);
+const goalFrame = (root, objective) => { const hits = goalFrames(root).filter((g) => isGoalOf(g, objective)); assert.equal(hits.length, 1, '目的「' + objective + '」のゴールが 1つでない（' + hits.length + '）'); return hits[0]; };
+// known のうち、出ているゴールの目的（出ている順）
+const shownGoals = (root, known) => goalFrames(root).map((g) => known.find((o) => isGoalOf(g, o)) ?? '(不明なゴール: ' + textOf(g) + ')');
+// ゴールの小見出しの印（行の中の状態の印は除く）。[文言, class]
+const goalBadges = (frame) => frame.querySelectorAll('.badge').filter((b) => !b.closest('.trow')).map((b) => [textOf(b), b.getAttribute('class')]);
+
+// ----- 文言で探す・押す -----
 // 文言が text と同じ、出ている要素のうち一番内側のもの（押す対象）。無ければ null
 const byText = (root, text) => root.descendants().filter((x) => isShown(x) && textOf(x) === text).at(-1) ?? null;
+// 文言が re に合う、出ているボタン
+const buttonsLike = (root, re) => shown(root, 'button').filter((b) => re.test(textOf(b)));
 function press(root, text) {
   const el = byText(root, text);
   assert.ok(el, '「' + text + '」が出ていない');
   el.click();
 }
-// ヘッダーの絞り込みのボタン（文言は「失敗 4」のように、状態の名前と件数）。出ていなければ null
+const activeOf = (page) => page.document.activeElement;
+function focusAndPress(page, root, text) {
+  const el = byText(root, text);
+  assert.ok(el, '「' + text + '」が出ていない');
+  el.focus();
+  assert.equal(activeOf(page), el, '「' + text + '」にフォーカスできない');
+  el.click();
+}
+const MORE_IN_GOAL = /^ほか \d+件を表示$/, DONE_GOALS = /したゴール \d+件$/;
+
+// ----- 左のタブ -----
+const ALL = '全体', LOOSE = 'バラ';
+const tabs = (page) => shown(page.app, '.tab');
+const tabNamed = (page, name) => { const hits = tabs(page).filter((x) => nameIs(x, name)); assert.equal(hits.length, 1, '「' + name + '」のタブが 1つでない（' + hits.length + '）'); return hits[0]; };
+const tabNames = (page, known) => tabs(page).map((x) => labelOf(x, known));
+// 選んでいるタブの名前（1つのはず）
+const selectedTabs = (page, known) => tabs(page).filter((x) => x.getAttribute('aria-selected') === 'true').map((x) => labelOf(x, known));
+const isTabSelected = (page, name) => tabNamed(page, name).getAttribute('aria-selected') === 'true';
+// タブに出ている数（名前の中の数字は除く）
+const tabNumbers = (page, name) => [...spacedText(tabNamed(page, name)).replace(name, '').matchAll(/\d+/g)].map((m) => Number(m[0]));
+// 読み上げられる名前（aria-label があればそれ、無ければ中の文字）
+const spokenName = (el) => el.getAttribute('aria-label') ?? spacedText(el);
+async function openTab(page, name) {
+  tabNamed(page, name).click();
+  await waitFor(() => isTabSelected(page, name), '「' + name + '」のタブの表示');
+}
+// 一覧を開いて、name のタブを選ぶ
+async function openListAt(w, name, search = '') {
+  const page = await openList(w, search);
+  await openTab(page, name);
+  return page;
+}
+// history.replaceState に渡された URL の、パスとタブ・絞り込み
+function urlState(u) {
+  assert.equal(typeof u, 'string', 'URL を書いていない');
+  const q = u.indexOf('?'), params = new URLSearchParams(q < 0 ? '' : u.slice(q));
+  return { path: q < 0 ? u : u.slice(0, q), tab: params.get('tab'), filter: params.get('filter') };
+}
+
+// ----- 「全体」の表 -----
+const SUM_COLS = ['実行中', '失敗', '待機中', '完了'];
+// [名前, { 実行中, 失敗, 待機中, 完了 }] を行の順に返す。0件のセルは、数字でなければ 0 と読む（「–」でも空でも）
+function sumRows(page) {
+  const trs = shown(page.app, '.sum tr'), head = trs.find((tr) => !tr.querySelector('button'));
+  if (!head) return [];
+  const cols = head.children.map(textOf);
+  assert.deepEqual(cols.filter((c) => SUM_COLS.includes(c)), SUM_COLS, '表の列: ' + cols.join(' / '));
+  return trs.filter((tr) => tr.querySelector('button')).map((tr) => [textOf(tr.querySelector('button')), Object.fromEntries(SUM_COLS.map((c) => { const v = textOf(tr.children[cols.indexOf(c)]); return [c, /^\d+$/.test(v) ? Number(v) : 0]; }))]);
+}
+const sumButton = (page, name) => { const hits = shown(page.app, '.sum button').filter((b) => nameIs(b, name)); assert.equal(hits.length, 1, '表の「' + name + '」の行が 1つでない（' + hits.length + '）'); return hits[0]; };
+
+// ----- タブの中の絞り込み（文言は「失敗 4」のように、状態の名前と件数）。出ていなければ null -----
 const FILTERS = ['すべて', '待機中', '実行中', '失敗', '完了'];
-const filterButton = (page, label) => shown(page.document.querySelector('header'), 'button').find((b) => new RegExp('^' + label + '\\D*\\d+$').test(textOf(b))) ?? null;
+const filterButton = (page, label) => shown(page.app, '.filters button').find((b) => new RegExp('^' + label + '\\D*\\d+$').test(textOf(b))) ?? null;
 const filterCount = (page, label) => { const b = filterButton(page, label); return b ? Number(textOf(b).match(/(\d+)$/)[1]) : null; };
+const filterCounts = (page) => Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)]));
+const pressedFilters = (page) => FILTERS.filter((l) => filterButton(page, l)?.getAttribute('aria-pressed') === 'true');
+
+// ヘッダーの子の並び（ロゴは 'logo'、ほかは id）
+const headerOrder = (page) => page.document.querySelector('header').children.map((c) => c.localName === 'h1' ? 'logo' : c.id);
 
 // ---------- 標準の一覧 ----------
 // ワークスペース（alpha + beta）のマネージャーと、どのワークスペースにも入らない gamma のマネージャー、バラのタスク。
-// タイルは 11枚: 待機中 2・実行中 1・失敗 4（failed・pr_failed・中断・エントリの無い failed の run）・完了 4（うち 1枚は completed のゴールの中）
+// タスクは 11件。alpha + beta: 待機中 1・実行中 1・失敗 1・完了 2（うち 1件は completed のゴールの中）。gamma: 失敗 1（pr_failed）。バラ: 待機中 1・失敗 2（中断・エントリの無い failed の run）・完了 2
 const OBJ = { ga: 'ログイン画面を作り直す', gb: 'API を分ける', gbDone: '終わった目的', gg: '検索を速くする' };
 const PR_URL = 'https://github.com/example/alpha/pull/12';
 const DONE_START = day(10, '05:02:00'), DONE_END = day(10, '05:20:00'); // 所要 18分
+const WS = 'alpha + beta';
 async function standardWorld(t) {
   const w = createWorld(t);
   const alpha = w.repo('alpha'), beta = w.repo('beta'), gamma = w.repo('gamma');
-  w.workspace(WS_ID, { id: WS_ID, name: 'alpha + beta', repositoryDirectories: [alpha, beta] });
+  w.workspace(WS_ID, { id: WS_ID, name: WS, repositoryDirectories: [alpha, beta] });
   const GA = uuid('1'), GB = uuid('2'), GB_DONE = uuid('3'), GG = uuid('4');
   w.goal(alpha, GA, { objective: OBJ.ga, createdAt: day(5), pullRequest: { number: 12, url: PR_URL } });
   w.pendingTask(alpha, { name: 'a-waiting', summary: 'A 待機', goal_id: GA, created_at: day(11) });
@@ -129,8 +210,9 @@ async function standardWorld(t) {
   await w.start();
   return { w, alpha, beta, gamma, runs: { aDone, looseDone, direct } };
 }
+const TABS = [ALL, WS, 'gamma', LOOSE];
 const LABELS = ['A 待機', 'A 実行', 'A 完了', 'B 失敗', 'B 済', 'G pr', 'バラ 待機', 'バラ 完了', 'バラ 中断', 'バラ run なし', 'direct-run'];
-const FAILED_LABELS = ['B 失敗', 'G pr', 'バラ 中断', 'direct-run'];
+const STANDARD_SUM = [[WS, { '実行中': 1, '失敗': 1, '待機中': 1, '完了': 2 }], ['gamma', { '実行中': 0, '失敗': 1, '待機中': 0, '完了': 0 }], [LOOSE, { '実行中': 0, '失敗': 2, '待機中': 1, '完了': 2 }]];
 
 // ---------- URL ----------
 
@@ -142,22 +224,23 @@ test('/ を ?run= なしで開くと、/api/tasks を取ってタスクの一覧
   const tasksCount = page.fetched.filter((u) => u.startsWith('/api/tasks')).length;
   await tick(page, () => page.fetched.filter((u) => u.startsWith('/api/tasks')).length > tasksCount, '2秒ごとの取得');
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state']);
-  assert.ok(tiles(page.app).length > 0);
+  assert.ok(tabs(page).length > 0);
   assert.equal(page.document.getElementById('tl'), null);
 });
 
-test('タイルのリンク先（/?run=<runDir>）を開くと、今と同じく、その run の詳細を /api/state から描く（一覧は描かない。/api/tasks はヘッダーの件数のために 1回だけ取る）', async (t) => {
+test('行のリンク先（/?run=<runDir>）を開くと、今と同じく、その run の詳細を /api/state から描く（一覧は描かず、/api/tasks も取らない）', async (t) => {
   const { w, runs } = await standardWorld(t);
-  const list = await openList(w);
-  const a = tileTitled(list.app, 'A 完了');
-  assert.equal(runOfTile(a), runs.aDone);
+  const list = await openListAt(w, WS);
+  const a = rowTitled(list.app, 'A 完了');
+  assert.equal(runOfRow(a), runs.aDone);
   const href = (a.localName === 'a' ? a : a.querySelector('a')).getAttribute('href');
   const page = await openPage(w, href.slice(1));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
   assert.ok(page.fetched.some((u) => u.startsWith('/api/state?run=' + encodeURIComponent(runs.aDone))), page.fetched.join(' '));
   await tick(page, () => page.fetched.filter((u) => u.startsWith('/api/state')).length >= 2, '2秒ごとの取得');
-  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), ['/api/tasks']);
-  assert.deepEqual(tiles(page.app), []);
+  assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), []);
+  assert.deepEqual(rows(page.app), []);
+  assert.deepEqual(tabs(page), []);
   assert.ok(has(page.app, 'A 完了'), 'タスク欄にその run のタスク名が出ていない');
 });
 
@@ -180,52 +263,25 @@ test('ヘッダーのロゴのリンクは、title が「タスクの一覧に�
 
 // ---------- ヘッダー ----------
 
-test('一覧のヘッダーは、run のドロップダウン、絞り込み「すべて」「待機中」「実行中」「失敗」「完了」と、たたんだ分を含む件数、「最終更新」を出す', async (t) => {
+test('一覧のヘッダーは、左からロゴ・「直近の run」・run のドロップダウン・「最終更新」の順で、絞り込みのボタンを置かない', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   await waitFor(() => isShown(page.document.getElementById('runsel')), 'run のドロップダウンの表示');
-  assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
-  // 完了の 4件のうち 1件は completed のゴールの中で、最初は出ていない
-  assert.equal(tiles(page.app).length, 10);
+  assert.deepEqual(headerOrder(page), ['logo', 'latest', 'runsel', 'upd']);
+  assert.equal(isShown(page.document.getElementById('latest')), true);
   assert.ok(has(page.document.getElementById('upd'), /最終更新/), textOf(page.document.getElementById('upd')));
+  // ヘッダーのボタンは「直近の run」だけ（隠した絞り込みも残さない）
+  assert.deepEqual(page.document.querySelector('header').querySelectorAll('button').map((b) => b.id), ['latest']);
 });
 
-test('run の詳細のヘッダーにも、一覧と同じ絞り込みと件数を出し（どれも選んでいない）、run のドロップダウンと「直近の run」も出す。絞り込みを押すと、その絞り込みで一覧を開く', async (t) => {
+test('run の詳細のヘッダーも、一覧と同じ並びで、絞り込みのボタンを置かない。run のドロップダウンと「直近の run」は出す', async (t) => {
   const { w, runs } = await standardWorld(t);
   const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone));
   await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
-  await waitFor(() => filterButton(page, '失敗'), '絞り込みの表示');
-  assert.deepEqual(Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)])), { 'すべて': 11, '待機中': 2, '実行中': 1, '失敗': 4, '完了': 4 });
-  assert.deepEqual(FILTERS.map((l) => filterButton(page, l).getAttribute('aria-pressed')), FILTERS.map(() => 'false'));
+  await waitFor(() => isShown(page.document.getElementById('latest')), '「直近の run」の表示');
+  assert.deepEqual(headerOrder(page), ['logo', 'latest', 'runsel', 'upd']);
   assert.equal(isShown(page.document.getElementById('runsel')), true);
-  assert.equal(isShown(page.document.getElementById('latest')), true);
-  filterButton(page, '失敗').click();
-  assert.equal(page.ctx.location.href, '/?filter=failed');
-  filterButton(page, 'すべて').click();
-  assert.equal(page.ctx.location.href, '/');
-});
-
-test('run の詳細のヘッダーの絞り込みは、開いたときの取得に失敗しても、2秒後に取り直して出す', async (t) => {
-  const { w, runs } = await standardWorld(t);
-  let isTasksDown = true;
-  const page = await openPage(w, '?run=' + encodeURIComponent(runs.aDone), { failFetch: (u) => isTasksDown && u.startsWith('/api/tasks') });
-  await waitFor(() => page.fetched.some((u) => u.startsWith('/api/tasks')), '絞り込みの最初の取得');
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal(isShown(page.document.getElementById('filters')), false, '取れていないうちは出さない');
-  isTasksDown = false;
-  await waitFor(() => filterButton(page, '失敗'), '取り直した絞り込みの表示');
-  assert.equal(filterCount(page, '失敗'), 4);
-});
-
-test('一覧を ?filter= 付きで開くと、その絞り込みで描く。絞り込みを選び直すと、URL の ?filter= も書き換える（「すべて」は / ）', async (t) => {
-  const { w } = await standardWorld(t);
-  const page = await openList(w, '?filter=failed');
-  assert.equal(filterButton(page, '失敗').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(shownLabels(page.app, LABELS).sort(), [...FAILED_LABELS].sort());
-  filterButton(page, '完了').click();
-  assert.equal(page.urls.at(-1), '/?filter=completed');
-  filterButton(page, 'すべて').click();
-  assert.equal(page.urls.at(-1), '/');
+  assert.deepEqual(page.document.querySelector('header').querySelectorAll('button').map((b) => b.id), ['latest']);
 });
 
 // run のプルダウンの選択肢（value と文字）。先頭は「run を選ぶ」
@@ -282,7 +338,7 @@ test('一覧の run のドロップダウンは、開いたときの取得に失
   await w.start();
   let isStateDown = true;
   const page = await openPage(w, '', { failFetch: (u) => isStateDown && u.startsWith('/api/state') });
-  await waitFor(() => page.app.querySelector('.tile'), '一覧の最初の描画');
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/state')), ['/api/state']);
   assert.equal(isShown(page.document.getElementById('runsel')), false);
   isStateDown = false;
@@ -434,88 +490,269 @@ test('一覧の「直近の run」は、run が 1つも無いときは出さな�
   assert.equal(page.ctx.location.href, undefined);
 });
 
-test('絞り込みを選ぶと、その状態のタイルだけを出し、「すべて」で元に戻る', async (t) => {
+// ---------- 左のタブ ----------
+
+test('左のタブは「全体」・マネージャーごと（応答の順）・「バラ」の順に並び、初めは「全体」を選んでいる。マネージャーとバラのタブには実行中と失敗の数を出し、0件の数と「全体」の数は出さない', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
-  filterButton(page, '失敗').click();
-  await waitFor(() => tiles(page.app).length === FAILED_LABELS.length, '「失敗」の絞り込み');
-  assert.deepEqual(shownLabels(page.app, LABELS).sort(), [...FAILED_LABELS].sort());
-  filterButton(page, 'すべて').click();
-  await waitFor(() => tiles(page.app).length === 10, '「すべて」の絞り込み');
+  assert.deepEqual(tabNames(page, TABS), TABS);
+  assert.deepEqual(selectedTabs(page, TABS), [ALL]);
+  assert.deepEqual(tabs(page).map((x) => x.getAttribute('role')), TABS.map(() => 'tab'));
+  assert.deepEqual(tabNumbers(page, ALL), []);
+  assert.deepEqual(tabNumbers(page, WS), [1, 1]); // 実行中 1・失敗 1
+  assert.deepEqual(tabNumbers(page, 'gamma'), [1]); // 失敗 1 だけ（実行中は 0件）
+  assert.deepEqual(tabNumbers(page, LOOSE), [2]); // 失敗 2 だけ
 });
 
-// ---------- タイル ----------
-
-test('タイルは、状態のバッジ（待機中・実行中・完了・失敗・中断。pr_failed は値のまま）を出し、タイトルの全文を吹き出し（data-tip）に出す', async (t) => {
+test('タブを押すと、そのタブだけを選んで、その中身を出す', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
-  const badges = Object.fromEntries(['A 待機', 'A 実行', 'A 完了', 'B 失敗', 'バラ 中断', 'G pr'].map((l) => [l, textOf(tileTitled(page.app, l).querySelector('.badge'))]));
-  assert.deepEqual(badges, { 'A 待機': '待機中', 'A 実行': '実行中', 'A 完了': '完了', 'B 失敗': '失敗', 'バラ 中断': '中断', 'G pr': 'pr_failed' });
-  // タイトルは文字としても出ている
-  assert.ok(has(tileTitled(page.app, 'A 完了'), 'A 完了'));
+  await openTab(page, 'gamma');
+  assert.deepEqual(selectedTabs(page, TABS), ['gamma']);
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.gg]);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['G pr']);
+  await openTab(page, LOOSE);
+  assert.deepEqual(selectedTabs(page, TABS), [LOOSE]);
+  assert.deepEqual(goalFrames(page.app), []);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断', 'バラ 待機']);
+  await openTab(page, ALL);
+  assert.deepEqual(selectedTabs(page, TABS), [ALL]);
+  assert.equal(sumRows(page).length, 3);
+});
+
+test('タブにフォーカスして下の矢印キーを押すと、次のタブを選んでフォーカスも移り、上の矢印キーで戻る（ページはスクロールさせない）', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w);
+  const key = (k) => { const e = new FakeEvent('keydown', { key: k }); activeOf(page).dispatchEvent(e); return e.defaultPrevented; };
+  tabNamed(page, ALL).focus();
+  assert.equal(key('ArrowDown'), true, '矢印キーの既定の動作（スクロール）を止めていない');
+  await waitFor(() => isTabSelected(page, WS), '次のタブの表示');
+  assert.equal(activeOf(page), tabNamed(page, WS));
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.ga, OBJ.gb]);
+  key('ArrowDown');
+  await waitFor(() => isTabSelected(page, 'gamma'), '2つ先のタブの表示');
+  assert.equal(activeOf(page), tabNamed(page, 'gamma'));
+  assert.equal(key('ArrowUp'), true);
+  await waitFor(() => isTabSelected(page, WS), '前のタブの表示');
+  assert.equal(activeOf(page), tabNamed(page, WS));
+  assert.deepEqual(selectedTabs(page, TABS), [WS]);
+});
+
+// ---------- URL のタブ ----------
+
+test('タブを選ぶと URL の ?tab= に入り（マネージャーは repo:<リポジトリの絶対パス> か workspace:<id>、バラは loose、全体は / ）、その URL で開き直すと同じタブを開く', async (t) => {
+  const { w, gamma } = await standardWorld(t);
+  const page = await openList(w);
+  for (const [name, tab] of [['gamma', 'repo:' + gamma], [WS, 'workspace:' + WS_ID], [LOOSE, 'loose']]) {
+    await openTab(page, name);
+    const written = page.urls.at(-1);
+    assert.deepEqual(urlState(written), { path: '/', tab, filter: null }, name);
+    const reopened = await openList(w, written.slice(1));
+    assert.deepEqual(selectedTabs(reopened, TABS), [name]);
+  }
+  await openTab(page, ALL);
+  assert.equal(page.urls.at(-1), '/');
+  // gamma の URL で開き直すと、ゴールの小見出しまで出る
+  const gammaPage = await openList(w, '?tab=' + encodeURIComponent('repo:' + gamma));
+  assert.deepEqual(shownGoals(gammaPage.app, Object.values(OBJ)), [OBJ.gg]);
+  assert.deepEqual(shownLabels(gammaPage.app, LABELS), ['G pr']);
+});
+
+test('名前が loose のリポジトリのマネージャーは、URL でも「バラ」のタブと取り違えない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('loose');
+  w.goal(repo, uuid('1'), { objective: 'loose のゴール' });
+  w.pendingTask(repo, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  w.pendingTask(repo, { name: 'l-waiting', summary: 'バラの待機' });
+  await w.start();
+  const NAMES = [ALL, 'loose', LOOSE], KNOWN = ['ゴールの待機', 'バラの待機'];
+  const page = await openList(w, '?tab=loose');
+  assert.deepEqual(tabNames(page, NAMES), NAMES);
+  assert.deepEqual(selectedTabs(page, NAMES), [LOOSE]);
+  assert.deepEqual(shownLabels(page.app, KNOWN), ['バラの待機']);
+  // マネージャーのほうを選ぶと、別の値が URL に入り、その URL ではマネージャーのタブが開く
+  await openTab(page, 'loose');
+  const written = page.urls.at(-1);
+  assert.equal(urlState(written).tab, 'repo:' + repo);
+  const reopened = await openList(w, written.slice(1));
+  assert.deepEqual(selectedTabs(reopened, NAMES), ['loose']);
+  assert.deepEqual(shownLabels(reopened.app, KNOWN), ['ゴールの待機']);
+});
+
+test('URL のマネージャーが見つからないときと、URL に絞り込みだけがあってタブが無いときは、「全体」を開いて絞り込みを無視し、URL を / に書き直す', async (t) => {
+  const w = createWorld(t);
+  const gamma = w.repo('gamma');
+  w.goal(gamma, uuid('1'), { objective: 'gamma のゴール' });
+  w.startedTask(gamma, { name: 'g-failed', summary: 'ゴールの失敗', goal_id: uuid('1'), status: 'failed', runs: [{ slug: '20261209-000000-g-failed', status: 'failed', startTime: day(9) }] });
+  w.pendingTask(gamma, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  await w.start();
+  const NAMES = [ALL, 'gamma'];
+  for (const search of ['?tab=' + encodeURIComponent('repo:/no/such'), '?filter=failed']) {
+    const page = await openList(w, search);
+    assert.deepEqual(selectedTabs(page, NAMES), [ALL], search);
+    assert.deepEqual(shown(page.app, '.filters'), [], search);
+    assert.deepEqual(sumRows(page).map(([name]) => name), ['gamma'], search);
+    assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: null, filter: null }, search);
+    // 無視した絞り込みは、マネージャーのタブへ移っても効かない
+    await openTab(page, 'gamma');
+    assert.deepEqual(pressedFilters(page), ['すべて'], search);
+    assert.deepEqual(shownLabels(page.app, ['ゴールの失敗', 'ゴールの待機']), ['ゴールの失敗', 'ゴールの待機'], search);
+  }
+});
+
+// ---------- 全体 ----------
+
+test('「全体」の上の表は、マネージャーとバラを 1行ずつ並べ、列「実行中」「失敗」「待機中」「完了」に件数を出す。行を押すと、そのタブを開いて URL にも書く', async (t) => {
+  const { w, gamma } = await standardWorld(t);
+  const page = await openList(w);
+  assert.deepEqual(sumRows(page), STANDARD_SUM);
+  sumButton(page, 'gamma').click();
+  await waitFor(() => isTabSelected(page, 'gamma'), '「gamma」のタブの表示');
+  assert.deepEqual(selectedTabs(page, TABS), ['gamma']);
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.gg]);
+  assert.equal(urlState(page.urls.at(-1)).tab, 'repo:' + gamma);
+  await openTab(page, ALL);
+  sumButton(page, LOOSE).click();
+  await waitFor(() => isTabSelected(page, LOOSE), '「バラ」のタブの表示');
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断', 'バラ 待機']);
+});
+
+test('「全体」の下は、見出し「いま実行中」と、全部のマネージャーとバラの実行中のタスクの行（補足の先頭にリポジトリ名）。絞り込みのボタンは置かない', async (t) => {
+  const w = createWorld(t);
+  const m1 = w.repo('m1'), m2 = w.repo('m2'), other = w.repo('other');
+  const running = (repo, name, summary, goal_id, d) => w.startedTask(repo, { name, summary, goal_id, status: 'running', owner_pid: process.pid, runs: [{ slug: `202612${String(d).padStart(2, '0')}-000000-${name}`, status: 'running', currentStep: 'implement', startTime: day(d) }] }).runDirs[0];
+  w.goal(m1, uuid('1'), { objective: 'm1 のゴール' });
+  const r1 = running(m1, 'm1-run', 'm1 の実行', uuid('1'), 10);
+  w.pendingTask(m1, { name: 'm1-wait', summary: 'm1 の待機', goal_id: uuid('1') });
+  w.goal(m2, uuid('2'), { objective: 'm2 のゴール' });
+  running(m2, 'm2-run', 'm2 の実行', uuid('2'), 11);
+  running(other, 'loose-run', 'バラの実行', undefined, 12);
+  w.startedTask(other, { name: 'loose-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-loose-done' }] });
+  await w.start();
+  const KNOWN = ['m1 の実行', 'm1 の待機', 'm2 の実行', 'バラの実行', 'バラの完了'];
+  const page = await openList(w);
+  assert.ok(byText(page.app, 'いま実行中'), '見出し「いま実行中」が出ていない');
+  // 開始の新しい順（12日 → 11日 → 10日）。マネージャーとバラの実行中をまとめて並べ直している
+  assert.deepEqual(shownLabels(page.app, KNOWN), ['バラの実行', 'm2 の実行', 'm1 の実行']);
+  assert.ok(has(rowTitled(page.app, 'm1 の実行'), /m1\s*·\s*implement\s*·\s*\d+分経過/), textOf(rowTitled(page.app, 'm1 の実行')));
+  assert.ok(has(rowTitled(page.app, 'バラの実行'), /other\s*·\s*implement/), textOf(rowTitled(page.app, 'バラの実行')));
+  assert.equal(runOfRow(rowTitled(page.app, 'm1 の実行')), r1);
+  // 見出しと行は、表より下にある
+  const order = page.app.descendants();
+  assert.ok(order.indexOf(shown(page.app, '.sum')[0]) < order.indexOf(byText(page.app, 'いま実行中')), '「いま実行中」が表より上にある');
+  assert.deepEqual(shown(page.app, '.filters'), []);
+});
+
+test('実行中のタスクが 0件のときは、「全体」に見出し「いま実行中」ごと出さない', async (t) => {
+  const w = createWorld(t);
+  const m1 = w.repo('m1');
+  w.goal(m1, uuid('1'), { objective: 'm1 のゴール' });
+  w.pendingTask(m1, { name: 'm1-wait', summary: 'm1 の待機', goal_id: uuid('1') });
+  w.startedTask(m1, { name: 'loose-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-loose-done' }] });
+  await w.start();
+  const page = await openList(w);
+  assert.deepEqual(sumRows(page).map(([name]) => name), ['m1', LOOSE]);
+  assert.equal(byText(page.app, 'いま実行中'), null);
+  assert.deepEqual(rows(page.app), []);
+});
+
+// ---------- タスクの行 ----------
+
+test('行は、状態（待機中・実行中・完了・失敗・中断。pr_failed は値のまま）とタイトルを出す', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openListAt(w, WS);
+  const badge = (label) => textOf(rowTitled(page.app, label).querySelector('.badge'));
+  assert.deepEqual(Object.fromEntries(['A 待機', 'A 実行', 'A 完了', 'B 失敗'].map((l) => [l, badge(l)])), { 'A 待機': '待機中', 'A 実行': '実行中', 'A 完了': '完了', 'B 失敗': '失敗' });
+  await openTab(page, 'gamma');
+  assert.equal(badge('G pr'), 'pr_failed');
+  await openTab(page, LOOSE);
+  assert.equal(badge('バラ 中断'), '中断');
   // tasks.yaml にエントリが無い run のタイトルは、slug から日時を外したもの
-  assert.ok(has(tileTitled(page.app, 'direct-run'), 'direct-run'));
+  assert.equal(badge('direct-run'), '失敗');
 });
 
-test('タイルの補足は、待機中が追加した日時、実行中がいまの step と経過時間、終わったものが開始日時と所要時間。バラのタイルは先頭にリポジトリ名を付ける', async (t) => {
+test('行の補足は、待機中が追加した日時、実行中がいまの step と経過時間、終わったものが開始日時と所要時間。バラの行は先頭にリポジトリ名を付け、マネージャーのタブの行には付けない', async (t) => {
   const { w } = await standardWorld(t);
-  const page = await openList(w);
-  assert.ok(has(tileTitled(page.app, 'A 待機'), localAt(day(11)) + ' に追加'), textOf(tileTitled(page.app, 'A 待機')));
-  assert.ok(has(tileTitled(page.app, 'A 実行'), /implement\s*·\s*\d+分経過/), textOf(tileTitled(page.app, 'A 実行')));
+  const page = await openListAt(w, WS);
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const doneSub = esc(localAt(DONE_START)) + '\\s*·\\s*18分';
-  assert.ok(has(tileTitled(page.app, 'A 完了'), new RegExp(doneSub)), textOf(tileTitled(page.app, 'A 完了')));
-  assert.ok(has(tileTitled(page.app, 'バラ 完了'), new RegExp('alpha.*' + doneSub)), textOf(tileTitled(page.app, 'バラ 完了')));
-  assert.ok(has(tileTitled(page.app, 'バラ 待機'), new RegExp('alpha.*' + esc(localAt(day(11))) + ' に追加')), textOf(tileTitled(page.app, 'バラ 待機')));
+  assert.ok(has(rowTitled(page.app, 'A 待機'), localAt(day(11)) + ' に追加'), textOf(rowTitled(page.app, 'A 待機')));
+  assert.ok(has(rowTitled(page.app, 'A 実行'), /implement\s*·\s*\d+分経過/), textOf(rowTitled(page.app, 'A 実行')));
+  assert.ok(has(rowTitled(page.app, 'A 完了'), new RegExp(doneSub)), textOf(rowTitled(page.app, 'A 完了')));
+  for (const l of ['A 待機', 'A 実行', 'A 完了']) assert.equal(has(rowTitled(page.app, l), 'alpha'), false, l + ' の行にリポジトリ名が出ている');
+  await openTab(page, LOOSE);
+  assert.ok(has(rowTitled(page.app, 'バラ 待機'), new RegExp('alpha.*' + esc(localAt(day(11))) + ' に追加')), textOf(rowTitled(page.app, 'バラ 待機')));
+  press(page.app, 'すべて表示（ほか 2件）');
+  await waitFor(() => rowsTitled(page.app, 'バラ 完了').length === 1, 'たたんだ分の表示');
+  assert.ok(has(rowTitled(page.app, 'バラ 完了'), new RegExp('alpha.*' + doneSub)), textOf(rowTitled(page.app, 'バラ 完了')));
 });
 
-test('run があるタイルは /?run=<runDir> へのリンクで、待機中のタイルと run が見つからないタイルはリンクにしない', async (t) => {
+test('run がある行は /?run=<runDir> へのリンクで、待機中の行と run が見つからない行はリンクにしない', async (t) => {
   const { w, runs } = await standardWorld(t);
-  const page = await openList(w);
-  assert.equal(runOfTile(tileTitled(page.app, 'A 完了')), runs.aDone);
-  assert.equal(runOfTile(tileTitled(page.app, 'バラ 完了')), runs.looseDone);
-  assert.equal(runOfTile(tileTitled(page.app, 'direct-run')), runs.direct);
-  assert.equal(runOfTile(tileTitled(page.app, 'A 待機')), null);
-  assert.equal(runOfTile(tileTitled(page.app, 'バラ 待機')), null);
-  assert.equal(runOfTile(tileTitled(page.app, 'バラ run なし')), null);
+  const page = await openListAt(w, WS);
+  assert.equal(runOfRow(rowTitled(page.app, 'A 完了')), runs.aDone);
+  assert.equal(runOfRow(rowTitled(page.app, 'A 待機')), null);
+  await openTab(page, LOOSE);
+  press(page.app, 'すべて表示（ほか 2件）');
+  await waitFor(() => rows(page.app).length === 5, 'たたんだ分の表示');
+  assert.equal(runOfRow(rowTitled(page.app, 'バラ 完了')), runs.looseDone);
+  assert.equal(runOfRow(rowTitled(page.app, 'direct-run')), runs.direct);
+  assert.equal(runOfRow(rowTitled(page.app, 'バラ 待機')), null);
+  assert.equal(runOfRow(rowTitled(page.app, 'バラ run なし')), null);
 });
 
-// ---------- マネージャーの枠・ゴールの枠 ----------
-
-test('マネージャーの枠は、ワークスペースごと・リポジトリごとに 1つで、見出しに名前（ワークスペースは name、それ以外はリポジトリ名）とゴールの状態ごとの数を出す', async (t) => {
-  const { w } = await standardWorld(t);
-  const page = await openList(w);
-  assert.equal(shown(page.app, '.mgr').length, 2);
-  const ws = mgrFrame(page.app, 'alpha + beta');
-  assert.ok(has(ws, /進行中\s*1/), textOf(ws));
-  assert.ok(has(ws, /マージ待ち\s*1/), textOf(ws));
-  const own = mgrFrame(page.app, 'gamma');
-  assert.ok(has(own, /進行中\s*1/), textOf(own));
-  assert.equal(goalFrames(ws).length, 2); // completed のゴールは出さない
-  assert.equal(goalFrames(own).length, 1);
+test('長いタイトルは、切らずに全文を行の文字として出す（吹き出しには回さない）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const long = 'とても長いタイトル'.repeat(20);
+  w.goal(repo, uuid('1'), { objective: '目的' });
+  w.pendingTask(repo, { name: 'long-goal', summary: long + ' ゴール', goal_id: uuid('1') });
+  w.pendingTask(repo, { name: 'long-loose', summary: long + ' バラ' });
+  await w.start();
+  const page = await openListAt(w, 'alpha');
+  for (const [tab, label] of [['alpha', long + ' ゴール'], [LOOSE, long + ' バラ']]) {
+    await openTab(page, tab);
+    const row = rowTitled(page.app, label);
+    assert.deepEqual([row, ...row.descendants()].filter((x) => x.hasAttribute('data-tip')), [], tab);
+  }
 });
 
-test('ゴールの枠の見出しは、目的（全文は吹き出し（data-tip））・状態（進行中・マージ待ち）・リポジトリ名・「完了した数 / タスクの数」・PR の番号のリンクを出す', async (t) => {
+// ---------- マネージャー ----------
+
+test('マネージャーのタブは、ゴールを小見出しにしてタスクの行を並べる。小見出しは、目的（全文は吹き出し（data-tip））・状態（進行中・マージ待ち）・「完了した数 / タスクの数」・PR の番号のリンクを出し、リポジトリ名はワークスペースのときだけ出す', async (t) => {
   const { w } = await standardWorld(t);
-  const page = await openList(w);
+  const page = await openListAt(w, WS);
+  // completed のゴールは出さない
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.ga, OBJ.gb]);
   const ga = goalFrame(page.app, OBJ.ga);
-  assert.ok(has(ga, OBJ.ga));
+  assert.equal(ga.querySelector('.go').getAttribute('data-tip'), OBJ.ga);
   assert.ok(has(ga, '進行中'));
   assert.ok(has(ga, 'alpha'));
   assert.ok(has(ga, /(?<![\d/])1\s*\/\s*3(?![\d/])/), textOf(ga));
   const pr = ga.querySelectorAll('a').filter((a) => a.getAttribute('href') === PR_URL);
   assert.equal(pr.length, 1);
   assert.equal(textOf(pr[0]), '#12');
-  assert.deepEqual(shownLabels(ga, LABELS), ['A 待機', 'A 実行', 'A 完了']);
   const gb = goalFrame(page.app, OBJ.gb);
   assert.ok(has(gb, 'マージ待ち'));
   assert.ok(has(gb, 'beta'));
   assert.ok(has(gb, /(?<![\d/])0\s*\/\s*1(?![\d/])/), textOf(gb));
+  assert.deepEqual(shownLabels(gb, LABELS), ['B 失敗']);
+  // ワークスペースに入っていないリポジトリのマネージャーでは、小見出しにリポジトリ名を出さない
+  await openTab(page, 'gamma');
+  const gg = goalFrame(page.app, OBJ.gg);
+  assert.ok(has(gg, '進行中'));
+  assert.equal(has(gg, 'gamma'), false, textOf(gg));
+});
+
+test('ゴールの中の行は、実行中 → 失敗 → 待機中 → 完了の順に並ぶ', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openListAt(w, WS);
+  assert.deepEqual(shownLabels(goalFrame(page.app, OBJ.ga), LABELS), ['A 実行', 'A 待機', 'A 完了']);
 });
 
 test('executionStatus が paused のゴールは「一時停止」を出し、active のゴールは「一時停止」も「中止」も出さない', async (t) => {
   const { w } = await standardWorld(t);
-  const page = await openList(w);
+  const page = await openListAt(w, WS);
   const flags = (objective) => ['一時停止', '中止'].filter((s) => has(goalFrame(page.app, objective), s));
   assert.deepEqual(flags(OBJ.gb), ['一時停止']);
   assert.deepEqual(flags(OBJ.ga), []);
@@ -524,28 +761,35 @@ test('executionStatus が paused のゴールは「一時停止」を出し、ac
 // 中止したゴール（executionStatus が aborted）。takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）は、status が completed か executionStatus が aborted のゴールを終わったゴールとする。
 // 1つのリポジトリに、マージ待ちで中止・進行中で中止・進行中・マージ待ちで一時停止・完了のゴールを 1つずつ置く
 const ABORT_OBJ = { mergeAborted: 'マージ待ちで中止', createdAborted: '進行中で中止', active: '進行中のまま', paused: '一時停止のまま', completed: '完了したゴール' };
-async function abortedGoalWorld(t) {
-  const w = createWorld(t);
-  const repo = w.repo('m1');
+function abortedGoals(w, repo) {
   w.goal(repo, uuid('1'), { objective: ABORT_OBJ.mergeAborted, status: 'awaiting_merge', executionStatus: 'aborted' });
   w.goal(repo, uuid('2'), { objective: ABORT_OBJ.createdAborted, executionStatus: 'aborted' });
   w.goal(repo, uuid('3'), { objective: ABORT_OBJ.active });
   w.goal(repo, uuid('4'), { objective: ABORT_OBJ.paused, status: 'awaiting_merge', executionStatus: 'paused' });
   w.goal(repo, uuid('5'), { objective: ABORT_OBJ.completed, status: 'completed' });
-  await w.start();
-  return w;
 }
-const abortObjectivesIn = (frame) => Object.values(ABORT_OBJ).filter((o) => goalFrames(frame).some((g) => titlesIn(g).includes(o))).sort();
-// ゴールの枠の見出しの印（タイルの中のバッジは除く）。[文言, class]
-const goalBadges = (frame) => frame.querySelectorAll('.badge').filter((b) => !b.closest('.tile')).map((b) => [textOf(b), b.getAttribute('class')]);
+const abortObjectives = (page) => shownGoals(page.app, Object.values(ABORT_OBJ)).sort();
 
-test('中止したゴールは、status が created でも awaiting_merge でも、completed のゴールと一緒に「終了したゴール N件」にたたむ。一時停止のゴールはたたまない', async (t) => {
-  const w = await abortedGoalWorld(t);
-  const page = await openList(w);
-  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), [ABORT_OBJ.active, ABORT_OBJ.paused].sort());
-  press(mgrFrame(page.app, 'm1'), '終了したゴール 3件');
-  await waitFor(() => abortObjectivesIn(mgrFrame(page.app, 'm1')).length === 5, '終了したゴールの表示');
-  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), Object.values(ABORT_OBJ).sort());
+test('終わったゴールをたたむ行の文言は、完了だけなら「完了したゴール N件」、完了と中止なら「完了・中止したゴール N件」、中止だけなら「中止したゴール N件」。一時停止のゴールはたたまない', async (t) => {
+  const w = createWorld(t);
+  const both = w.repo('m-both'), done = w.repo('m-done'), aborted = w.repo('m-aborted');
+  abortedGoals(w, both);
+  w.goal(done, uuid('6'), { objective: '進行中 D' });
+  for (const n of ['7', '8']) w.goal(done, uuid(n), { objective: '完了 D' + n, status: 'completed' });
+  w.goal(aborted, uuid('9'), { objective: '進行中 A' });
+  w.goal(aborted, uuid('a'), { objective: '中止 A', status: 'awaiting_merge', executionStatus: 'aborted' });
+  await w.start();
+  const page = await openListAt(w, 'm-both');
+  const foldTexts = () => buttonsLike(page.app, DONE_GOALS).map(textOf);
+  assert.deepEqual(foldTexts(), ['完了・中止したゴール 3件']);
+  assert.deepEqual(abortObjectives(page), [ABORT_OBJ.active, ABORT_OBJ.paused].sort());
+  press(page.app, '完了・中止したゴール 3件');
+  await waitFor(() => goalFrames(page.app).length === 5, '終わったゴールの表示');
+  assert.deepEqual(abortObjectives(page), Object.values(ABORT_OBJ).sort());
+  await openTab(page, 'm-done');
+  assert.deepEqual(foldTexts(), ['完了したゴール 2件']);
+  await openTab(page, 'm-aborted');
+  assert.deepEqual(foldTexts(), ['中止したゴール 1件']);
 });
 
 test('中止したゴールでも、実行中のタスクが残っているあいだはたたまない（takt の中止は実行中のタスクを止めないため）', async (t) => {
@@ -555,17 +799,19 @@ test('中止したゴールでも、実行中のタスクが残っているあ�
   w.goal(repo, G, { objective: ABORT_OBJ.mergeAborted, status: 'awaiting_merge', executionStatus: 'aborted' });
   w.startedTask(repo, { name: 'ab-running', summary: '中止後も実行中', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261212-000000-ab-running', status: 'running', currentStep: 'implement', startTime: day(12) }] });
   await w.start();
-  const page = await openList(w);
-  assert.deepEqual(abortObjectivesIn(mgrFrame(page.app, 'm1')), [ABORT_OBJ.mergeAborted]);
-  assert.equal(mgrFrame(page.app, 'm1').querySelector('.mdone'), null, '「終了したゴール」のボタンを出さない');
+  const page = await openListAt(w, 'm1');
+  assert.deepEqual(abortObjectives(page), [ABORT_OBJ.mergeAborted]);
+  assert.deepEqual(buttonsLike(page.app, DONE_GOALS), [], '終わったゴールをたたむ行を出さない');
   assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.mergeAborted)), [['中止', 'badge g-aborted']]);
 });
 
-test('中止したゴールの枠の印は「中止」（class は g-aborted）だけで、status の印は出さない。一時停止のゴールは status の印と「一時停止」の両方を出す', async (t) => {
-  const w = await abortedGoalWorld(t);
-  const page = await openList(w);
-  press(mgrFrame(page.app, 'm1'), '終了したゴール 3件');
-  await waitFor(() => goalFrames(page.app).length === 5, '終了したゴールの表示');
+test('中止したゴールの小見出しの印は「中止」（class は g-aborted）だけで、status の印は出さない。一時停止のゴールは status の印と「一時停止」の両方を出す', async (t) => {
+  const w = createWorld(t);
+  abortedGoals(w, w.repo('m1'));
+  await w.start();
+  const page = await openListAt(w, 'm1');
+  press(page.app, '完了・中止したゴール 3件');
+  await waitFor(() => goalFrames(page.app).length === 5, '終わったゴールの表示');
   assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.mergeAborted)), [['中止', 'badge g-aborted']]);
   assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.createdAborted)), [['中止', 'badge g-aborted']]);
   assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.paused)), [['マージ待ち', 'badge g-awaiting_merge'], ['一時停止', 'badge g-paused']]);
@@ -573,18 +819,7 @@ test('中止したゴールの枠の印は「中止」（class は g-aborted）�
   assert.deepEqual(goalBadges(goalFrame(page.app, ABORT_OBJ.completed)), [['完了', 'badge g-completed']]);
 });
 
-test('マネージャーの枠の見出しの件数は、中止したゴールを「中止 N」として数え、進行中・マージ待ちには数えない', async (t) => {
-  const w = await abortedGoalWorld(t);
-  const page = await openList(w);
-  // 件数の行（「進行中 1 · マージ待ち 1」のような文字だけの要素）。並び順は確かめない
-  const COUNT_ITEM = '(?:進行中|マージ待ち|完了|中止) \\d+';
-  const countLine = new RegExp('^' + COUNT_ITEM + '(?: · ' + COUNT_ITEM + ')*$');
-  const lines = mgrFrame(page.app, 'm1').descendants().filter((x) => countLine.test(textOf(x))).map(textOf);
-  assert.equal(lines.length, 1, '件数の行が 1つでない: ' + JSON.stringify(lines));
-  assert.deepEqual(lines[0].split(' · ').sort(), ['進行中 1', 'マージ待ち 1', '完了 1', '中止 2'].sort());
-});
-
-test('goal.json が無いゴールは goal_id を見出しにした枠になり、pullRequest の URL が http(s) でないゴールは PR をリンクにしない', async (t) => {
+test('goal.json が無いゴールは goal_id を小見出しにし、pullRequest の URL が http(s) でないゴールは PR をリンクにしない', async (t) => {
   const w = createWorld(t);
   const alpha = w.repo('alpha');
   const NO_FILE = uuid('5'), BAD_PR = uuid('6');
@@ -592,165 +827,89 @@ test('goal.json が無いゴールは goal_id を見出しにした枠になり�
   w.goal(alpha, BAD_PR, { objective: 'URL が変', pullRequest: { number: 7, url: 'javascript:alert(1)' } });
   w.pendingTask(alpha, { name: 'bad-pr', summary: 'PR が変', goal_id: BAD_PR });
   await w.start();
-  const page = await openList(w);
-  const orphan = goalFrames(page.app).filter((g) => has(g, NO_FILE));
-  assert.equal(orphan.length, 1);
-  assert.deepEqual(shownLabels(orphan[0], ['孤立', 'PR が変']), ['孤立']);
+  const page = await openListAt(w, 'alpha');
+  assert.deepEqual(shownLabels(goalFrame(page.app, NO_FILE), ['孤立', 'PR が変']), ['孤立']);
   assert.deepEqual(shownLabels(goalFrame(page.app, 'URL が変'), ['孤立', 'PR が変']), ['PR が変']);
   assert.deepEqual(page.app.querySelectorAll('a').map((a) => a.getAttribute('href') ?? '').filter((h) => !/^(\/\?|https?:\/\/)/.test(h)), []);
 });
 
-// ---------- 配置 ----------
-
-test('マネージャーの枠とバラのタイルの両方があるときは、節の見出し「マネージャーのタスク」「バラのタスク」を出し、絞り込みで片方が 0件になったらその節の見出しを出さない', async (t) => {
-  const w = createWorld(t);
-  const alpha = w.repo('alpha');
-  w.goal(alpha, uuid('1'), { objective: '目的' });
-  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
-  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
-  await w.start();
-  const page = await openList(w);
-  const headings = () => ['マネージャーのタスク', 'バラのタスク'].filter((h) => has(page.app, h));
-  assert.deepEqual(headings(), ['マネージャーのタスク', 'バラのタスク']);
-  filterButton(page, '待機中').click(); // 待機中はゴールの中だけ
-  await waitFor(() => tiles(page.app).length === 1, '「待機中」の絞り込み');
-  assert.deepEqual(headings(), ['マネージャーのタスク']);
-  filterButton(page, '完了').click(); // 完了はバラだけ
-  await waitFor(() => tilesTitled(page.app, 'バラの完了').length === 1, '「完了」の絞り込み');
-  assert.deepEqual(headings(), ['バラのタスク']);
-  assert.deepEqual(shown(page.app, '.mgr'), []);
-});
-
-// 節の見出しのボタン（文字が text のもの）。見出しがボタンでなければ null
-const colButton = (page, text) => shown(page.app, 'h2 button').find((b) => textOf(b) === text) ?? null;
-const pressedOf = (page) => shown(page.app, 'h2 button').map((b) => [textOf(b), b.getAttribute('aria-pressed')]);
-
-test('節の見出しはボタンで、押すとその欄だけを出す。片方だけのときは隠した欄の見出しと「両方を表示」も並べ、隠した欄の見出しを押すとそちらに切り替わり、出している欄の見出しを押すと両方に戻る。2秒ごとの再描画でも消えない', async (t) => {
-  const w = createWorld(t);
-  const alpha = w.repo('alpha');
-  w.goal(alpha, uuid('1'), { objective: '目的' });
-  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
-  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
-  await w.start();
-  const page = await openList(w);
-  const KNOWN = ['ゴールの待機', 'バラの完了', 'new-loose'];
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
-  colButton(page, 'マネージャーのタスク').click();
-  await waitFor(() => shownLabels(page.app, KNOWN).join() === 'ゴールの待機', '「マネージャーのタスク」だけの表示');
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'true'], ['バラのタスク', 'false'], ['両方を表示', null]]);
-  assert.equal(colButton(page, 'バラのタスク').getAttribute('class'), 'off');
-  assert.equal(page.app.querySelectorAll('.list.two').length, 0, '1カラムになっていない');
-  // 応答が変わって描き直されても、選んだ欄のまま
-  w.run(alpha, '20261211-000000-new-loose', { startTime: day(11) });
-  await tick(page, () => filterCount(page, 'すべて') === 3, '応答が変わった後の描き直し');
-  assert.deepEqual(shownLabels(page.app, KNOWN), ['ゴールの待機']);
-  // 隠した欄の見出しを押すと、そちらだけに切り替わる
-  colButton(page, 'バラのタスク').click();
-  await waitFor(() => shownLabels(page.app, KNOWN).join() === 'new-loose,バラの完了', '「バラのタスク」だけの表示');
-  assert.deepEqual(shown(page.app, '.mgr'), []);
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'true'], ['両方を表示', null]]);
-  // 出している欄の見出しを押すと、両方に戻る
-  colButton(page, 'バラのタスク').click();
-  await waitFor(() => tiles(page.app).length === 3, '両方の表示');
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
-});
-
-test('片方の欄だけのときに「両方を表示」を押すと、両方の欄に戻り、フォーカスは出していた欄の見出しに移る', async (t) => {
-  const w = createWorld(t);
-  const alpha = w.repo('alpha');
-  w.goal(alpha, uuid('1'), { objective: '目的' });
-  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
-  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
-  await w.start();
-  const page = await openList(w);
-  colButton(page, 'バラのタスク').click();
-  await waitFor(() => shown(page.app, '.mgr').length === 0, '「バラのタスク」だけの表示');
-  const all = colButton(page, '両方を表示');
-  all.focus();
-  all.click();
-  await waitFor(() => tiles(page.app).length === 2, '両方の表示');
-  assert.deepEqual(pressedOf(page), [['マネージャーのタスク', 'false'], ['バラのタスク', 'false']]);
-  assert.equal(textOf(page.document.activeElement), 'バラのタスク');
-});
-
-test('絞り込みで片方の欄が 0件のときは、見出しをボタンにせず、見出しで選んだ欄にかかわらず、ある方の欄を出す', async (t) => {
-  const w = createWorld(t);
-  const alpha = w.repo('alpha');
-  w.goal(alpha, uuid('1'), { objective: '目的' });
-  w.pendingTask(alpha, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
-  w.startedTask(alpha, { name: 'l-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-l-done' }] });
-  await w.start();
-  const page = await openList(w);
-  colButton(page, 'バラのタスク').click();
-  await waitFor(() => shown(page.app, '.mgr').length === 0, '「バラのタスク」だけの表示');
-  filterButton(page, '待機中').click(); // 待機中はゴールの中だけ
-  await waitFor(() => tilesTitled(page.app, 'ゴールの待機').length === 1, '「待機中」の絞り込み');
-  assert.deepEqual(pressedOf(page), []);
-  assert.ok(has(page.app, 'マネージャーのタスク'));
-  // 両方の欄がある絞り込みに戻すと、選んだ欄（バラだけ）に戻る
-  filterButton(page, 'すべて').click();
-  await waitFor(() => shown(page.app, '.mgr').length === 0 && tilesTitled(page.app, 'バラの完了').length === 1, '「すべて」に戻した表示');
-});
-
 // ---------- たたみ方 ----------
 
-// ゴール 1つに、待機中 1・実行中 1・終わったタスク 5（終わった時刻が新しい順に F1 完了・F5 完了・F4 失敗・F3 完了・F2 完了。F1 は開始が一番古い）。
-// F5 はやり直したタスクで、古い run（失敗）の開始・終わった時刻は F4 より新しい
+// ゴール 1つに、待機中 1・実行中 1・失敗 2・完了 5。
+// 完了は、終わった時刻が新しい順に F1・F5・F3・F2・F6（F1 は開始が一番古い）。失敗は F4（新しい）と F7（終わったタスクの中で一番古い）。
+// F5 はやり直したタスクで、前の run（失敗）の開始・終わった時刻は F4 より新しい
 const FOLD_OBJ = 'たたむゴール';
-const FOLD_LABELS = ['F 待機', 'F 実行', 'F1 完了', 'F5 完了', 'F4 失敗', 'F3 完了', 'F2 完了'];
+const FOLD_LABELS = ['F 待機', 'F 実行', 'F1 完了', 'F2 完了', 'F3 完了', 'F4 失敗', 'F5 完了', 'F6 完了', 'F7 失敗'];
 function foldWorld(t) {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const G = uuid('1');
   w.goal(repo, G, { objective: FOLD_OBJ });
-  w.startedTask(repo, { name: 'f1', summary: 'F1 完了', goal_id: G, runs: [{ slug: '20261206-000000-f1', startTime: day(6), endTime: day(11, '03:00:00'), updatedAt: day(11, '03:00:00') }] });
-  w.startedTask(repo, { name: 'f2', summary: 'F2 完了', goal_id: G, runs: [{ slug: '20261207-000000-f2', startTime: day(7), endTime: day(8), updatedAt: day(8) }] });
-  w.startedTask(repo, { name: 'f3', summary: 'F3 完了', goal_id: G, runs: [{ slug: '20261208-000000-f3', startTime: day(8), endTime: day(9), updatedAt: day(9) }] });
-  w.startedTask(repo, { name: 'f4', summary: 'F4 失敗', goal_id: G, status: 'failed', runs: [{ slug: '20261209-000000-f4', status: 'failed', startTime: day(9), endTime: day(10, '08:00:00'), updatedAt: day(10, '08:00:00') }] });
+  const done = (name, summary, start, end) => w.startedTask(repo, { name, summary, goal_id: G, runs: [{ slug: `${start.slice(0, 10).replace(/-/g, '')}-000000-${name}`, startTime: start, endTime: end, updatedAt: end }] });
+  const failed = (name, summary, start, end) => w.startedTask(repo, { name, summary, goal_id: G, status: 'failed', runs: [{ slug: `${start.slice(0, 10).replace(/-/g, '')}-000000-${name}`, status: 'failed', startTime: start, endTime: end, updatedAt: end }] });
+  done('f1', 'F1 完了', day(6), day(11, '03:00:00'));
+  done('f2', 'F2 完了', day(7), day(8));
+  done('f3', 'F3 完了', day(8), day(9));
+  failed('f4', 'F4 失敗', day(9), day(10, '08:00:00'));
   const [oldRun, newRun] = w.startedTask(repo, { name: 'f5', summary: 'F5 完了', goal_id: G, runs: [
     { slug: '20261210-090000-f5', status: 'failed', startTime: day(10, '09:00:00'), endTime: day(10, '09:30:00'), updatedAt: day(10, '09:30:00') },
     { slug: '20261210-100000-f5', startTime: day(10, '10:00:00'), endTime: day(10, '10:30:00'), updatedAt: day(10, '10:30:00') },
   ] }).runDirs;
+  done('f6', 'F6 完了', day(5), day(7));
+  failed('f7', 'F7 失敗', day(1), day(2));
   w.pendingTask(repo, { name: 'f-waiting', summary: 'F 待機', goal_id: G });
   w.startedTask(repo, { name: 'f-running', summary: 'F 実行', goal_id: G, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-110000-f-running', status: 'running', startTime: day(10, '11:00:00') }] });
   return { w, oldRun, newRun };
 }
 
-test('ゴールの枠は、待機中・実行中をすべて出し、終わったタスクは終わった時刻が新しい 3件（失敗と完了を分けない）だけ出して、残りと古い run を「ほか N件を表示」にたたむ。押すと出る', async (t) => {
+test('ゴールの中は、実行中・失敗・待機中をすべて出し、完了は終わった時刻が新しい 3件だけ出して、残りと前の run を「ほか N件を表示」にたたむ。古い失敗もたたまない。押すと出る', async (t) => {
   const { w, oldRun, newRun } = foldWorld(t);
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
   const frame = () => goalFrame(page.app, FOLD_OBJ);
-  // F1 は開始が一番古いが、終わったのが一番新しいので先頭
-  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 待機', 'F 実行', 'F1 完了', 'F5 完了', 'F4 失敗']);
-  // やり直したタスクのタイルは新しい run を開く。古い run のタイルは、開始・終わった時刻が F4 より新しくても最初は出ない
-  assert.equal(runOfTile(tileTitled(frame(), 'F5 完了')), newRun);
-  assert.equal(tileOfRun(page.app, oldRun), null);
-  // 古い run は「完了した数 / タスクの数」に数えない
-  assert.ok(has(frame(), /(?<![\d/])4\s*\/\s*7(?![\d/])/), textOf(frame()));
+  // 失敗は新しい順（F4 → F7）。完了は、F1 は開始が一番古いが、終わったのが一番新しいので先頭
+  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 実行', 'F4 失敗', 'F7 失敗', 'F 待機', 'F1 完了', 'F5 完了', 'F3 完了']);
+  // やり直したタスクの行は新しい run を開く。前の run の行は、開始・終わった時刻が F4 より新しくても最初は出ない
+  assert.equal(runOfRow(rowTitled(frame(), 'F5 完了')), newRun);
+  assert.equal(rowOfRun(page.app, oldRun), null);
+  // 前の run は「完了した数 / タスクの数」に数えない
+  assert.ok(has(frame(), /(?<![\d/])5\s*\/\s*9(?![\d/])/), textOf(frame()));
   press(frame(), 'ほか 3件を表示');
-  await waitFor(() => tiles(frame()).length === 8, 'たたんだ分の表示');
-  assert.ok(tileOfRun(frame(), oldRun), '古い run のタイルが出ていない');
-  assert.equal(tilesTitled(frame(), 'F3 完了').length, 1);
-  assert.equal(tilesTitled(frame(), 'F2 完了').length, 1);
+  await waitFor(() => rows(frame()).length === 10, 'たたんだ分の表示');
+  assert.ok(rowOfRun(frame(), oldRun), '前の run の行が出ていない');
+  assert.equal(rowsTitled(frame(), 'F2 完了').length, 1);
+  assert.equal(rowsTitled(frame(), 'F6 完了').length, 1);
 });
 
-test('バラのタスクは、待機中をすべて出し、終わったタスクは新しい 20件だけ出して、残りを「すべて表示（ほか N件）」にたたむ。押すと出る', async (t) => {
+// tasks.yaml にエントリが無い完了の run を 25件（run-1 が一番古い）
+const looseRuns = (w, repo) => Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
+const RUN_LABELS = Array.from({ length: 25 }, (_, i) => 'run-' + (i + 1));
+// バラに、完了 25件・失敗 2件・待機中 1件・実行中 1件。終わったタスクを終わった時刻の新しい順に数えると、run-25〜run-7 の 19件の次に
+// new-failed（20位。新しい 20件に入る境目）、old-failed（21位。入らない境目）が来る
+const LOOSE_FOLD_LABELS = ['バラの実行', 'new-failed', 'old-failed', 'バラの待機', ...RUN_LABELS];
+function looseFold(w, repo) {
+  const done = looseRuns(w, repo);
+  const oldFailed = w.run(repo, '20261206-060000-old-failed', { status: 'failed', startTime: day(6, '06:00:00'), updatedAt: day(6, '06:10:00') });
+  const newFailed = w.run(repo, '20261206-120000-new-failed', { status: 'failed', startTime: day(6, '12:00:00'), updatedAt: day(6, '12:10:00') });
+  w.pendingTask(repo, { name: 'l-waiting', summary: 'バラの待機' });
+  w.startedTask(repo, { name: 'l-running', summary: 'バラの実行', status: 'running', owner_pid: process.pid, runs: [{ slug: '20261227-000000-l-running', status: 'running', currentStep: 'implement', startTime: day(27) }] });
+  return { done, oldFailed, newFailed };
+}
+
+test('バラのタブは、実行中・失敗・待機中を出し、完了はすべて「すべて表示（ほか N件）」にたたむ。失敗は、終わったタスクを新しい順に数えて 20件に入るものだけを出す。押すと全部が、実行中 → 失敗 → 待機中 → 完了（同じ状態の中は新しい順）で出る', async (t) => {
   const w = createWorld(t);
-  const repo = w.repo('alpha');
-  const runs = looseRuns(w, repo);
-  w.pendingTask(repo, { name: 'waiting', summary: 'バラの待機' });
+  const { done, oldFailed } = looseFold(w, w.repo('alpha'));
   await w.start();
-  const page = await openList(w);
-  assert.equal(tiles(page.app).length, 21);
-  assert.equal(tilesTitled(page.app, 'バラの待機').length, 1);
-  assert.deepEqual(runs.filter((r) => !tileOfRun(page.app, r)), runs.slice(0, 5), '出ていないのは、開始が古い 5件のはず');
-  press(page.app, 'すべて表示（ほか 5件）');
-  await waitFor(() => tiles(page.app).length === 26, 'たたんだ分の表示');
-  assert.deepEqual(runs.filter((r) => !tileOfRun(page.app, r)), []);
+  const page = await openListAt(w, LOOSE);
+  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'new-failed', 'バラの待機']);
+  assert.equal(rowOfRun(page.app, oldFailed), null);
+  press(page.app, 'すべて表示（ほか 26件）');
+  await waitFor(() => rows(page.app).length === 29, 'たたんだ分の表示');
+  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'new-failed', 'old-failed', 'バラの待機', ...[...RUN_LABELS].reverse()]);
+  assert.deepEqual(done.filter((r) => !rowOfRun(page.app, r)), []);
 });
 
-// m1: マージ待ちのゴールと completed のゴール。m2: completed のゴールだけ
+// m1: マージ待ちのゴールと completed のゴール。m2: completed のゴールだけ（hasM2Open なら進行中のゴールも）
 const DONE_OBJ = { m1Open: 'm1 のマージ待ち', m1Done: 'm1 の終わったゴール', m2Open: 'm2 の進行中', m2Done: 'm2 の終わったゴール' };
 function doneGoalWorld(t, { hasM2Open }) {
   const w = createWorld(t);
@@ -760,72 +919,31 @@ function doneGoalWorld(t, { hasM2Open }) {
   w.startedTask(m1, { name: 'm1-done', summary: 'm1 の完了', goal_id: uuid('2'), runs: [{ slug: '20261201-000000-m1-done' }] });
   w.goal(m2, uuid('3'), { objective: DONE_OBJ.m2Done, status: 'completed', createdAt: day(1) });
   if (hasM2Open) w.goal(m2, uuid('4'), { objective: DONE_OBJ.m2Open, createdAt: day(1) });
-  return { w, m2 };
+  return { w, m1, m2 };
 }
-const objectivesIn = (frame) => Object.values(DONE_OBJ).filter((o) => goalFrames(frame).some((g) => titlesIn(g).includes(o)));
+const doneObjectives = (page) => shownGoals(page.app, Object.values(DONE_OBJ));
 
-test('completed のゴールは出さず、マネージャーの枠に「終了したゴール N件」の行を出す。マージ待ちのゴールはたたまない。押すと、そのマネージャーの終了したゴールが出る', async (t) => {
+test('completed のゴールは出さず、「完了したゴール N件」の行を出す。マージ待ちのゴールはたたまない。押すと、そのマネージャーの終わったゴールが出て「閉じる」に替わり、「閉じる」で戻る', async (t) => {
   const { w } = doneGoalWorld(t, { hasM2Open: false });
   await w.start();
-  const page = await openList(w);
-  assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm1')), [DONE_OBJ.m1Open]);
-  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 1件'));
-  // ゴールがすべて completed のマネージャーは、見出しと「終了したゴール N件」だけの枠になる
-  assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
-  assert.ok(byText(mgrFrame(page.app, 'm2'), '終了したゴール 1件'));
-  press(mgrFrame(page.app, 'm1'), '終了したゴール 1件');
-  await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 2, '終了したゴールの表示');
-  assert.equal(tilesTitled(mgrFrame(page.app, 'm1'), 'm1 の完了').length, 1);
-  assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), []);
-  // 開いたら、開くボタンは消え、終了したゴールの下に「閉じる」が出る
-  const m1 = mgrFrame(page.app, 'm1');
-  assert.equal(byText(m1, '終了したゴール 1件'), null);
-  const kids = m1.children.map((c) => c.className.split(/\s+/)[0]);
-  assert.deepEqual(kids.slice(-2), ['goals', 'more']);
-  assert.equal(m1.children.at(-1).textContent, '閉じる');
-  press(m1, '閉じる');
-  await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 1, '閉じた後の表示');
-  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 1件'));
+  const page = await openListAt(w, 'm1');
+  assert.deepEqual(doneObjectives(page), [DONE_OBJ.m1Open]);
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => goalFrames(page.app).length === 2, '終わったゴールの表示');
+  assert.deepEqual(doneObjectives(page), [DONE_OBJ.m1Open, DONE_OBJ.m1Done]);
+  assert.equal(rowsTitled(page.app, 'm1 の完了').length, 1);
+  assert.equal(byText(page.app, '完了したゴール 1件'), null);
+  // ゴールがすべて completed のマネージャーは、「完了したゴール N件」だけになる。m1 で開いても、m2 は開かない
+  await openTab(page, 'm2');
+  assert.deepEqual(doneObjectives(page), []);
+  assert.ok(byText(page.app, '完了したゴール 1件'));
+  await openTab(page, 'm1');
+  press(page.app, '閉じる');
+  await waitFor(() => goalFrames(page.app).length === 1, '閉じた後の表示');
+  assert.ok(byText(page.app, '完了したゴール 1件'));
 });
 
-test('「終了したゴール」を開くと、終わったゴールは終わっていないゴールと同じ並びに続き、マネージャーの枠はその合計の数ぶんまで横に広がる（カラムに入る数が上限）', async (t) => {
-  const w = createWorld(t);
-  const m1 = w.repo('m1'), m2 = w.repo('m2');
-  w.goal(m1, uuid('1'), { objective: 'm1 の進行中', createdAt: day(9) });
-  for (const n of ['2', '3']) w.goal(m1, uuid(n), { objective: 'm1 の完了 ' + n, status: 'completed' });
-  w.goal(m2, uuid('4'), { objective: 'm2 の完了', status: 'completed' });
-  await w.start();
-  const page = await openList(w);
-  page.ctx.innerWidth = 1600;
-  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す（左のカラムにゴールが 2枚以上入る）
-  const widthOf = (name) => Number(/width:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style'))[1]);
-  const column = () => page.app.querySelector('.lmgr').getAttribute('style');
-  // 3枚分の枠は、1枚分の枠を 3つ並べたのと同じ幅（上下に並んだ枠の右端がそろう）。広げた分は左右の余白に回し、中のゴールの枠の幅は変えない
-  const one = 222 + 22, three = one * 3 + 12 * 2, before = column();
-  assert.deepEqual([widthOf('m1'), widthOf('m2')], [one, one]);
-  press(mgrFrame(page.app, 'm1'), '終了したゴール 2件');
-  press(mgrFrame(page.app, 'm2'), '終了したゴール 1件');
-  assert.deepEqual([widthOf('m1'), widthOf('m2')], [three, one]); // m1 は進行中 1 + 完了 2、m2 は完了 1 だけ
-  const padOf = (name) => /padding-left:(\d+)px;padding-right:(\d+)px/.exec(mgrFrame(page.app, name).getAttribute('style')).slice(1).map(Number);
-  assert.deepEqual(padOf('m1'), [(three - (222 * 3 + 12 * 2)) / 2 - 1, (three - (222 * 3 + 12 * 2)) / 2 - 1]);
-  assert.deepEqual(padOf('m2'), [10, 10]); // app.css の .mgr の余白のまま
-  assert.equal(column(), before);
-});
-
-test('マネージャーが 1つだけなら、n 枚分の枠を広げず、ゴールの枠 n 枚と app.css の余白の幅にする（そろえる相手がいないため）。バラのタスクが無ければ、幅 1280px でゴールの枠が 5枚並ぶ', async (t) => {
-  const w = createWorld(t);
-  const m1 = w.repo('m1');
-  for (const n of ['1', '2', '3', '4', '5']) w.goal(m1, uuid(n), { objective: 'm1 の進行中 ' + n, createdAt: day(Number(n)) });
-  await w.start();
-  const page = await openList(w);
-  page.ctx.innerWidth = 1280;
-  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す
-  const style = mgrFrame(page.app, 'm1').getAttribute('style');
-  assert.equal(Number(/width:(\d+)px/.exec(style)[1]), 222 * 5 + 12 * 4 + 22);
-  assert.deepEqual(/padding-left:(\d+)px;padding-right:(\d+)px/.exec(style).slice(1).map(Number), [10, 10]);
-});
-
-test('「完了」のゴールでも、実行中のタスクがあれば「終了したゴール」にたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
+test('「完了」のゴールでも、実行中のタスクがあればたたまず、ほかのゴールと並べて出す。絞り込みで実行中のタスクが隠れるときはたたむ', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('m1');
   w.goal(repo, uuid('1'), { objective: '完了だが動いている', createdAt: day(2), status: 'completed' });
@@ -833,9 +951,9 @@ test('「完了」のゴールでも、実行中のタスクがあれば「終�
   w.startedTask(repo, { name: 'first', goal_id: uuid('1'), status: 'completed', runs: [{ slug: '20261209-000000-first', status: 'completed', startTime: day(9) }] });
   w.goal(repo, uuid('2'), { objective: '完了して止まっている', createdAt: day(1), status: 'completed' });
   w.startedTask(repo, { name: 'second', goal_id: uuid('2'), status: 'completed', runs: [{ slug: '20261208-000000-second', status: 'completed', startTime: day(8) }] });
-  // やり直したタスクの古い run が running のまま残っている。同じ worktree で、run_slug がまだ無い別のタスクが実行中なので、中断とは読まれない。
-  // running の run が 2つあると、片方はその別のタスクの run になり、もう片方はこのタスクの古い run になる。古い run のタイルはたたまれて見えないので、実行中には数えない
-  w.goal(repo, uuid('3'), { objective: '古い run だけ running', createdAt: day(0), status: 'completed' });
+  // やり直したタスクの前の run が running のまま残っている。同じ worktree で、run_slug がまだ無い別のタスクが実行中なので、中断とは読まれない。
+  // running の run が 2つあると、片方はその別のタスクの run になり、もう片方はこのタスクの前の run になる。前の run の行はたたまれて見えないので、実行中には数えない
+  w.goal(repo, uuid('3'), { objective: '前の run だけ running', createdAt: day(0), status: 'completed' });
   const { worktree } = w.startedTask(repo, { name: 'retried', goal_id: uuid('3'), status: 'completed', runs: [
     { slug: '20261205-000000-retried', status: 'running', startTime: day(5) },
     { slug: '20261206-000000-retried', status: 'running', startTime: day(6) },
@@ -843,31 +961,177 @@ test('「完了」のゴールでも、実行中のタスクがあれば「終�
   ] });
   w.task(repo, { name: 'sharing', status: 'running', worktree_path: worktree, created_at: day(7), started_at: day(7), completed_at: 'null', owner_pid: process.pid });
   await w.start();
-  const page = await openList(w);
-  const frame = mgrFrame(page.app, 'm1');
-  const isShown = (root, objective) => goalFrames(root).some((g) => titlesIn(g).includes(objective));
-  assert.equal(isShown(frame, '完了して止まっている'), false);
-  assert.equal(isShown(frame, '古い run だけ running'), false);
-  assert.ok(goalFrame(frame, '完了だが動いている'));
-  assert.ok(byText(frame, '終了したゴール 2件'));
+  const KNOWN = ['完了だが動いている', '完了して止まっている', '前の run だけ running'];
+  const page = await openListAt(w, 'm1');
+  assert.deepEqual(shownGoals(page.app, KNOWN), ['完了だが動いている']);
+  assert.ok(byText(page.app, '完了したゴール 2件'));
   filterButton(page, '実行中').click();
-  assert.ok(goalFrame(mgrFrame(page.app, 'm1'), '完了だが動いている'));
-  assert.equal(isShown(mgrFrame(page.app, 'm1'), '古い run だけ running'), false);
-  // 「完了」の絞り込みでは実行中のタイルが隠れるので、ほかの「完了」のゴールと同じくたたむ
+  await waitFor(() => pressedFilters(page).join() === '実行中', '「実行中」の絞り込み');
+  assert.deepEqual(shownGoals(page.app, KNOWN), ['完了だが動いている']);
+  // 「完了」の絞り込みでは実行中の行が隠れるので、ほかの「完了」のゴールと同じくたたむ
   filterButton(page, '完了').click();
-  assert.deepEqual(goalFrames(mgrFrame(page.app, 'm1')), []);
-  assert.ok(byText(mgrFrame(page.app, 'm1'), '終了したゴール 3件'));
+  await waitFor(() => pressedFilters(page).join() === '完了', '「完了」の絞り込み');
+  assert.deepEqual(goalFrames(page.app), []);
+  assert.ok(byText(page.app, '完了したゴール 3件'));
+});
+
+// ---------- 失敗の件数 ----------
+
+// マネージャー m1: 終わっていないゴール（実行中 2・失敗 1・待機中 1・完了 6。完了のうち 1件はやり直したタスクで、前の run は失敗）と、completed のゴール（失敗 1・完了 1）。
+// バラ: looseFold（実行中 1・失敗 2（終わったタスクの新しい順で 20位と 21位。21位は新しい 20件に入らない）・待機中 1・完了 25）
+function failedCountWorld(t) {
+  const w = createWorld(t);
+  const repo = w.repo('m1');
+  const OPEN = uuid('1'), DONE = uuid('2');
+  w.goal(repo, OPEN, { objective: '終わっていないゴール' });
+  for (const n of [1, 2]) w.startedTask(repo, { name: 'o-run' + n, summary: 'O 実行 ' + n, goal_id: OPEN, status: 'running', owner_pid: process.pid, runs: [{ slug: `2026122${n}-000000-o-run${n}`, status: 'running', startTime: day(20 + n) }] });
+  w.startedTask(repo, { name: 'o-failed', summary: 'O 失敗', goal_id: OPEN, status: 'failed', runs: [{ slug: '20261215-000000-o-failed', status: 'failed', startTime: day(15), updatedAt: day(15, '00:10:00') }] });
+  w.pendingTask(repo, { name: 'o-waiting', summary: 'O 待機', goal_id: OPEN });
+  for (const n of [1, 2, 3, 4, 5]) w.startedTask(repo, { name: 'o-done' + n, summary: 'O 完了 ' + n, goal_id: OPEN, runs: [{ slug: `2026120${n}-000000-o-done${n}`, startTime: day(n), updatedAt: day(n, '00:10:00') }] });
+  w.startedTask(repo, { name: 'o-retried', summary: 'O やり直し', goal_id: OPEN, runs: [
+    { slug: '20261216-000000-o-retried', status: 'failed', startTime: day(16), updatedAt: day(16, '00:10:00') },
+    { slug: '20261217-000000-o-retried', startTime: day(17), updatedAt: day(17, '00:10:00') },
+  ] });
+  w.goal(repo, DONE, { objective: '終わったゴール', status: 'completed' });
+  w.startedTask(repo, { name: 'd-failed', summary: 'D 失敗', goal_id: DONE, status: 'failed', runs: [{ slug: '20261203-000000-d-failed', status: 'failed', startTime: day(3) }] });
+  w.startedTask(repo, { name: 'd-done', summary: 'D 完了', goal_id: DONE, runs: [{ slug: '20261204-000000-d-done', startTime: day(4) }] });
+  looseFold(w, repo);
+  return w;
+}
+const FAILED_COUNT_SUM = [['m1', { '実行中': 2, '失敗': 1, '待機中': 1, '完了': 7 }], [LOOSE, { '実行中': 1, '失敗': 1, '待機中': 1, '完了': 25 }]];
+
+test('タブと「全体」の表の「失敗」は、たたんでいない失敗だけを数える（終わったゴールの失敗・バラの古い失敗・やり直したタスクの前の run は数えない）。「実行中」「待機中」「完了」は、たたんだ分も数える。タブの数は、読み上げでも実行中・失敗のどちらの件数か分かる', async (t) => {
+  const w = failedCountWorld(t);
+  await w.start();
+  const page = await openList(w);
+  assert.deepEqual(sumRows(page), FAILED_COUNT_SUM);
+  assert.deepEqual(tabNumbers(page, 'm1').sort(), [1, 2]);
+  assert.deepEqual(tabNumbers(page, LOOSE), [1, 1]);
+  const m1 = spokenName(tabNamed(page, 'm1'));
+  assert.ok(m1.includes('m1') && /実行中\D*2(?!\d)/.test(m1) && /失敗\D*1(?!\d)/.test(m1), 'm1 のタブの読み上げ: ' + m1);
+  // 0件の数と「全体」のタブには、件数の名前も出さない
+  const all = spokenName(tabNamed(page, ALL));
+  assert.ok(all.includes(ALL) && !/実行中|失敗|\d/.test(all), '「全体」のタブの読み上げ: ' + all);
+});
+
+test('失敗の件数は、たたみを開いても、絞り込んでも変わらない', async (t) => {
+  const w = failedCountWorld(t);
+  await w.start();
+  const page = await openListAt(w, 'm1');
+  const numbers = () => [tabNumbers(page, 'm1').sort(), tabNumbers(page, LOOSE)];
+  const expected = [[1, 2], [1, 1]];
+  assert.deepEqual(numbers(), expected);
+  buttonsLike(page.app, MORE_IN_GOAL)[0].click();
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => rowsTitled(page.app, 'D 失敗').length === 1, '終わったゴールの表示');
+  assert.deepEqual(numbers(), expected, 'たたみを開いた後');
+  filterButton(page, '失敗').click();
+  await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
+  assert.deepEqual(numbers(), expected, '絞り込んだ後');
+  // 選んだ絞り込みはバラのタブでも「失敗」のままなので、「すべて」に戻してから、たたんだ分（完了 25件と古い失敗 1件）を開く
+  await openTab(page, LOOSE);
+  filterButton(page, 'すべて').click();
+  await waitFor(() => pressedFilters(page).join() === 'すべて', '「すべて」の絞り込み');
+  press(page.app, 'すべて表示（ほか 26件）');
+  await waitFor(() => rowsTitled(page.app, 'old-failed').length === 1, 'バラのたたんだ分の表示');
+  assert.deepEqual(numbers(), expected, 'バラのたたみを開いた後');
+  await openTab(page, ALL);
+  assert.deepEqual(sumRows(page), FAILED_COUNT_SUM);
+});
+
+// ---------- 絞り込み ----------
+
+test('絞り込み「すべて」「待機中」「実行中」「失敗」「完了」は、マネージャーのタブとバラのタブの中身の一番上に出し、件数はそのタブの中の数（たたんだ分も含む）にする。「全体」とヘッダーには置かない', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w);
+  assert.deepEqual(shown(page.app, '.filters'), []);
+  await openTab(page, WS);
+  // 完了の 2件のうち 1件は completed のゴールの中で、最初は出ていない
+  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 1, '失敗': 1, '完了': 2 });
+  assert.deepEqual(pressedFilters(page), ['すべて']);
+  const box = shown(page.app, '.filters');
+  assert.equal(box.length, 1);
+  assert.equal(box[0].getAttribute('role'), 'group');
+  assert.equal(box[0].getAttribute('aria-label'), '状態で絞り込む');
+  const order = page.app.descendants();
+  assert.ok(order.indexOf(box[0]) < order.findIndex((x) => x.matches('.goal, .trow')), '絞り込みがゴール・行より下にある');
+  await openTab(page, 'gamma');
+  assert.deepEqual(filterCounts(page), { 'すべて': 1, '待機中': 0, '実行中': 0, '失敗': 1, '完了': 0 });
+  await openTab(page, LOOSE);
+  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 0, '失敗': 2, '完了': 2 });
+  assert.deepEqual(page.document.querySelector('header').querySelectorAll('button').map((b) => b.id), ['latest']);
+});
+
+test('絞り込みを選ぶと、開いているタブの中の、その状態の行だけを出して URL の ?filter= にも書き、「すべて」で元に戻る。マネージャーとバラの間でタブを切り替えても、選んだ絞り込みは変わらない。「全体」には効かない', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openListAt(w, WS);
+  filterButton(page, '失敗').click();
+  await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
+  assert.deepEqual(shownLabels(page.app, LABELS), ['B 失敗']);
+  // 該当するタスクが無いゴールは出さない
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.gb]);
+  assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'workspace:' + WS_ID, filter: 'failed' });
+  await openTab(page, 'gamma');
+  assert.deepEqual(pressedFilters(page), ['失敗']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['G pr']);
+  await openTab(page, LOOSE);
+  assert.deepEqual(pressedFilters(page), ['失敗']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
+  assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'loose', filter: 'failed' });
+  // 「全体」の表と「いま実行中」は、選んだ絞り込みにかかわらず同じ
+  await openTab(page, ALL);
+  assert.deepEqual(sumRows(page), STANDARD_SUM);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['A 実行']);
+  await openTab(page, WS);
+  filterButton(page, 'すべて').click();
+  await waitFor(() => pressedFilters(page).join() === 'すべて', '「すべて」の絞り込み');
+  assert.deepEqual(shownLabels(page.app, LABELS), ['A 実行', 'A 待機', 'A 完了', 'B 失敗']);
+  assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'workspace:' + WS_ID, filter: null });
+});
+
+test('一覧を ?tab= と ?filter= 付きで開くと、そのタブをその絞り込みで描く', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w, '?tab=loose&filter=failed');
+  assert.deepEqual(selectedTabs(page, TABS), [LOOSE]);
+  assert.deepEqual(pressedFilters(page), ['失敗']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
+});
+
+test('絞り込んだときに 21件以上あるタスクは、新しい 20件を出して、残りを「すべて表示（ほか N件）」にたたむ。押すと出る', async (t) => {
+  const w = createWorld(t);
+  const { done } = looseFold(w, w.repo('alpha'));
+  await w.start();
+  const page = await openListAt(w, LOOSE);
+  assert.deepEqual(filterCounts(page), { 'すべて': 29, '待機中': 1, '実行中': 1, '失敗': 2, '完了': 25 });
+  filterButton(page, '完了').click();
+  await waitFor(() => rows(page.app).length === 20, '「完了」の絞り込み');
+  assert.deepEqual(done.filter((r) => !rowOfRun(page.app, r)), done.slice(0, 5), '出ていないのは、古い 5件のはず');
+  press(page.app, 'すべて表示（ほか 5件）');
+  await waitFor(() => rows(page.app).length === 25, 'たたんだ分の表示');
+  // 20件以下の絞り込みは、古い失敗も含めて全部出す
+  filterButton(page, '失敗').click();
+  await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
+  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['new-failed', 'old-failed']);
 });
 
 // ---------- 吹き出し ----------
+// 吹き出しを出すのはゴールの目的だけ（行のタイトルは全文を出すので、吹き出しは無い）。ゴールの目的は、マネージャーのタブの中にある
 
-test('ゴールの目的・タイルにカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所へ出ると少し待って消え、ページの外へ出るとすぐ消える', async (t) => {
+// リポジトリ alpha にゴールを 1つ置き、alpha のタブを開く
+async function openGoalPage(t, objective = 'ゴールの目的') {
   const w = createWorld(t);
   const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的の全文' });
-  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
+  w.goal(repo, uuid('1'), { objective });
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
+  // 応答を変えて描き直させる（バラの run を足す。開いているタブの中身は変わらない）
+  let n = 0;
+  const redraw = async (what) => { w.run(repo, `202612${String(11 + n++).padStart(2, '0')}-000000-added`, { startTime: day(11 + n) }); await redrawn(page, '.go', what); };
+  return { w, repo, page, redraw };
+}
+
+test('ゴールの目的にカーソルを置くと、全文の吹き出しが出る。吹き出しの無い所へ出ると少し待って消え、ページの外へ出るとすぐ消える', async (t) => {
+  const { page } = await openGoalPage(t, 'ゴールの目的の全文');
   const tip = page.document.getElementById('tip');
   const isTipShown = () => tip.hidden === false;
   const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
@@ -875,10 +1139,6 @@ test('ゴールの目的・タイルにカーソルを置くと、全文の吹�
   over(page.app.querySelector('.go'));
   assert.equal(isTipShown(), true);
   assert.equal(tip.querySelector('.tipt').textContent, 'ゴールの目的の全文');
-  // タイルの中の要素（タイトルの行）に入っても、タイルの吹き出しが出る
-  const tile = tileOfRun(page.app, run);
-  over(tile.querySelector('.tt'));
-  assert.equal(tip.querySelector('.tipt').textContent, tile.getAttribute('data-tip'));
   over(page.app);
   await waitFor(() => !isTipShown(), '吹き出しの無い所へ出た後に消える');
   over(page.app.querySelector('.go'));
@@ -894,11 +1154,7 @@ function placeAt(t, page, rectOf) {
 }
 
 test('ページをスクロールすると吹き出しが消え（カーソルが吹き出しの中でも）、カーソルを動かすまで出さない。描き直しで要素が動いたときも消える', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page, redraw } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   const isTipShown = () => tip.hidden === false;
   let top = 300;
@@ -924,17 +1180,12 @@ test('ページをスクロールすると吹き出しが消え（カーソル�
   // 中にいるあいだの描き直しで、要素が動いたら消す
   over(tipt, 13);
   top = 180;
-  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '要素が動く描き直し');
+  await redraw('要素が動く描き直し');
   assert.equal(isTipShown(), false, '要素が動いても元の位置に残った');
 });
 
 test('Tab で出した吹き出しは、スクロールで選んだ要素に付いていき、画面の外へ出たら消える。中を押した後は、描き直しても同じ位置に残る', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page, redraw } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   let top = 300;
   placeAt(t, page, (el) => el.matches('.go') ? [20, top] : null);
@@ -948,18 +1199,6 @@ test('Tab で出した吹き出しは、スクロールで選んだ要素に付�
   top = -50;
   page.scroll();
   assert.equal(tip.hidden, true, '選んだ要素が画面の外へ出ても残った');
-  // ウィンドウを低くしたときの描き直しでも、画面の中なら付いていき、外へ出たら消える
-  top = 300;
-  tab();
-  page.ctx.innerHeight = 400;
-  top = 350;
-  page.resize();
-  assert.equal(tip.hidden, false);
-  assert.equal(tip.style.top, '350px');
-  top = 500;
-  page.resize();
-  assert.equal(tip.hidden, true, '描き直しで選んだ要素が画面の外へ出ても残った');
-  page.ctx.innerHeight = 900;
   top = 300;
   tab();
   // 吹き出しの文を選んでいるあいだに描き直され、その後に中を押して選択を外す
@@ -969,24 +1208,19 @@ test('Tab で出した吹き出しは、スクロールで選んだ要素に付�
   tipt.dispatchEvent(new FakeEvent('mousedown'));
   page.document._focused = null; // ブラウザは、フォーカスできない所を押すとフォーカスを外す
   tipt.dispatchEvent(new FakeEvent('mouseup'));
-  const a = w.run(repo, '20261211-000000-a', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, a), '文を選んでいるあいだの描き直し');
+  await redraw('文を選んでいるあいだの描き直し');
   tipt.dispatchEvent(new FakeEvent('mousedown'));
   selected = '';
   tipt.dispatchEvent(new FakeEvent('mouseup'));
   page.scroll();
   assert.equal(tip.hidden, false);
   assert.equal(tip.style.top, '300px', '別の位置へ飛んだ');
-  const b = w.run(repo, '20261212-000000-b', { startTime: day(12) });
-  await tick(page, () => tileOfRun(page.app, b), '中を押した後の描き直し');
+  await redraw('中を押した後の描き直し');
   assert.equal(tip.hidden, false, '中を押した後の描き直しで消えた');
 });
 
 test('指で触れると吹き出しが出たままになる（マウスで押したときだけ消す）。Tab でページの外へ抜けた後に押しても、吹き出しは出ない', async (t) => {
-  const w = createWorld(t);
-  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
   const fire = (type, init) => go.dispatchEvent(new FakeEvent(type, init));
   page.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' }));
@@ -1003,10 +1237,7 @@ test('指で触れると吹き出しが出たままになる（マウスで押�
 });
 
 test('ゴールの目的を押しても、Enter を押しても、表示窓は開かない（全文は吹き出しで読める）', async (t) => {
-  const w = createWorld(t);
-  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page } = await openGoalPage(t);
   const go = page.app.querySelector('.go');
   go.dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
   go.click();
@@ -1016,13 +1247,8 @@ test('ゴールの目的を押しても、Enter を押しても、表示窓は�
   assert.equal(go.hasAttribute('role'), false);
 });
 
-test('Tab でゴールの目的・タイルを選ぶと吹き出しが出る。上下の矢印キーで中をスクロールでき、描き直しでも残り、Esc か次の Tab で消える', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
-  await w.start();
-  const page = await openList(w);
+test('Tab でゴールの目的を選ぶと吹き出しが出る。上下の矢印キーで中をスクロールでき、描き直しでも残り、Esc か次の Tab で消える', async (t) => {
+  const { page, redraw } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   const key = (k) => { const e = new FakeEvent('keydown', { key: k }); page.document.activeElement.dispatchEvent(e); return e.defaultPrevented; };
   const focus = (el) => { el.focus(); el.dispatchEvent(new FakeEvent('focusin')); };
@@ -1043,17 +1269,15 @@ test('Tab でゴールの目的・タイルを選ぶと吹き出しが出る。�
   key('ArrowDown');
   // カーソルの下に何も無くても、描き直し・ページのスクロールでは消えない。中のスクロールの位置も残る
   page.document.elementFromPoint = () => page.app;
-  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), 'キーボードで出しているあいだの描き直し');
+  await redraw('キーボードで出しているあいだの描き直し');
   page.scroll();
   assert.equal(tip.hidden, false);
   assert.equal(tipt.scrollTop, 42);
-  // カーソルを動かさずに起きた mouseover では替えない
+  // カーソルを動かさずに起きた mouseover では消さない
   page.app.dispatchEvent(new FakeEvent('mouseover', { clientX: 5, clientY: 5 }));
-  tileOfRun(page.app, run).dispatchEvent(new FakeEvent('mouseover', { clientX: 5, clientY: 5 }));
+  page.app.dispatchEvent(new FakeEvent('mouseover', { clientX: 5, clientY: 5 }));
+  assert.equal(tip.hidden, false);
   assert.equal(tipt.textContent, 'ゴールの目的');
-  tabTo(tileOfRun(page.app, run));
-  assert.equal(tipt.textContent, tileOfRun(page.app, run).getAttribute('data-tip'));
   key('Escape');
   assert.equal(tip.hidden, true);
   // 吹き出しの無い所へ移ったら消える
@@ -1068,10 +1292,7 @@ test('Tab でゴールの目的・タイルを選ぶと吹き出しが出る。�
 });
 
 test('カーソルを置いて出した吹き出しは、文を選んでいても、Tab で吹き出しの無い所・ページの外へ移ると閉じ、カーソルを動かすまで出直さない。吹き出しの中へ移ったときは残る', async (t) => {
-  const w = createWorld(t);
-  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   let selected = '';
   page.ctx.getSelection = () => ({ toString: () => selected, anchorNode: tipt });
@@ -1109,13 +1330,8 @@ test('カーソルを置いて出した吹き出しは、文を選んでいて�
 });
 
 test('吹き出しにカーソルを入れても消えない（要素との隙間を渡るあいだも消さない）。中にいるあいだは、要素が動かなければ描き直してもそのまま。出ると少し待って消える', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
   const full = 'ゴールの目的の1行目\n' + Array.from({ length: 30 }, (_, i) => '- 項目' + (i + 1)).join('\n');
-  w.goal(repo, uuid('1'), { objective: full });
-  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
-  await w.start();
-  const page = await openList(w);
+  const { page, redraw } = await openGoalPage(t, full);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   const isTipShown = () => tip.hidden === false;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1131,17 +1347,11 @@ test('吹き出しにカーソルを入れても消えない（要素との隙�
   // 中にいるあいだに描き直されても（スクロールの位置を戻すときの scroll も）、出したまま（中でスクロールした位置も変えない）
   page.document.elementFromPoint = () => tipt;
   tipt.scrollTop = 120;
-  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '吹き出しの中にいるあいだの描き直し');
+  await redraw('吹き出しの中にいるあいだの描き直し');
   page.scroll();
   assert.equal(isTipShown(), true);
   assert.equal(tipt.textContent, full);
   assert.equal(tipt.scrollTop, 120);
-  // 吹き出しからタイルへ移ると、すぐタイルの吹き出しに替え、中のスクロールの位置は先頭に戻す
-  const tile = tileOfRun(page.app, run);
-  over(tile);
-  assert.equal(tipt.textContent, tile.getAttribute('data-tip'));
-  assert.equal(tipt.scrollTop, 0);
   // 吹き出しから吹き出しの無い所へ出ると、少し待って消える
   over(tipt);
   over(page.app);
@@ -1149,62 +1359,43 @@ test('吹き出しにカーソルを入れても消えない（要素との隙�
   await waitFor(() => !isTipShown(), '吹き出しから出た後に消える');
 });
 
-test('吹き出しは、タイル・ゴールの目的の下ではなく、タイトルの文字に左上の角をそろえて重ねて出す。画面の端では、はみ出さないようにずらす', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
-  await w.start();
-  const page = await openList(w);
-  const tip = page.document.getElementById('tip');
+test('吹き出しは、ゴールの目的の下ではなく、目的の文字に左上の角をそろえて重ねて出す。画面の端では、はみ出さないようにずらす', async (t) => {
+  const { page } = await openGoalPage(t);
+  const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
   tip.offsetWidth = 300; tip.offsetHeight = 37;
   page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
-  const tile = tileOfRun(page.app, run);
-  for (const title of [tile.querySelector('.tt'), page.app.querySelector('.go')]) {
-    const showAt = (left, top) => {
-      tile.getBoundingClientRect = () => ({ left: left - 11, top: top - 32, right: left + 189, bottom: top + 74, width: 200, height: 106 });
-      title.getBoundingClientRect = () => ({ left, top, right: left + 178, bottom: top + 38, width: 178, height: 38 });
-      page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-      title.dispatchEvent(new FakeEvent('mouseover', { clientX: left, clientY: top }));
-      return [tip.style.left, tip.style.top];
-    };
-    assert.deepEqual(showAt(400, 300), ['400px', '300px']);
-    // 右端・下端・左上の端
-    assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
-    assert.deepEqual(showAt(4, 2), ['8px', '8px']);
-  }
+  const showAt = (left, top) => {
+    go.getBoundingClientRect = () => ({ left, top, right: left + 178, bottom: top + 38, width: 178, height: 38 });
+    page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+    go.dispatchEvent(new FakeEvent('mouseover', { clientX: left, clientY: top }));
+    return [tip.style.left, tip.style.top];
+  };
+  assert.deepEqual(showAt(400, 300), ['400px', '300px']);
+  // 右端・下端・左上の端
+  assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
+  assert.deepEqual(showAt(4, 2), ['8px', '8px']);
 });
 
-test('吹き出しの高さは、画面の高さに入る行数まで（ゴールの目的は 16行まで）にする。1行も入らない高さでは出さない', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  const run = w.run(repo, '20261210-000000-loose', { startTime: day(10) });
-  await w.start();
-  const page = await openList(w);
-  const tip = page.document.getElementById('tip');
+test('吹き出しの高さは、画面の高さに入る行数まで（16行まで）にする。1行も入らない高さでは出さない', async (t) => {
+  const { page } = await openGoalPage(t);
+  const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
   const props = {};
   tip.style.setProperty = (k, v) => { props[k] = v; };
   let x = 0;
-  const linesAt = (el, height) => {
+  const linesAt = (height) => {
     page.ctx.innerHeight = height;
     page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-    el.dispatchEvent(new FakeEvent('mouseover', { clientX: ++x, clientY: 10 }));
+    go.dispatchEvent(new FakeEvent('mouseover', { clientX: ++x, clientY: 10 }));
     return tip.hidden ? null : props['--tip-lines'];
   };
-  const go = page.app.querySelector('.go'), tile = tileOfRun(page.app, run);
   // 画面の上下の余白 8 × 2 と、吹き出しの上下の padding 8 × 2 を除いた高さに入る行数（1行 21px）
-  assert.equal(linesAt(go, 32 + 21 * 10), '10');
-  assert.equal(linesAt(go, 32 + 21 * 30), '16');
-  assert.equal(linesAt(tile, 32 + 21 * 30), '30');
-  assert.equal(linesAt(go, 32 + 20), null);
+  assert.equal(linesAt(32 + 21 * 10), '10');
+  assert.equal(linesAt(32 + 21 * 30), '16');
+  assert.equal(linesAt(32 + 20), null);
 });
 
 test('ゴールの目的の文字を押すと吹き出しが消える（ドラッグで選ぶ文字を隠さない）。Esc で閉じた後は、カーソルを動かすまで同じ所に出し直さない', async (t) => {
-  const w = createWorld(t);
-  w.goal(w.repo('alpha'), uuid('1'), { objective: 'ゴールの目的' });
-  await w.start();
-  const page = await openList(w);
+  const { page } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), go = page.app.querySelector('.go');
   const over = (x) => go.dispatchEvent(new FakeEvent('mouseover', { clientX: x, clientY: 10 }));
   over(10);
@@ -1221,23 +1412,14 @@ test('ゴールの目的の文字を押すと吹き出しが消える（ドラ�
   assert.equal(tip.hidden, false);
 });
 
-test('カーソルを受け止めるのは、ゴールの吹き出し（長さにかかわらず）と、中をスクロールできる吹き出しだけ。同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  w.goal(repo, uuid('1'), { objective: 'ゴールの目的' });
-  const loose = w.run(repo, '20261209-000000-loose', { startTime: day(9) });
-  await w.start();
-  const page = await openList(w);
+test('スクロールする文の無い吹き出しの上でホイールを回すと、吹き出しを消してページを動かす。中をスクロールできる吹き出しは、余白のホイールで後ろのページを動かさない。文を選んでいるあいだは消さず、同じ文のまま出し直しても中のスクロールの位置を残し、消した後に出し直すときは先頭に戻す', async (t) => {
+  const { page, redraw } = await openGoalPage(t);
   const tip = page.document.getElementById('tip'), tipt = tip.querySelector('.tipt');
   const isTipShown = () => tip.hidden === false;
   let x = 10;
   const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: x++, clientY: 10 }));
   const esc = () => page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-  // 収まるタイルの吹き出しは、カーソルを下のタイルへ通す。ゴールの吹き出しは、収まる長さでも受け止める（文字を選べるように）
-  over(tileOfRun(page.app, loose));
-  assert.equal(tip.hasAttribute('data-hoverable'), false);
   over(page.app.querySelector('.go'));
-  assert.equal(tip.hasAttribute('data-hoverable'), true);
   // スクロールする文が無いときにホイールを回したら、吹き出しを消してページを動かす
   const short = new FakeEvent('wheel');
   tipt.dispatchEvent(short);
@@ -1246,10 +1428,7 @@ test('カーソルを受け止めるのは、ゴールの吹き出し（長さ�
   over(page.app.querySelector('.go'));
   esc();
   assert.equal(isTipShown(), false, 'Esc で閉じない');
-  // 中をスクロールできる吹き出しは、タイルでも受け止める
   tipt.scrollHeight = 500; tipt.clientHeight = 100;
-  over(tileOfRun(page.app, loose));
-  assert.equal(tip.hasAttribute('data-hoverable'), true);
   over(page.app.querySelector('.go'));
   // 余白でホイールを回しても後ろのページを動かさない。文の中のホイールは止めない（文をスクロールする）
   const wheel = (el) => { const e = new FakeEvent('wheel'); el.dispatchEvent(e); return e.defaultPrevented; };
@@ -1261,8 +1440,7 @@ test('カーソルを受け止めるのは、ゴールの吹き出し（長さ�
   over(page.app);
   page.document.elementFromPoint = () => page.app;
   page.scroll();
-  const dragged = w.run(w.repo('alpha'), '20261210-000000-drag', { startTime: day(10) });
-  await tick(page, () => tileOfRun(page.app, dragged), 'ドラッグ中の描き直し');
+  await redraw('ドラッグ中の描き直し');
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(isTipShown(), true, 'ドラッグで外へ出たときに、描き直し・スクロールで消えた');
   // 離した後も、吹き出しの文を選んだまま（コピーする前）なら、カーソルを動かしても、描き直し・スクロールでも消さない
@@ -1272,8 +1450,7 @@ test('カーソルを受け止めるのは、ゴールの吹き出し（長さ�
   over(page.app);
   page.app.dispatchEvent(new FakeEvent('mouseout', { relatedTarget: null }));
   page.scroll();
-  const selectedRun = w.run(w.repo('alpha'), '20261210-000000-selected', { startTime: day(10) });
-  await tick(page, () => tileOfRun(page.app, selectedRun), '文を選んだままの描き直し');
+  await redraw('文を選んだままの描き直し');
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(isTipShown(), true, '文を選んだままなのに消えた');
   assert.equal(tipt.textContent, 'ゴールの目的');
@@ -1286,8 +1463,7 @@ test('カーソルを受け止めるのは、ゴールの吹き出し（長さ�
   over(page.app.querySelector('.go'));
   tipt.scrollTop = 120;
   page.document.elementFromPoint = () => page.app.querySelector('.go');
-  const added = w.run(w.repo('alpha'), '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '目的にカーソルがあるあいだの描き直し');
+  await redraw('目的にカーソルがあるあいだの描き直し');
   assert.equal(isTipShown(), true);
   assert.equal(tipt.scrollTop, 120);
   // 一度消してから同じ文を出すときは、先頭から見せる
@@ -1302,7 +1478,7 @@ test('吹き出しを出したまま描き直されたら、カーソルの下�
   w.goal(repo, uuid('1'), { objective: 'ゴール A' });
   w.goal(repo, uuid('2'), { objective: 'ゴール B', createdAt: day(1) });
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
   const tip = page.document.getElementById('tip');
   const goText = (objective) => goalFrame(page.app, objective).querySelector('.go');
   let under = () => goText('ゴール A');
@@ -1310,32 +1486,69 @@ test('吹き出しを出したまま描き直されたら、カーソルの下�
   goText('ゴール A').dispatchEvent(new FakeEvent('mouseover', { clientX: 10, clientY: 10 }));
   assert.equal(tip.hidden, false);
   // 描き直しで要素は作り直されるが、カーソルの下には同じ文言の要素がある
-  const added = w.run(repo, '20261211-000000-b', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '1回目の描き直し');
+  w.run(repo, '20261211-000000-b', { startTime: day(11) });
+  await redrawn(page, '.go', '1回目の描き直し');
   assert.equal(tip.hidden, false);
   assert.equal(tip.querySelector('.tipt').textContent, 'ゴール A');
   // カーソルの下が別の要素に変わったら消す
   under = () => goText('ゴール B');
-  const added2 = w.run(repo, '20261212-000000-c', { startTime: day(12) });
-  await tick(page, () => tileOfRun(page.app, added2), '2回目の描き直し');
+  w.run(repo, '20261212-000000-c', { startTime: day(12) });
+  await redrawn(page, '.go', '2回目の描き直し');
   assert.equal(tip.hidden, true);
 });
 
 // ---------- 2秒ごとの再描画 ----------
 
-test('絞り込みを選んだ後に応答が変わって描き直されても、絞り込みは選んだまま（増えたタイルも絞り込まれる）', async (t) => {
+test('タブを選んだ後に応答が変わって描き直されても、同じページで、選んだタブ・タブのフォーカス・スクロール位置が残り、タブの数は新しい応答の数になる', async (t) => {
   const { w, gamma } = await standardWorld(t);
   const page = await openList(w);
+  tabNamed(page, 'gamma').focus();
+  await openTab(page, 'gamma');
+  assert.equal(activeOf(page), tabNamed(page, 'gamma'));
+  assert.deepEqual(tabNumbers(page, LOOSE), [2]);
+  page.ctx.scrollY = 321;
+  page.scrolls.length = 0;
+  w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
+  await tick(page, () => tabNumbers(page, LOOSE).join() === '3', '応答が変わった後の描き直し');
+  assert.deepEqual(selectedTabs(page, TABS), ['gamma']);
+  assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.gg]);
+  assert.equal(activeOf(page), tabNamed(page, 'gamma'));
+  const last = page.scrolls.at(-1);
+  assert.ok(last, '描き直しの後に scrollTo を呼んでいない');
+  assert.equal(typeof last[0] === 'object' ? last[0].top : last[1], 321);
+});
+
+test('「全体」の表の行にフォーカスがあるときに応答が変わって描き直されても、フォーカスは同じ行に残る', async (t) => {
+  const { w, gamma } = await standardWorld(t);
+  const page = await openList(w);
+  sumButton(page, 'gamma').focus();
+  assert.equal(activeOf(page), sumButton(page, 'gamma'));
+  w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
+  await tick(page, () => sumRows(page).find(([name]) => name === LOOSE)[1]['失敗'] === 3, '応答が変わった後の描き直し');
+  assert.equal(activeOf(page), sumButton(page, 'gamma'));
+  assert.deepEqual(selectedTabs(page, TABS), [ALL]);
+});
+
+test('絞り込みを選んだ後に応答が変わって描き直されても、絞り込みは選んだまま（増えた行も絞り込まれ、件数も増える）', async (t) => {
+  const { w, gamma } = await standardWorld(t);
+  const page = await openListAt(w, LOOSE);
   filterButton(page, '失敗').click();
-  await waitFor(() => tiles(page.app).length === FAILED_LABELS.length, '「失敗」の絞り込み');
+  await waitFor(() => rows(page.app).length === 2, '「失敗」の絞り込み');
   const newFailed = w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
   const newDone = w.run(gamma, '20261211-020000-new-done', { startTime: day(11, '02:00:00') });
-  await tick(page, () => filterCount(page, '完了') === 5, '応答が変わった後の描き直し');
-  assert.equal(filterCount(page, '失敗'), 5);
-  assert.ok(tileOfRun(page.app, newFailed), '増えた失敗のタイルが出ていない');
-  assert.equal(tileOfRun(page.app, newDone), null);
-  assert.deepEqual(shownLabels(page.app, [...LABELS, 'new-failed']).sort(), [...FAILED_LABELS, 'new-failed'].sort());
+  await tick(page, () => filterCount(page, '完了') === 3, '応答が変わった後の描き直し');
+  assert.equal(filterCount(page, '失敗'), 3);
+  assert.deepEqual(pressedFilters(page), ['失敗']);
+  assert.ok(rowOfRun(page.app, newFailed), '増えた失敗の行が出ていない');
+  assert.equal(rowOfRun(page.app, newDone), null);
+  assert.deepEqual(shownLabels(page.app, [...LABELS, 'new-failed']).sort(), ['direct-run', 'バラ 中断', 'new-failed'].sort());
 });
+
+// 完了のタスクが 4件のゴール（「ほか 1件を表示」が出る）。tag はタスクと run の名前を分けるための接頭辞
+function foldedGoal(w, repo, id, tag, patch) {
+  w.goal(repo, id, patch);
+  for (let i = 1; i <= 4; i++) w.startedTask(repo, { name: tag + i, goal_id: id, runs: [{ slug: `2026120${i}-000000-${tag}${i}`, startTime: day(i) }] });
+}
 
 test('「ほか N件を表示」を開いたゴールは、描き直しでゴールの順番が入れ替わっても開いたままで、別のゴールは開かない', async (t) => {
   const w = createWorld(t);
@@ -1344,47 +1557,58 @@ test('「ほか N件を表示」を開いたゴールは、描き直しでゴー
   foldedGoal(w, repo, A, 'a', { objective: 'ゴール A', createdAt: day(5) });
   foldedGoal(w, repo, B, 'b', { objective: 'ゴール B', createdAt: day(1) });
   await w.start();
-  const page = await openList(w);
-  const order = () => goalFrames(page.app).map((g) => ['ゴール A', 'ゴール B'].find((o) => titlesIn(g).includes(o)));
+  const page = await openListAt(w, 'alpha');
+  const order = () => shownGoals(page.app, ['ゴール A', 'ゴール B']);
   assert.deepEqual(order(), ['ゴール A', 'ゴール B']);
   press(goalFrame(page.app, 'ゴール A'), 'ほか 1件を表示');
-  await waitFor(() => tiles(goalFrame(page.app, 'ゴール A')).length === 4, 'たたんだ分の表示');
-  assert.equal(tiles(goalFrame(page.app, 'ゴール B')).length, 3);
+  await waitFor(() => rows(goalFrame(page.app, 'ゴール A')).length === 4, 'たたんだ分の表示');
+  assert.equal(rows(goalFrame(page.app, 'ゴール B')).length, 3);
   w.goal(repo, B, { objective: 'ゴール B', createdAt: day(9) }); // B のほうが新しくなり、A より前に並ぶ
   await tick(page, () => order()[0] === 'ゴール B', 'ゴールの順番が入れ替わった描き直し');
-  assert.equal(tiles(goalFrame(page.app, 'ゴール A')).length, 4);
-  assert.equal(tiles(goalFrame(page.app, 'ゴール B')).length, 3);
+  assert.equal(rows(goalFrame(page.app, 'ゴール A')).length, 4);
+  assert.equal(rows(goalFrame(page.app, 'ゴール B')).length, 3);
 });
 
-test('同じ goal_id のゴールが別のリポジトリにあっても、開いたほうだけが開き、描き直しの後もそのまま', async (t) => {
+// 同じ goal_id のゴールを持つ 2つのリポジトリを、1つのワークスペース（1つのタブ）に入れる
+function sameGoalIdWorld(t) {
   const w = createWorld(t);
   const x = w.repo('xrepo'), y = w.repo('yrepo');
+  w.workspace(WS_ID, { id: WS_ID, name: 'x + y', repositoryDirectories: [x, y] });
   const SAME = uuid('5');
   foldedGoal(w, x, SAME, 'x', { objective: 'X の目的' });
   foldedGoal(w, y, SAME, 'y', { objective: 'Y の目的' });
+  return { w, x };
+}
+
+test('同じ goal_id のゴールが別のリポジトリにあっても、開いたほうだけが開き、描き直しの後もそのまま', async (t) => {
+  const { w, x } = sameGoalIdWorld(t);
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'x + y');
   press(goalFrame(page.app, 'X の目的'), 'ほか 1件を表示');
-  await waitFor(() => tiles(goalFrame(page.app, 'X の目的')).length === 4, 'たたんだ分の表示');
-  assert.equal(tiles(goalFrame(page.app, 'Y の目的')).length, 3);
-  const added = w.run(x, '20261211-000000-added', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
-  assert.equal(tiles(goalFrame(page.app, 'X の目的')).length, 4);
-  assert.equal(tiles(goalFrame(page.app, 'Y の目的')).length, 3);
+  await waitFor(() => rows(goalFrame(page.app, 'X の目的')).length === 4, 'たたんだ分の表示');
+  assert.equal(rows(goalFrame(page.app, 'Y の目的')).length, 3);
+  w.run(x, '20261211-000000-added', { startTime: day(11) });
+  await redrawn(page, '.goal', '応答が変わった後の描き直し');
+  assert.equal(rows(goalFrame(page.app, 'X の目的')).length, 4);
+  assert.equal(rows(goalFrame(page.app, 'Y の目的')).length, 3);
 });
 
-test('「終了したゴール N件」を開いたマネージャーは、描き直しでマネージャーの順番が入れ替わっても開いたままで、別のマネージャーは開かない', async (t) => {
+test('「完了したゴール N件」を開いたマネージャーは、描き直しでマネージャーの順番が入れ替わっても、ほかのタブへ行って戻っても開いたままで、別のマネージャーは開かない', async (t) => {
   const { w, m2 } = doneGoalWorld(t, { hasM2Open: true });
   await w.start();
-  const page = await openList(w);
-  const order = () => shown(page.app, '.mgr').map((m) => ['m1', 'm2'].find((n) => has(m, n)));
-  assert.deepEqual(order(), ['m1', 'm2']);
-  press(mgrFrame(page.app, 'm1'), '終了したゴール 1件');
-  await waitFor(() => objectivesIn(mgrFrame(page.app, 'm1')).length === 2, '終了したゴールの表示');
+  const NAMES = [ALL, 'm1', 'm2'];
+  const page = await openListAt(w, 'm1');
+  assert.deepEqual(tabNames(page, NAMES), [ALL, 'm1', 'm2']);
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => goalFrames(page.app).length === 2, '終わったゴールの表示');
   w.goal(m2, uuid('4'), { objective: DONE_OBJ.m2Open, createdAt: day(9) }); // m2 のゴールのほうが新しくなり、m1 より前に並ぶ
-  await tick(page, () => order()[0] === 'm2', 'マネージャーの順番が入れ替わった描き直し');
-  assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm1')), [DONE_OBJ.m1Open, DONE_OBJ.m1Done]);
-  assert.deepEqual(objectivesIn(mgrFrame(page.app, 'm2')), [DONE_OBJ.m2Open]);
+  await tick(page, () => tabNames(page, NAMES).join() === [ALL, 'm2', 'm1'].join(), 'マネージャーの順番が入れ替わった描き直し');
+  assert.deepEqual(selectedTabs(page, NAMES), ['m1']);
+  assert.deepEqual(doneObjectives(page), [DONE_OBJ.m1Open, DONE_OBJ.m1Done]);
+  await openTab(page, 'm2');
+  assert.deepEqual(doneObjectives(page), [DONE_OBJ.m2Open]);
+  await openTab(page, 'm1');
+  assert.deepEqual(doneObjectives(page), [DONE_OBJ.m1Open, DONE_OBJ.m1Done]);
 });
 
 test('「すべて表示（ほか N件）」を開いた後に応答が変わって描き直されても、バラのタスクはすべて出たまま', async (t) => {
@@ -1392,15 +1616,15 @@ test('「すべて表示（ほか N件）」を開いた後に応答が変わっ
   const repo = w.repo('alpha');
   looseRuns(w, repo);
   await w.start();
-  const page = await openList(w);
-  press(page.app, 'すべて表示（ほか 5件）');
-  await waitFor(() => tiles(page.app).length === 25, 'たたんだ分の表示');
+  const page = await openListAt(w, LOOSE);
+  press(page.app, 'すべて表示（ほか 25件）');
+  await waitFor(() => rows(page.app).length === 25, 'たたんだ分の表示');
   const added = w.run(repo, '20261226-000000-run-26', { startTime: day(26), updatedAt: day(26, '00:10:00') });
-  await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
-  assert.equal(tiles(page.app).length, 26);
+  await tick(page, () => rowOfRun(page.app, added), '応答が変わった後の描き直し');
+  assert.equal(rows(page.app).length, 26);
 });
 
-// ---------- 開いたものを閉じる・カラムの幅 ----------
+// ---------- 開いたものを閉じる ----------
 
 test('「すべて表示（ほか N件）」「ほか N件を表示」を開くと「閉じる」が出て、押すとたたんだ状態に戻り、フォーカスは開くボタンに移る', async (t) => {
   const w = createWorld(t);
@@ -1408,84 +1632,21 @@ test('「すべて表示（ほか N件）」「ほか N件を表示」を開く�
   foldedGoal(w, repo, uuid('1'), 'g', { objective: '目的' });
   looseRuns(w, repo);
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
   const frame = () => goalFrame(page.app, '目的');
   assert.equal(byText(page.app, '閉じる'), null, '開く前から「閉じる」が出ている');
   press(frame(), 'ほか 1件を表示');
-  assert.equal(tiles(frame()).length, 4);
+  assert.equal(rows(frame()).length, 4);
   focusAndPress(page, frame(), '閉じる');
-  assert.equal(tiles(frame()).length, 3);
+  assert.equal(rows(frame()).length, 3);
   assert.equal(activeOf(page), byText(frame(), 'ほか 1件を表示'));
-  press(page.app, 'すべて表示（ほか 5件）');
-  assert.equal(tiles(page.app).length, 28);
+  await openTab(page, LOOSE);
+  assert.equal(byText(page.app, '閉じる'), null, '開く前から「閉じる」が出ている');
+  press(page.app, 'すべて表示（ほか 25件）');
+  assert.equal(rows(page.app).length, 25);
   focusAndPress(page, page.app, '閉じる');
-  assert.equal(tiles(page.app).length, 23);
-  assert.equal(activeOf(page), byText(page.app, 'すべて表示（ほか 5件）'));
-});
-
-test('「すべて表示」「ほか N件を表示」「終了したゴール N件」を開いても、カラムの幅は開く前と変わらない（マネージャーの枠も、カラムより広くはならない）', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  foldedGoal(w, repo, uuid('1'), 'g', { objective: '進行中 1' });
-  foldedGoal(w, repo, uuid('2'), 'h', { objective: '進行中 2' });
-  for (const n of ['3', '4', '5', '6']) w.goal(repo, uuid(n), { objective: '終わった ' + n, status: 'completed' });
-  // 45件まで開くとバラのほうがずっと高くなり、開いた後の高さで分けると左右の枚数が変わる
-  for (let n = 0; n < 45; n++) w.run(repo, `20261201-${String(n).padStart(6, '0')}-run-${n}`, { startTime: day(1, `01:${String(n).padStart(2, '0')}:00`) });
-  await w.start();
-  const page = await openList(w);
-  page.ctx.innerWidth = 1600;
-  filterButton(page, 'すべて').click(); // 幅を変えたので描き直す
-  const widths = () => [...page.app.innerHTML.matchAll(/style="([^"]*)"/g)].map((m) => m[1]);
-  const before = widths();
-  assert.ok(before.length >= 3, 'カラム・マネージャーの枠・バラの並びの幅: ' + before);
-  for (const [text, expected] of [['すべて表示（ほか 25件）', before], ['ほか 1件を表示', before], ['終了したゴール 4件', before]]) {
-    press(page.app, text);
-    assert.deepEqual(widths(), expected, '「' + text + '」を開いた後');
-  }
-});
-
-// 大きさを返す要素にして、枠が置かれる位置まで見る。高さはタイルの数から決める
-function withSizes(page) {
-  const proto = Object.getPrototypeOf(page.app);
-  const num = (v) => Number(v.slice(0, -2));
-  const widthOf = (el) => el.classList.contains('mgr') ? num(/width:(\d+px)/.exec(el.getAttribute('style'))[1]) : 222;
-  Object.defineProperties(proto, {
-    offsetWidth: { configurable: true, get() { return widthOf(this); } },
-    offsetHeight: { configurable: true, get() { return this.classList.contains('mgr') ? 60 + this.querySelectorAll('.goals').reduce((n, g) => n + num(/height:(\d+px)/.exec(g.style.cssText)[1]), 0) : 100 + this.querySelectorAll('.tile').length * 114; } },
-  });
-  const wide = (el) => { el.clientWidth = el.classList.contains('goals') ? 222 * 2 + 12 : 800; };
-  page.ctx.innerWidth = 1600;
-  const orig = page.ctx.packFrames;
-  page.ctx.packFrames = (...a) => { page.app.querySelectorAll('.mgrs').forEach(wide); page.app.querySelectorAll('.goals').forEach(wide); orig(...a); };
-  return { at: (el) => { const [, left, top] = /left:([\d.]+)px;top:([\d.]+)px/.exec(el.style.cssText); return { left: Number(left), top: Number(top) }; }, restore: () => { delete proto.offsetWidth; delete proto.offsetHeight; } };
-}
-
-test('枠を詰めて並べる: たたみを開いても枠の左右の位置は変わらず、下の枠だけが下がる。「終了したゴール」の枠も同じ並びに入る', async (t) => {
-  const w = createWorld(t);
-  const repo = w.repo('alpha');
-  ['1', '2', '3'].forEach((n, i) => foldedGoal(w, repo, uuid(n), 'g' + n, { objective: 'ゴール' + n, createdAt: day(9 - i) }));
-  w.goal(repo, uuid('9'), { objective: '終わったゴール', status: 'completed' });
-  await w.start();
-  const page = await openList(w);
-  const { at, restore } = withSizes(page);
-  t.after(restore);
-  filterButton(page, '完了').click();
-  const pos = (n) => at(goalFrame(page.app, 'ゴール' + n));
-  const before = ['1', '2', '3'].map(pos);
-  assert.deepEqual(before.map((p) => p.left), [0, 234, 0]);
-  assert.equal(before[0].top, 0);
-  assert.ok(before[2].top > 0, '3つ目は 1つ目の下');
-  press(goalFrame(page.app, 'ゴール1'), 'ほか 1件を表示');
-  const after = ['1', '2', '3'].map(pos);
-  assert.deepEqual(after.map((p) => p.left), before.map((p) => p.left));
-  assert.equal(after[2].top, before[2].top + 114);
-  filterButton(page, 'すべて').click();
-  press(page.app, '終了したゴール 1件');
-  // 終わったゴールは、終わっていないゴールと同じ並びの、空いた所（2つ目の下）に入る
-  const done = goalFrame(page.app, '終わったゴール');
-  assert.equal(done.parentElement, goalFrame(page.app, 'ゴール1').parentElement);
-  assert.equal(at(done).left, 234);
-  assert.ok(at(done).top > 0, '終わったゴールは、終わっていないゴールの下');
+  assert.equal(rows(page.app).length, 0);
+  assert.equal(activeOf(page), byText(page.app, 'すべて表示（ほか 25件）'));
 });
 
 // ---------- 絞り込みを変えたとき ----------
@@ -1495,22 +1656,24 @@ test('「すべて表示（ほか N件）」を開いた後に絞り込みを押
   const repo = w.repo('alpha');
   looseRuns(w, repo);
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, LOOSE);
+  // 完了 25件は、「すべて」では全部たたまれ、「完了」では新しい 20件が出る
+  const FOLDED = { 'すべて': [0, 'すべて表示（ほか 25件）'], '完了': [20, 'すべて表示（ほか 5件）'] };
   for (const [from, to] of [['完了', 'すべて'], ['すべて', '完了']]) {
     filterButton(page, from).click();
-    press(page.app, 'すべて表示（ほか 5件）');
-    await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分の表示');
+    press(page.app, FOLDED[from][1]);
+    await waitFor(() => rows(page.app).length === 25, from + ' のたたんだ分の表示');
     filterButton(page, from).click();
-    assert.equal(tiles(page.app).length, 20, from + ' の押し直し');
-    press(page.app, 'すべて表示（ほか 5件）');
-    await waitFor(() => tiles(page.app).length === 25, from + ' のたたんだ分をもう一度表示');
+    assert.equal(rows(page.app).length, FOLDED[from][0], from + ' の押し直し');
+    press(page.app, FOLDED[from][1]);
+    await waitFor(() => rows(page.app).length === 25, from + ' のたたんだ分をもう一度表示');
     filterButton(page, to).click();
-    assert.equal(tiles(page.app).length, 20, from + ' → ' + to);
-    assert.ok(byText(page.app, 'すべて表示（ほか 5件）'));
+    assert.equal(rows(page.app).length, FOLDED[to][0], from + ' → ' + to);
+    assert.ok(byText(page.app, FOLDED[to][1]));
   }
 });
 
-test('「ほか N件を表示」「終了したゴール N件」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる「すべて」を押し直しても）', async (t) => {
+test('「ほか N件を表示」「完了したゴール N件」を開いた後に絞り込みを押すと、たたんだ状態に戻る（別の絞り込みへ移っても、選んでいる「すべて」を押し直しても）', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   w.goal(repo, uuid('1'), { objective: '進行中のゴール', createdAt: day(5) });
@@ -1518,80 +1681,50 @@ test('「ほか N件を表示」「終了したゴール N件」を開いた後�
   for (let i = 1; i <= 5; i++) w.startedTask(repo, { name: 'open-' + i, summary: '進行中の完了 ' + i, goal_id: uuid('1'), runs: [{ slug: '2026120' + i + '-000000-open-' + i }] });
   w.startedTask(repo, { name: 'done-1', summary: '終わったゴールの完了', goal_id: uuid('2'), runs: [{ slug: '20261206-000000-done-1' }] });
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
+  press(page.app, 'ほか 2件を表示');
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => rows(page.app).length === 6, 'たたんだ分の表示');
   filterButton(page, '完了').click();
-  press(page.app, 'ほか 2件を表示');
-  press(page.app, '終了したゴール 1件');
-  await waitFor(() => tiles(page.app).length === 6, 'たたんだ分の表示');
+  assert.equal(rowsTitled(page.app, '終わったゴールの完了').length, 0, '別の絞り込みへ移った後');
+  assert.ok(byText(page.app, '完了したゴール 1件'));
   filterButton(page, 'すべて').click();
-  assert.equal(tiles(page.app).length, 3);
+  assert.equal(rows(page.app).length, 3);
+  press(page.app, 'ほか 2件を表示');
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => rows(page.app).length === 6, '「すべて」のたたんだ分の表示');
+  filterButton(page, 'すべて').click();
+  assert.equal(rows(page.app).length, 3);
   assert.ok(byText(page.app, 'ほか 2件を表示'));
-  assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
-  press(page.app, 'ほか 2件を表示');
-  press(page.app, '終了したゴール 1件');
-  await waitFor(() => tiles(page.app).length === 6, '「すべて」のたたんだ分の表示');
-  filterButton(page, 'すべて').click();
-  assert.equal(tiles(page.app).length, 3);
-  assert.equal(tilesTitled(page.app, '終わったゴールの完了').length, 0);
-});
-
-test('応答が変わって描き直されても、スクロール位置を描く前の位置に戻す', async (t) => {
-  const { w, gamma } = await standardWorld(t);
-  const page = await openList(w);
-  page.ctx.scrollY = 321;
-  page.scrolls.length = 0;
-  const added = w.run(gamma, '20261211-010000-added', { startTime: day(11, '01:00:00') });
-  await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
-  const last = page.scrolls.at(-1);
-  assert.ok(last, '描き直しの後に scrollTo を呼んでいない');
-  assert.equal(typeof last[0] === 'object' ? last[0].top : last[1], 321);
+  assert.equal(rowsTitled(page.app, '終わったゴールの完了').length, 0);
 });
 
 // ---------- フォーカス ----------
-// 「ほか N件を表示」「すべて表示（ほか N件）」は、開くと描かれなくなる。押した後のフォーカスが body に落ちず、開いた枠へ移ること
+// 「ほか N件を表示」「すべて表示（ほか N件）」は、開くと描かれなくなる。押した後のフォーカスが body に落ちず、開いたまとまりへ移ること
 
-const activeOf = (page) => page.document.activeElement;
-function focusAndPress(page, root, text) {
-  const el = byText(root, text);
-  assert.ok(el, '「' + text + '」が出ていない');
-  el.focus();
-  assert.equal(activeOf(page), el, '「' + text + '」にフォーカスできない');
-  el.click();
-}
-// 終わったタスクが 4件のゴール（「ほか 1件を表示」が出る）。tag はタスクと run の名前を分けるための接頭辞
-function foldedGoal(w, repo, id, tag, patch) {
-  w.goal(repo, id, patch);
-  for (let i = 1; i <= 4; i++) w.startedTask(repo, { name: tag + i, goal_id: id, runs: [{ slug: `2026120${i}-000000-${tag}${i}`, startTime: day(i) }] });
-}
-// tasks.yaml にエントリが無い run を 25件（「すべて表示（ほか 5件）」が出る）
-const looseRuns = (w, repo) => Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
-
-test('「ほか N件を表示」をフォーカスして押すと、フォーカスは開いたゴールの枠に移る（同じ goal_id の別のリポジトリのゴールの枠には移らない）', async (t) => {
-  const w = createWorld(t);
-  const SAME = uuid('5');
-  foldedGoal(w, w.repo('xrepo'), SAME, 'x', { objective: 'X の目的' });
-  foldedGoal(w, w.repo('yrepo'), SAME, 'y', { objective: 'Y の目的' });
+test('「ほか N件を表示」をフォーカスして押すと、フォーカスは開いたゴールに移る（同じ goal_id の別のリポジトリのゴールには移らない）', async (t) => {
+  const { w } = sameGoalIdWorld(t);
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'x + y');
   focusAndPress(page, goalFrame(page.app, 'X の目的'), 'ほか 1件を表示');
-  await waitFor(() => tiles(goalFrame(page.app, 'X の目的')).length === 4, 'たたんだ分の表示');
-  assert.ok(goalFrame(page.app, 'X の目的').contains(activeOf(page)), 'フォーカスが開いたゴールの枠に無い: ' + activeOf(page).localName);
+  await waitFor(() => rows(goalFrame(page.app, 'X の目的')).length === 4, 'たたんだ分の表示');
+  assert.ok(goalFrame(page.app, 'X の目的').contains(activeOf(page)), 'フォーカスが開いたゴールに無い: ' + activeOf(page).localName);
   assert.equal(goalFrame(page.app, 'Y の目的').contains(activeOf(page)), false);
 });
 
-test('開いたゴールの枠に移ったフォーカスは、描き直しでゴールの順番が入れ替わっても同じゴールの枠に残る', async (t) => {
+test('開いたゴールに移ったフォーカスは、描き直しでゴールの順番が入れ替わっても同じゴールに残る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const B = uuid('b');
   foldedGoal(w, repo, uuid('a'), 'a', { objective: 'ゴール A', createdAt: day(5) });
   foldedGoal(w, repo, B, 'b', { objective: 'ゴール B', createdAt: day(1) });
   await w.start();
-  const page = await openList(w);
+  const page = await openListAt(w, 'alpha');
   focusAndPress(page, goalFrame(page.app, 'ゴール A'), 'ほか 1件を表示');
-  await waitFor(() => tiles(goalFrame(page.app, 'ゴール A')).length === 4, 'たたんだ分の表示');
+  await waitFor(() => rows(goalFrame(page.app, 'ゴール A')).length === 4, 'たたんだ分の表示');
   w.goal(repo, B, { objective: 'ゴール B', createdAt: day(9) }); // B のほうが新しくなり、A より前に並ぶ
-  await tick(page, () => titlesIn(goalFrames(page.app)[0]).includes('ゴール B'), 'ゴールの順番が入れ替わった描き直し');
-  assert.ok(goalFrame(page.app, 'ゴール A').contains(activeOf(page)), 'フォーカスがゴール A の枠に無い: ' + activeOf(page).localName);
+  await tick(page, () => shownGoals(page.app, ['ゴール A', 'ゴール B'])[0] === 'ゴール B', 'ゴールの順番が入れ替わった描き直し');
+  assert.ok(goalFrame(page.app, 'ゴール A').contains(activeOf(page)), 'フォーカスがゴール A に無い: ' + activeOf(page).localName);
   assert.equal(goalFrame(page.app, 'ゴール B').contains(activeOf(page)), false);
 });
 
@@ -1599,77 +1732,83 @@ test('「すべて表示（ほか N件）」をフォーカスして押すと、
   const w = createWorld(t);
   const runs = looseRuns(w, w.repo('alpha'));
   await w.start();
-  const page = await openList(w);
-  focusAndPress(page, page.app, 'すべて表示（ほか 5件）');
-  await waitFor(() => tiles(page.app).length === 25, 'たたんだ分の表示');
+  const page = await openListAt(w, LOOSE);
+  focusAndPress(page, page.app, 'すべて表示（ほか 25件）');
+  await waitFor(() => rows(page.app).length === 25, 'たたんだ分の表示');
   assert.ok(page.app.contains(activeOf(page)), 'フォーカスが一覧の中に無い: ' + activeOf(page).localName);
-  // 最初から出ていたタイルも、開いて出たタイルも、フォーカスのある要素の中にある
-  assert.ok(activeOf(page).contains(tileOfRun(page.app, runs[24])) && activeOf(page).contains(tileOfRun(page.app, runs[0])));
+  // 開いて出た行は、フォーカスのある要素の中にある
+  assert.ok(activeOf(page).contains(rowOfRun(page.app, runs[24])) && activeOf(page).contains(rowOfRun(page.app, runs[0])));
 });
 
-test('?demo=1（タイルがリンクにならない）でも、たたみの行を押した後のフォーカスは開いた枠に移る', async (t) => {
+test('?demo=1（行がリンクにならない）でも、たたみの行を押した後のフォーカスは開いたまとまりに移る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   foldedGoal(w, repo, uuid('1'), 'g', { objective: '目的' });
   looseRuns(w, repo);
   await w.start();
   const page = await openList(w, '?demo=1');
+  // ?demo=1 では名前が置き換わるので、タブは並びで選ぶ（全体・マネージャー・バラ）
+  const openNth = async (i) => { tabs(page)[i].click(); await waitFor(() => tabs(page)[i].getAttribute('aria-selected') === 'true', (i + 1) + '番目のタブの表示'); };
+  await openNth(1);
   focusAndPress(page, page.app, 'ほか 1件を表示');
-  await waitFor(() => tiles(goalFrames(page.app)[0]).length === 4, 'たたんだ分の表示');
-  assert.ok(goalFrames(page.app)[0].contains(activeOf(page)), 'フォーカスがゴールの枠に無い: ' + activeOf(page).localName);
-  focusAndPress(page, page.app, 'すべて表示（ほか 5件）');
-  await waitFor(() => tiles(page.app).length === 29, 'たたんだ分の表示');
-  assert.ok(page.app.contains(activeOf(page)), 'フォーカスが一覧の中に無い: ' + activeOf(page).localName);
-  assert.equal(goalFrames(page.app)[0].contains(activeOf(page)), false);
+  await waitFor(() => rows(goalFrames(page.app)[0]).length === 4, 'たたんだ分の表示');
+  assert.ok(goalFrames(page.app)[0].contains(activeOf(page)), 'フォーカスがゴールに無い: ' + activeOf(page).localName);
+  await openNth(2);
+  focusAndPress(page, page.app, 'すべて表示（ほか 25件）');
+  await waitFor(() => rows(page.app).length === 25, 'たたんだ分の表示');
+  assert.ok(page.app.contains(activeOf(page)) && activeOf(page).contains(rows(page.app)[0]), 'フォーカスがバラの並びに無い: ' + activeOf(page).localName);
 });
 
 test('絞り込みをフォーカスして押した後は、フォーカスは同じ絞り込みのボタンに残る', async (t) => {
   const { w } = await standardWorld(t);
-  const page = await openList(w);
+  const page = await openListAt(w, LOOSE);
   filterButton(page, '失敗').focus();
   filterButton(page, '失敗').click();
-  await waitFor(() => tiles(page.app).length === FAILED_LABELS.length, '「失敗」の絞り込み');
+  await waitFor(() => rows(page.app).length === 2, '「失敗」の絞り込み');
   assert.equal(activeOf(page), filterButton(page, '失敗'));
 });
 
-test('「終了したゴール N件」をフォーカスして押すと、フォーカスは開いた終了したゴールの枠に移り、描き直されても残る。「閉じる」を押すと、開くボタンに戻る', async (t) => {
+test('「完了したゴール N件」をフォーカスして押すと、フォーカスは開いた終わったゴールに移り、描き直されても残る。「閉じる」を押すと、開くボタンに戻る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('m1');
   foldedGoal(w, repo, uuid('1'), 'o', { objective: '開いているゴール' });
   w.goal(repo, uuid('2'), { objective: '終わったゴール', status: 'completed' });
   await w.start();
-  const page = await openList(w);
-  // 開いた後、移した先（終わったゴール）を見える位置まで動かす（並びの右に、枠の上端の高さで出て、画面の上に隠れることがあるため）
-  const scrolled = [];
-  Object.getPrototypeOf(page.app).scrollIntoView = function (opts) { scrolled.push([this, opts]); };
-  t.after(() => { delete Object.getPrototypeOf(page.app).scrollIntoView; });
-  focusAndPress(page, page.app, '終了したゴール 1件');
-  await waitFor(() => goalFrames(page.app).length === 2, '終了したゴールの表示');
+  const page = await openListAt(w, 'm1');
+  focusAndPress(page, page.app, '完了したゴール 1件');
+  await waitFor(() => goalFrames(page.app).length === 2, '終わったゴールの表示');
   assert.equal(activeOf(page), goalFrame(page.app, '終わったゴール'));
-  assert.deepEqual(scrolled.map(([el, opts]) => [el === goalFrame(page.app, '終わったゴール'), opts?.block]), [[true, 'nearest']]);
-  const added = w.run(repo, '20261211-000000-added', { startTime: day(11) });
-  await tick(page, () => tileOfRun(page.app, added), '応答が変わった後の描き直し');
+  w.run(repo, '20261211-000000-added', { startTime: day(11) });
+  await redrawn(page, '.goal', '応答が変わった後の描き直し');
   assert.ok(byText(page.app, 'ほか 1件を表示'), '「ほか 1件を表示」が出ていない（fixture の誤り）');
   assert.equal(activeOf(page), goalFrame(page.app, '終わったゴール'));
-  focusAndPress(page, mgrFrame(page.app, 'm1'), '閉じる');
+  // 「閉じる」は、開いた「完了したゴール」のもの（「ほか 1件を表示」は開いていない）
+  focusAndPress(page, page.app, '閉じる');
   assert.equal(goalFrames(page.app).length, 1);
-  assert.equal(activeOf(page), byText(page.app, '終了したゴール 1件'));
+  assert.equal(activeOf(page), byText(page.app, '完了したゴール 1件'));
 });
 
 // ---------- ?demo=1 ----------
 
-test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・PR の番号・マネージャーの枠の見出し・パスが、文字にも属性（title・リンク先）にも残らない', async (t) => {
+// タブは 全体・ワークスペース（secretrepo）・リポジトリごとのマネージャー（hiddenrepo）・バラ の 4つ。secrets は、?demo=1 で画面にも URL にも残してはいけない実名
+async function demoWorld(t) {
   const w = createWorld(t);
   const repoA = w.repo('secretrepo'), repoB = w.repo('hiddenrepo');
   w.workspace(WS_ID, { id: WS_ID, name: 'kakushi-workspace', repositoryDirectories: [repoA] });
   w.goal(repoA, uuid('1'), { objective: 'ヒミツの目的', pullRequest: { number: 98765, url: 'https://github.com/secretorg/secretrepo/pull/98765' } });
   w.pendingTask(repoA, { name: 'himitsu-waiting', summary: 'ヒミツの待機', goal_id: uuid('1') });
   w.startedTask(repoA, { name: 'himitsu-done', summary: 'ヒミツの完了', goal_id: uuid('1'), runs: [{ slug: '20261201-000000-himitsu-done' }] });
+  w.startedTask(repoA, { name: 'himitsu-running', summary: 'ヒミツの実行', goal_id: uuid('1'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261204-000000-himitsu-running', status: 'running', currentStep: 'implement', startTime: day(4) }] });
   w.goal(repoB, uuid('2'), { objective: 'ナイショの目的' });
-  w.startedTask(repoB, { name: 'naisho-loose', summary: 'ナイショのバラ', runs: [{ slug: '20261202-000000-naisho-loose' }] });
-  w.run(repoB, '20261203-000000-himitsu-direct');
+  w.startedTask(repoB, { name: 'naisho-loose', summary: 'ナイショのバラ', status: 'failed', runs: [{ slug: '20261202-000000-naisho-loose', status: 'failed' }] });
+  w.run(repoB, '20261203-000000-himitsu-direct', { status: 'failed' });
   await w.start();
-  const SECRETS = ['secretrepo', 'hiddenrepo', 'kakushi-workspace', 'ヒミツ', 'ナイショ', 'himitsu', 'naisho', '98765', 'secretorg', w.root];
+  return { w, repoB, secrets: ['secretrepo', 'hiddenrepo', 'kakushi-workspace', 'ヒミツ', 'ナイショ', 'himitsu', 'naisho', '98765', 'secretorg', w.root] };
+}
+const DEMO_REPO_TAB = 2;
+
+test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・PR の番号・タブの名前・「全体」の表の名前・パスが、どのタブを開いても、文字にも属性（aria-label・title・リンク先など）にも残らない', async (t) => {
+  const { w, secrets: SECRETS } = await demoWorld(t);
   // 文字と属性の値を 1つずつ取り出し、実名を含むものを集める（大文字・小文字は区別しない）
   const leaks = (page) => {
     const values = [];
@@ -1681,122 +1820,187 @@ test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・
     values.push('#app: ' + page.app.textContent);
     return values.filter((v) => SECRETS.some((s) => v.toLowerCase().includes(s.toLowerCase())));
   };
+  // タブを並びの順に全部開き、タブごとの [実名を含む値, 行の数, ゴールの数] を集める（?demo=1 では名前が置き換わるので、タブは並びで選ぶ）
+  const visit = async (page) => {
+    const out = [];
+    for (let i = 0; i < tabs(page).length; i++) {
+      tabs(page)[i].click();
+      await waitFor(() => tabs(page)[i].getAttribute('aria-selected') === 'true', (i + 1) + '番目のタブの表示');
+      out.push({ leaks: leaks(page), rows: rows(page.app).length, goals: goalFrames(page.app).length, sum: sumRows(page).length });
+    }
+    return out;
+  };
   // ?demo=1 なしでは実名が出ている（上の集め方で見つかること）
-  const real = await openList(w);
-  for (const s of SECRETS) assert.ok(leaks(real).some((v) => v.toLowerCase().includes(s.toLowerCase())), '?demo=1 なしの画面に「' + s + '」が出ていない（fixture か集め方の誤り）');
-  const demo = await openList(w, '?demo=1');
-  assert.deepEqual(leaks(demo), []);
-  // 置き換えるだけで、枠とタイルの数は変えない
-  assert.equal(tiles(demo.app).length, tiles(real.app).length);
-  assert.equal(goalFrames(demo.app).length, goalFrames(real.app).length);
-  assert.equal(shown(demo.app, '.mgr').length, shown(real.app, '.mgr').length);
+  const real = await visit(await openList(w));
+  assert.equal(real.length, 4, 'タブは 全体・ワークスペース・hiddenrepo・バラ の 4つ');
+  const realLeaks = real.flatMap((x) => x.leaks);
+  for (const s of SECRETS) assert.ok(realLeaks.some((v) => v.toLowerCase().includes(s.toLowerCase())), '?demo=1 なしの画面に「' + s + '」が出ていない（fixture か集め方の誤り）');
+  const demo = await visit(await openList(w, '?demo=1'));
+  assert.deepEqual(demo.flatMap((x) => x.leaks), []);
+  // 置き換えるだけで、タブ・行・ゴール・表の行の数は変えない
+  assert.deepEqual(demo.map(({ rows: r, goals, sum }) => [r, goals, sum]), real.map(({ rows: r, goals, sum }) => [r, goals, sum]));
 });
 
-// ---------- カラムの幅（レイアウトは計算しないので、枚数を決める関数を直接呼ぶ） ----------
+test('?demo=1 では、リポジトリごとのマネージャーのタブを、クリック・「全体」の表の行・上下の矢印キー・絞り込みのどれで開いても、URL にリポジトリの名前もパスも書かず、その URL で開き直すと同じタブを開く。ワークスペースとバラの URL は変えない', async (t) => {
+  const { w, repoB, secrets } = await demoWorld(t);
+  // ?demo=1 では名前が置き換わるので、タブ・表の行は並びで選ぶ
+  const isNthSelected = (page, i) => tabs(page)[i].getAttribute('aria-selected') === 'true';
+  const openNth = async (page, i) => { tabs(page)[i].click(); await waitFor(() => isNthSelected(page, i), (i + 1) + '番目のタブの表示'); };
+  const arrow = (page, k) => activeOf(page).dispatchEvent(new FakeEvent('keydown', { key: k }));
+  // リポジトリごとのマネージャーのタブを 4つの操作で開き、そのたびに書いた URL と、開いたタブの行・ゴールの数を集める
+  const operate = async (page) => {
+    const written = {};
+    await openNth(page, DEMO_REPO_TAB);
+    written.click = page.urls.at(-1);
+    await openNth(page, 0);
+    shown(page.app, '.sum button')[DEMO_REPO_TAB - 1].click();
+    await waitFor(() => isNthSelected(page, DEMO_REPO_TAB), '表の行から開いたタブの表示');
+    written.sumRow = page.urls.at(-1);
+    await openNth(page, DEMO_REPO_TAB - 1);
+    tabs(page)[DEMO_REPO_TAB - 1].focus();
+    arrow(page, 'ArrowDown');
+    await waitFor(() => isNthSelected(page, DEMO_REPO_TAB), '矢印キーで開いたタブの表示');
+    written.arrow = page.urls.at(-1);
+    const counts = { rows: rows(page.app).length, goals: goalFrames(page.app).length };
+    filterButton(page, '失敗').click();
+    await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
+    written.filter = page.urls.at(-1);
+    return { written, counts, filteredCounts: { rows: rows(page.app).length, goals: goalFrames(page.app).length } };
+  };
+  // URL のそのままの値と、% の符号化を戻した値のうち、実名を含むもの（大文字・小文字は区別しない）
+  const leaks = (urls) => urls.flatMap((u) => [u, decodeURIComponent(u)]).filter((u) => secrets.some((s) => u.toLowerCase().includes(s.toLowerCase())));
 
-// perMgr はマネージャーごとのゴールの枠の数（1枠にタイル 4枚）、loose はバラのタイルの数、doneBy はマネージャーごとの「終了したゴール」にたたんだ数
-const layoutView = (perMgr, loose, hidden = 0, doneBy = []) => {
-  const goals = (n) => Array.from({ length: n }, () => ({ g: {}, tiles: Array(4).fill({}), hidden: 0 }));
-  return { mgrs: perMgr.map((n, i) => ({ m: {}, goals: goals(n), done: goals(doneBy[i] ?? 0), isDoneOpen: false })), loose: { tiles: Array(loose).fill({}), hidden } };
-};
-// mgrsW はマネージャーが 2つ以上のときの n 枚分の枠の幅、aloneW は 1つだけのときの幅
-const mgrsW = (n) => n * (222 + 22) + (n - 1) * 12, aloneW = (n) => n * 222 + (n - 1) * 12 + 22, tilesW = (n) => n * 200 + (n - 1) * 12;
-const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値は、deepEqual の prototype の比較で別物になるため
+  // ?demo=1 なしでは、URL にリポジトリの絶対パスが入る（上の集め方で見つかること）
+  const realPage = await openList(w);
+  const real = await operate(realPage);
+  assert.equal(urlState(real.written.click).tab, 'repo:' + repoB);
+  for (const [how, u] of Object.entries(real.written)) assert.ok(leaks([u]).length, how + ': ?demo=1 なしの URL に実名が見つからない（fixture か集め方の誤り）: ' + u);
 
-test('横に 5枚入る幅では、左右の高さがなるべくそろうように分ける。片方が 0件ならもう片方が幅いっぱいになる', async (t) => {
-  const { w } = await standardWorld(t);
-  const { splitColumns, listLayout } = (await openList(w)).ctx;
-  const split = (...a) => plain(splitColumns(layoutView(...a), (left) => 5 - left));
-  assert.deepEqual(split([2], 8), { left: 2, right: 3 });
-  assert.deepEqual(split([4, 1], 8), { left: 4, right: 1 });
-  assert.deepEqual(split([1], 30), { left: 1, right: 4 });
-  // 5枚の幅（マネージャーが 2つ以上）: 余白 64 + (ゴールの枠 222 + マネージャーの枠の線と余白 22)×5 + 隙間 12×4
-  assert.deepEqual(plain(listLayout(64 + mgrsW(5), layoutView([5, 1], 0))), { isTwo: false, left: 5, right: 0 });
-  assert.deepEqual(plain(listLayout(64 + mgrsW(5) - 1, layoutView([5, 1], 0))), { isTwo: false, left: 4, right: 0 });
-  // マネージャーが 1つだけなら: 余白 64 + ゴールの枠 222×5 + 隙間 12×4 + 枠の線と余白 22
-  assert.deepEqual(plain(listLayout(64 + aloneW(5), layoutView([5], 0))), { isTwo: false, left: 5, right: 0 });
-  assert.deepEqual(plain(listLayout(64 + aloneW(5) - 1, layoutView([5], 0))), { isTwo: false, left: 4, right: 0 });
-  assert.deepEqual(plain(listLayout(64 + 1000 + 48, layoutView([], 8))), { isTwo: false, left: 0, right: 5 });
-});
-
-test('枠は、上の空いている所へ詰めて並べる。左右の位置を渡すと、高さが変わっても左右は動かず、重ならない', async (t) => {
-  const { w } = await standardWorld(t);
-  const { packBoxes } = (await openList(w)).ctx;
-  const box = (w, h) => ({ w, h });
-  // 幅 324 に 100 の枠が横に 3枚（隙間 12）。4枚目は次の行ではなく、一番低い 2枚目の下に入る
-  const four = [box(100, 300), box(100, 50), box(100, 200), box(100, 80)];
-  const packed = plain(packBoxes(four, 324));
-  assert.deepEqual(packed, { xs: [0, 112, 224, 112], ys: [0, 0, 0, 62], height: 300 });
-  // 幅の違う枠: 2枚分の枠は、下にある枠のうち低いほうではなく、高いほうの下に入る
-  assert.deepEqual(plain(packBoxes([box(100, 50), box(100, 90), box(212, 40)], 212)), { xs: [0, 112, 0], ys: [0, 0, 102], height: 142 });
-  // 2枚目を開いて高くなっても、4枚目は 2枚目の下のまま
-  four[1] = box(100, 400);
-  assert.deepEqual(plain(packBoxes(four, 324, packed.xs)), { xs: packed.xs, ys: [0, 0, 0, 412], height: 492 });
-  assert.deepEqual(plain(packBoxes([], 324)), { xs: [], ys: [], height: 0 });
-  // 幅より広い枠は左端に置く
-  assert.deepEqual(plain(packBoxes([box(400, 10), box(400, 10)], 324)).xs, [0, 0]);
-});
-
-test('たたんだタイルの数は、カラムの幅に影響しない', async (t) => {
-  const { w } = await standardWorld(t);
-  const { splitColumns } = (await openList(w)).ctx;
-  assert.deepEqual(plain(splitColumns(layoutView([3], 20, 500), (left) => 6 - left)), plain(splitColumns(layoutView([3], 20, 1), (left) => 6 - left)));
-});
-
-test('左の枚数の上限は、マネージャーの枠の数と、ゴールの枠の数（「終了したゴール」にたたんだものも数える）の大きいほう。ゴールが全部終わったマネージャーも、横に並べられる', async (t) => {
-  const { w } = await standardWorld(t);
-  const { maxLeft, listLayout } = (await openList(w)).ctx;
-  assert.equal(maxLeft(layoutView([0, 0, 0], 8)), 3);
-  assert.equal(maxLeft(layoutView([1, 0, 0], 8, 0, [0, 3, 1])), 5);
-  assert.equal(maxLeft(layoutView([4], 8)), 4);
-  // 進行中のゴールが 1つ（タイル 4枚）と、ゴールが全部終わったマネージャーが 2つ。広い幅では、マネージャーの枠を横に並べて左を広げる
-  assert.ok(listLayout(1728, layoutView([1, 0, 0], 20, 0, [3, 3, 1])).left >= 2);
-});
-
-test('左を広げてもマネージャーの欄が低くならない分け方は選ばない（枠が横に並びきっていて、広げた分が空くだけのため）', async (t) => {
-  const { w } = await standardWorld(t);
-  const { splitColumns, mgrsHeight } = (await openList(w)).ctx;
-  // マネージャーの枠が 2つ（どちらもゴール 1枚）。左は 2枚より広げても低くならないので、右が低くても 2枚で止める
-  const view = layoutView([1, 1], 2, 0, [5, 5]);
-  assert.equal(mgrsHeight(view.mgrs, 3), mgrsHeight(view.mgrs, 2));
-  assert.deepEqual(plain(splitColumns(view, (left) => 10 - left)), { left: 2, right: 8 });
-});
-
-test('どの幅でも左右の枚数は画面に収まり、横に 2枚しか入らない幅とスマホの幅では 1カラムになる', async (t) => {
-  const { w } = await standardWorld(t);
-  const { listLayout } = (await openList(w)).ctx;
-  for (let width = 320; width <= 2600; width += 20) for (const [perMgr, loose] of [[[2], 8], [[4, 1], 8], [[1, 1, 1], 30], [[1], 1]]) {
-    const { isTwo, left, right } = listLayout(width, layoutView(perMgr, loose));
-    const mw = perMgr.length === 1 ? aloneW : mgrsW;
-    const used = isTwo ? mw(left) + 49 + tilesW(right) : Math.max(mw(left), tilesW(right));
-    assert.ok(used + 48 <= width, `幅 ${width} に ${used + 48} がはみ出す（左 ${left}・右 ${right}）`);
-    if (isTwo) assert.ok(left >= 1 && right >= 1 && left + right >= 3 && left <= Math.max(perMgr.length, perMgr.reduce((a, b) => a + b)), JSON.stringify({ width, left, right }));
+  const page = await openList(w, '?demo=1');
+  const demo = await operate(page);
+  assert.deepEqual(leaks(page.urls), []);
+  for (const [how, u] of Object.entries(demo.written)) {
+    assert.ok(new URLSearchParams(u.slice(u.indexOf('?'))).get('demo') === '1', how + ': ?demo=1 が残っていない: ' + u);
+    assert.ok(urlState(u).tab.startsWith('repo:'), how + ': ' + u);
   }
-  assert.deepEqual(plain(listLayout(375, layoutView([2], 8))), { isTwo: false, left: 1, right: 1 });
-  assert.equal(listLayout(700, layoutView([2], 8)).isTwo, false);
-  assert.equal(listLayout(1000, layoutView([2], 8)).isTwo, true);
+  // 開いたタブは、?demo=1 なしと同じ数の行とゴールを出す
+  assert.deepEqual(demo.counts, real.counts);
+  // 書いた URL で開き直すと、同じタブ（と絞り込み）を開き、同じ数の行とゴールを出す
+  for (const how of ['click', 'sumRow', 'arrow']) {
+    const reopened = await openList(w, demo.written[how].slice(1));
+    assert.ok(isNthSelected(reopened, DEMO_REPO_TAB), how + ': 同じタブが開いていない');
+    assert.deepEqual({ rows: rows(reopened.app).length, goals: goalFrames(reopened.app).length }, demo.counts, how);
+  }
+  const reopenedFiltered = await openList(w, demo.written.filter.slice(1));
+  assert.ok(isNthSelected(reopenedFiltered, DEMO_REPO_TAB), 'filter: 同じタブが開いていない');
+  assert.deepEqual(pressedFilters(reopenedFiltered), ['失敗']);
+  assert.deepEqual({ rows: rows(reopenedFiltered.app).length, goals: goalFrames(reopenedFiltered.app).length }, demo.filteredCounts, 'filter');
+  // ワークスペースは id、バラは loose のまま書く（仮のキーと重ならない）
+  await openNth(page, 1);
+  assert.equal(urlState(page.urls.at(-1)).tab, 'workspace:' + WS_ID);
+  await openNth(page, 3);
+  assert.equal(urlState(page.urls.at(-1)).tab, 'loose');
+  for (const [i, u] of [[1, '?tab=' + encodeURIComponent('workspace:' + WS_ID) + '&demo=1'], [3, '?tab=loose&demo=1']]) {
+    assert.ok(isNthSelected(await openList(w, u), i), u);
+  }
 });
 
-test('画面を狭くすると、取得を待たずに 1カラムに描き直す', async (t) => {
-  const { w } = await standardWorld(t);
+test('?demo=1 で書いた URL は、開き直すまでにマネージャーの並びが変わっても同じリポジトリのマネージャーを開き、そのマネージャーが無くなっていれば（ほかのマネージャーではなく）「全体」を開く', async (t) => {
+  const w = createWorld(t);
+  const hidden = w.repo('hiddenrepo'), other = w.repo('otherrepo');
+  // どちらもリポジトリごとのマネージャー。hiddenrepo のゴールのほうが新しいので、初めは hiddenrepo → otherrepo の順に並ぶ。行とゴールの数は 2つのタブで違う
+  w.goal(hidden, uuid('1'), { objective: 'ナイショの目的 1', createdAt: day(9) });
+  w.goal(hidden, uuid('2'), { objective: 'ナイショの目的 2', createdAt: day(8) });
+  for (const [n, goal_id] of [[1, uuid('1')], [2, uuid('1')], [3, uuid('2')]]) w.pendingTask(hidden, { name: 'naisho-' + n, summary: 'ナイショの待機 ' + n, goal_id });
+  w.goal(other, uuid('3'), { objective: 'ほかの目的', createdAt: day(1) });
+  w.pendingTask(other, { name: 'other-waiting', summary: 'ほかの待機', goal_id: uuid('3') });
+  await w.start();
+  const NAMES = [ALL, 'hiddenrepo', 'otherrepo'];
+  const countsOf = (page) => ({ rows: rows(page.app).length, goals: goalFrames(page.app).length });
+  const selectedIndexes = (page) => tabs(page).flatMap((x, i) => x.getAttribute('aria-selected') === 'true' ? [i] : []);
+  // ?demo=1 は名前を置き換えるだけで並びは変えないので、hiddenrepo のタブの位置と行・ゴールの数は、?demo=1 なしの一覧から取る
+  const realHidden = async () => { const page = await openListAt(w, 'hiddenrepo'); return { names: tabNames(page, NAMES), index: tabs(page).indexOf(tabNamed(page, 'hiddenrepo')), counts: countsOf(page) }; };
+
+  const before = await realHidden();
+  assert.deepEqual(before.names, NAMES);
+  const page = await openList(w, '?demo=1');
+  tabs(page)[before.index].click();
+  await waitFor(() => selectedIndexes(page).join() === String(before.index), 'hiddenrepo のタブの表示');
+  const written = page.urls.at(-1);
+  assert.deepEqual([written, decodeURIComponent(written)].filter((u) => ['hiddenrepo', w.root].some((s) => u.includes(s))), []);
+
+  // otherrepo のゴールのタスクを実行中にすると、otherrepo が先に並ぶ
+  w.startedTask(other, { name: 'other-running', summary: 'ほかの実行', goal_id: uuid('3'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-other-running', status: 'running', currentStep: 'implement', startTime: day(10) }] });
+  const after = await realHidden();
+  assert.deepEqual(after.names, [ALL, 'otherrepo', 'hiddenrepo'], '並びが変わっていない（fixture の誤り）');
+  const reordered = await openList(w, written.slice(1));
+  assert.deepEqual(selectedIndexes(reordered), [after.index]);
+  assert.deepEqual(countsOf(reordered), after.counts);
+  // 開いたままのページも、2秒ごとの取り直しで並びが変わった後、同じ hiddenrepo のタブを選んだまま描き直す
+  await tick(page, () => selectedIndexes(page).join() === String(after.index), '開いたままのページの、並びが変わった後の描き直し');
+  assert.deepEqual(countsOf(page), after.counts);
+  assert.equal(page.urls.at(-1), written, '開いたままのページの URL が変わった');
+
+  // hiddenrepo をワークスペースに入れると、リポジトリごとのマネージャーは otherrepo だけになる
+  w.workspace(WS_ID, { id: WS_ID, name: 'kakushi-workspace', repositoryDirectories: [hidden] });
+  const gone = await openList(w, written.slice(1));
+  assert.equal(tabs(gone).length, 3, 'タブは 全体・otherrepo・ワークスペース の 3つ');
+  assert.deepEqual(selectedIndexes(gone), [0]);
+  assert.equal(urlState(gone.urls.at(-1)).tab, null);
+  assert.equal(new URLSearchParams(gone.urls.at(-1).slice(gone.urls.at(-1).indexOf('?'))).get('demo'), '1');
+});
+
+// ---------- 空のとき ----------
+
+test('マネージャーが無いときは、タブは「全体」と「バラ」だけで、表はバラの 1行になる', async (t) => {
+  const w = createWorld(t);
+  w.pendingTask(w.repo('alpha'), { name: 'l-waiting', summary: 'バラの待機' });
+  await w.start();
+  const NAMES = [ALL, 'alpha', LOOSE];
   const page = await openList(w);
-  assert.equal(page.app.querySelectorAll('.list.two').length, 1);
-  page.ctx.innerWidth = 375;
-  page.resize();
-  assert.equal(page.app.querySelectorAll('.list.two').length, 0);
-  assert.equal(page.app.querySelectorAll('.list').length, 1);
+  assert.deepEqual(tabNames(page, NAMES), [ALL, LOOSE]);
+  assert.deepEqual(sumRows(page), [[LOOSE, { '実行中': 0, '失敗': 0, '待機中': 1, '完了': 0 }]]);
+  await openTab(page, LOOSE);
+  assert.deepEqual(shownLabels(page.app, ['バラの待機']), ['バラの待機']);
+});
+
+test('バラのタスクが 1件も無いときは、「バラ」のタブも表の「バラ」の行も出さない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('m1');
+  w.goal(repo, uuid('1'), { objective: 'm1 のゴール' });
+  w.pendingTask(repo, { name: 'g-waiting', summary: 'ゴールの待機', goal_id: uuid('1') });
+  await w.start();
+  const NAMES = [ALL, 'm1', LOOSE];
+  const page = await openList(w);
+  assert.deepEqual(tabNames(page, NAMES), [ALL, 'm1']);
+  assert.deepEqual(sumRows(page), [['m1', { '実行中': 0, '失敗': 0, '待機中': 1, '完了': 0 }]]);
+  // バラが無いときに ?tab=loose で開いても、「全体」を開く
+  const byUrl = await openList(w, '?tab=loose');
+  assert.deepEqual(selectedTabs(byUrl, NAMES), [ALL]);
+});
+
+test('タスクが 1件も無いときは、「全体」のタブだけを出し、「takt のタスクが見つかりません」と出す（行の無い表・「いま実行中」は出さない）', async (t) => {
+  const w = createWorld(t);
+  w.repo('alpha');
+  await w.start();
+  const page = await openList(w);
+  assert.deepEqual(tabNames(page, [ALL, LOOSE]), [ALL]);
+  assert.deepEqual(selectedTabs(page, [ALL, LOOSE]), [ALL]);
+  assert.ok(has(page.app, 'takt のタスクが見つかりません'), textOf(page.app));
+  assert.deepEqual(sumRows(page), []);
+  assert.equal(byText(page.app, 'いま実行中'), null);
 });
 
 // ---------- <run_dir> 固定 ----------
 
-test('<run_dir> で起動したときの / は、今と同じく、その run の詳細を開く', async (t) => {
+test('<run_dir> で起動したときの / は、今と同じく、その run の詳細を開く（/api/tasks は取らない）', async (t) => {
   const w = createWorld(t);
   const run = w.run(w.repo('alpha'), '20261201-000000-fixed');
   await w.start([run]);
   const page = await openPage(w);
   await waitFor(() => page.document.querySelector('#tl'), 'run の詳細の描画');
   assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), []);
-  assert.equal(isShown(page.document.getElementById('filters')), false);
+  assert.deepEqual(tabs(page), []);
 });
 
 // ---------- 取得の失敗 ----------
@@ -1807,7 +2011,8 @@ test('取得に失敗すると最後の画面を残してエラーを出し、�
   const realFetch = page.ctx.fetch, upd = page.document.getElementById('upd');
   page.ctx.fetch = async () => ({ ok: false, status: 500 });
   await tick(page, () => has(upd, 'サーバーから取得できません'), 'エラーの表示');
-  assert.equal(tiles(page.app).length, 10);
+  assert.deepEqual(tabNames(page, TABS), TABS);
+  assert.deepEqual(sumRows(page), STANDARD_SUM);
   page.ctx.fetch = realFetch;
   await tick(page, () => has(upd, '最終更新'), '復旧');
 });
