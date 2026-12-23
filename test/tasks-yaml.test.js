@@ -76,7 +76,7 @@ const EMPTY_TASK = `  - branch:
     run_slug: ${EMPTY_SLUG}
     worktree_path: ${WT_EMPTY}`;
 
-// summary が見出しのタスク。[tasks.yaml に書く summary, 画面に返す summary]。節の見出しだけなら空（画面はタスク名を出す）
+// summary が見出しのタスク。[tasks.yaml に書く summary, 画面に返す summary]。節の見出しだけなら、指示書（task_dir の order.md）の次の行をつなげる。指示書が無ければ空（画面はタスク名を出す）
 const HEADINGS = {
   'purpose-ja': ['"## 目的"', ''],
   'purpose-en': ['"## Purpose:"', ''],
@@ -86,10 +86,22 @@ const HEADINGS = {
   'content-en': ['"## Fix login bug"', 'Fix login bug'],
   'no-hash': ['目的', '目的'],
 };
+// 指示書を置くタスク。値は order.md の中身
+const ORDERS = {
+  'order': '## 目的\nIssue #12 に対応する。仕様は Issue を正とする。\n\n次の段落\n',
+  'order-crlf': '## 目的\r\n\r\n## 背景\r\n### 手数料を直す\r\n',
+  'order-only-heading': '## 目的\n',
+};
+Object.assign(HEADINGS, {
+  'order': ['"## 目的"', '目的 Issue #12 に対応する。仕様は Issue を正とする。'],
+  'order-crlf': ['"## 目的"', '目的 手数料を直す'],
+  'order-only-heading': ['"## 目的"', ''],
+});
 const headingTask = (key) => `  - name: task-${key}
     status: completed
     run_slug: ${slugOf(key)}
     summary: ${HEADINGS[key][0]}
+    task_dir: .takt/tasks/${key}
     worktree_path: ${wtOf(key)}`;
 
 function writeRun(runDir, slug) {
@@ -111,6 +123,10 @@ before(async () => {
   writeRun(TAKT_RUN, TAKT_SLUG);
   writeRun(MULTI_RUN, MULTI_SLUG);
   writeRun(EMPTY_RUN, EMPTY_SLUG);
+  for (const [key, text] of Object.entries(ORDERS)) {
+    fs.mkdirSync(path.join(REPO, '.takt', 'tasks', key), { recursive: true });
+    fs.writeFileSync(path.join(REPO, '.takt', 'tasks', key, 'order.md'), text);
+  }
   const yaml = ['tasks:', ...FIRST_KEYS.map(taskYaml), TAKT_TASK, MULTI_TASK, EMPTY_TASK, ...Object.keys(HEADINGS).map(headingTask)].join('\n') + '\n';
   fs.writeFileSync(path.join(REPO, '.takt', 'tasks.yaml'), yaml);
   server = await startDashboard({ cwd: REPO, home: HOME });
@@ -154,7 +170,7 @@ test('値が空のキーは、先頭キーでも 2 つ目以降のキーでも�
   assert.deepEqual({ branch: t?.branch, name: t?.name, summary: t?.summary, status: t?.status }, { branch: '', name: 'empty', summary: '', status: 'completed' });
 });
 
-test('summary が「## 目的」のような節の見出しだけなら空にし、run の一覧とタスクの一覧ではタスク名を出す。中身のある見出しはそのまま出す', async () => {
+test('summary が「## 目的」のような節の見出しだけなら、指示書の次の行をつなげて出す。指示書が無ければタスク名を出す。中身のある見出しはそのまま出す', async () => {
   const { loose } = await (await fetch(server.base + '/api/tasks')).json();
   for (const [key, [, summary]] of Object.entries(HEADINGS)) {
     const body = await getState(runParam(runOf(key)));

@@ -119,8 +119,8 @@ test('REC-ROOT-FIXED-UI: <run_dir> に Web UI の run を渡すと、一覧経�
   assert.deepEqual(record(body), record(viaList));
 });
 
-test('REC-UI-LABEL: Web UI の run のラベルは指示書の先頭行から取り、「## 目的」のような節の見出しは飛ばす', async () => {
+test('REC-UI-LABEL: Web UI の run のラベルは指示書の先頭行から取り、「## 目的」のような節の見出しなら次の行をつなげる', async () => {
   const { runs } = await getState(plain);
   const labelOf = (runDir) => runs.find((r) => r.runDir === runDir)?.label;
-  assert.deepEqual([UI_RUN, UI_HEADING_RUN, UI_ONLY_HEADING_RUN].map(labelOf), ['UI: UI のタスク', 'UI: 手数料を直す', 'UI']);
+  assert.deepEqual([UI_RUN, UI_HEADING_RUN, UI_ONLY_HEADING_RUN].map(labelOf), ['UI: UI のタスク', 'UI: 目的 手数料を直す', 'UI']);
 });

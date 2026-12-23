@@ -84,14 +84,23 @@ function listDirs(p) {
   // stat は項目ごとに失敗を飛ばす。takt list で消した worktree へのリンクや、走査中に消えた項目が 1 つあるだけで、同じディレクトリの run が全部消えないように
   return names.map((d) => path.join(p, d)).filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } });
 }
-// 指示書の節の見出しによく使われる語。タスクの内容を表さないので、タイトルには使わない
+// 指示書の節の見出しによく使われる語。これだけではタスクの内容が分からないので、タイトルでは次の行もつなげる
 const SECTION_HEADINGS = new Set(['目的', '概要', '背景', '背景と目的', '目的と背景', '要約', '内容', 'やること', 'タスク', 'ゴール', '依頼', '依頼内容',
   'purpose', 'overview', 'background', 'goal', 'goals', 'objective', 'objectives', 'summary', 'description', 'context', 'introduction', 'task']);
 // 「## 目的」のような節の見出しだけの行か。takt は指示書の 1行目をそのまま summary に保存するので、1行目が節の見出しだと、どのタスクも同じタイトルになる。
-// 「# #35 を作る」「## Goal の一覧を直す」のように中身のある見出しを消さないよう、語が完全に一致するときだけ true にする
+// 「# #35 を作る」「## Goal の一覧を直す」のように、それだけで中身の分かる見出しには次の行をつなげないよう、語が完全に一致するときだけ true にする
 function isSectionHeading(line) {
   const m = line.trim().match(/^#+\s*(.*)$/);
   return !!m && SECTION_HEADINGS.has(m[1].replace(/\s*#*$/, '').replace(/\s*[:：]$/, '').toLowerCase());
+}
+// 指示書のタイトル: 先頭行。節の見出しだけの行なら、その後ろに、節の見出しでない最初の行を全文つなげる（「目的 手数料を直す」）。
+// つなげる行が無ければ null（見出しだけでは見分けられないので、呼び出し側でタスク名などを出す）
+function instructionTitle(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const plain = (l) => l.trim().replace(/^#+\s*/, '');
+  if (!lines.length || !isSectionHeading(lines[0])) return lines.length ? plain(lines[0]) : null;
+  const next = lines.find((l) => !isSectionHeading(l));
+  return next ? plain(lines[0]) + ' ' + plain(next) : null;
 }
 // Web UI（takt ui）から起動した run は <repo>/.takt/runs ではなく、takt の設定ディレクトリの state/projects/<id>/runs に書かれる
 const UI_PROJECTS_DIR = path.join(TAKT_DIR, 'state', 'projects');
@@ -104,10 +113,9 @@ function runRecord(dir, taskCache) {
   if (path.basename(runsDir) === 'runs' && path.dirname(projDir) === UI_PROJECTS_DIR) {
     // Web UI の run: root は state.json の canonicalDirectory（本体リポジトリ）にして、tasks.yaml の逆引きや repo 名の表示を CLI の run と揃える。
     // tasks.yaml にはエントリが無いので、一覧のラベルは meta.task の先頭行（見出し）から取る。
-    // 名前（name）も無いので、先頭が「## 目的」のような節の見出しなら、その次の行を使う。
     let root = projDir;
     try { root = JSON.parse(readFileSync(path.join(projDir, 'state.json'), 'utf8')).canonicalDirectory || projDir; } catch {}
-    const label = String(meta.task ?? '').split('\n').find((l) => l.trim() && !isSectionHeading(l))?.replace(/^#+\s*/, '') ?? null;
+    const label = instructionTitle(String(meta.task ?? ''));
     return { meta, root, runDir, label: label ? 'UI: ' + label : 'UI' };
   }
   const root = path.resolve(runDir, '..', '..', '..'); // <root>/.takt/runs/<run>
@@ -135,7 +143,7 @@ function cloneMetaPaths(repo) {
 // 一覧（findRuns）と逆引き（tasksYamlFor）の両方がここを通る。読めない tasks.yaml は飛ばす
 function worktreePathsOf(repo) {
   let tasks = [];
-  try { tasks = parseTasks(readFileSync(path.join(repo, '.takt', 'tasks.yaml'), 'utf8')); } catch {}
+  try { tasks = parseTasks(readFileSync(path.join(repo, '.takt', 'tasks.yaml'), 'utf8'), repo); } catch {}
   return [...cloneMetaPaths(repo), ...tasks.map((t) => t.worktree_path).filter(Boolean)];
 }
 function findRuns(taskCache) {
@@ -819,7 +827,8 @@ function tasksYamlFor(root) {
 }
 
 // tasks.yaml を軽くパースして一覧用の配列にする（yaml ライブラリ非依存。トップレベルの "  - " 区切り）
-function parseTasks(text) {
+// repo は tasks.yaml のあるリポジトリ。task_dir（リポジトリからの相対パス）の指示書を読むのに使う
+function parseTasks(text, repo) {
   if (!text) return [];
   const items = text.split(/\n(?=  - )/).filter((b) => /^  - /.test(b));
   // 各タスクの最初のキーは「  - 」の行に書かれる（takt 0.74.0 は yaml の stringify で書き、先頭はそのタスクにある最初のキー。
@@ -854,8 +863,14 @@ function parseTasks(text) {
     }
     return v;
   };
-  // 節の見出しだけの summary は空にして、画面でタスク名（name）を出させる
-  const summaryOf = (block) => { const line = field(block, 'summary').split('\n')[0]; return isSectionHeading(line) ? '' : line.replace(/^#+\s*/, ''); };
+  // summary には指示書の 1行目しか無いので、節の見出しだけのときは指示書（takt が task_dir に書く order.md）から次の行を取る。
+  // 指示書が読めない・次の行が無いときは空にして、画面でタスク名（name）を出させる
+  const summaryOf = (block) => {
+    const line = field(block, 'summary').split('\n')[0];
+    if (!isSectionHeading(line)) return line.replace(/^#+\s*/, '');
+    const dir = field(block, 'task_dir');
+    try { return (dir && instructionTitle(readFileSync(path.join(repo, dir, 'order.md'), 'utf8'))) || ''; } catch { return ''; }
+  };
   // status は tasks.yaml の値のまま返す（中断の読み替えは taskStatus でする）。owner_pid は taskStatus 用で、/api/state の currentTask には出さない
   return items.map((b) => ({
     raw: b, worktree_path: field(b, 'worktree_path'), branch: field(b, 'branch'), run_slug: field(b, 'run_slug'),
@@ -972,7 +987,7 @@ function currentRun(sel, runs, taskCache) {
 // run のタスク（worktree_path が run の root と一致するもの）。複数のタスクが同じ worktree を使うことがあるので、run_slug が run と一致するものを優先する。
 // 実行を始めた直後のタスクは run_slug がまだ無いので、一致が無く run が実行中なら、run_slug の無い実行中のタスクを選ぶ（先頭を選ぶと、終わったタスクの状態で中断と読んでしまう）
 function taskForRun(root, meta, cache) {
-  if (!cache.has(root)) cache.set(root, parseTasks(tasksYamlFor(root).text));
+  if (!cache.has(root)) { const { path: p, text } = tasksYamlFor(root); cache.set(root, parseTasks(text, p && path.dirname(path.dirname(p)))); }
   const tasks = cache.get(root).filter((t) => t.worktree_path && t.worktree_path === root);
   return tasks.find((t) => t.run_slug && t.run_slug === meta.runSlug)
     ?? (meta.status === 'running' ? tasks.find((t) => !t.run_slug && taskStatus(t) === 'running') : undefined)
@@ -1106,7 +1121,7 @@ function taskList() {
   }
   const runsIn = (dir) => runsByRoot.get(dir) ?? [];
   const repos = [...new Set(repoCandidates().map(realDir))].map((dir) => {
-    let tasks = []; try { tasks = parseTasks(readFileSync(path.join(dir, '.takt', 'tasks.yaml'), 'utf8')); } catch {}
+    let tasks = []; try { tasks = parseTasks(readFileSync(path.join(dir, '.takt', 'tasks.yaml'), 'utf8'), dir); } catch {}
     return { dir, name: path.basename(dir), goals: new Map(readGoals(dir).map((g) => [g.goalId, { ...g, tasks: [] }])),
       entries: tasks.map((t) => ({ t, worktree: t.worktree_path ? realDir(t.worktree_path) : null, run: null, oldRuns: [] })) };
   });
