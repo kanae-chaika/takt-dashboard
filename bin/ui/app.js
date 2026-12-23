@@ -593,7 +593,7 @@ function selectRun(v){
     (isListPage ? loadListRuns() : tick()).then(() => { try { document.getElementById('runsel').showPicker(); } catch {} });
     return;
   }
-  // 一覧のページで選んだら、その run の詳細のページへ移る（タイルのリンクと同じ URL）。
+  // 一覧のページで選んだら、その run の詳細のページへ移る（タスクの行のリンクと同じ URL）。
   // 移る前に選択を「run を選ぶ」に戻す（戻るボタンでこのページがそのまま戻ると、選んだ run が残り、同じ run を選び直しても change が起きないため）
   if (isListPage) {
     if (!listRunDirs[v]) return;
@@ -761,239 +761,233 @@ function restoreScroll(keep, winY){
 // / のページ。?run= があるときと <run_dir> 固定で起動したとき（data-fixed-run はサーバーが付ける）は run の詳細を開く。開いている間は変わらないので 1回だけ決める
 const isFixedRun = document.getElementById('app').hasAttribute('data-fixed-run');
 const isListPage = !selectedRun && !isFixedRun;
-// 2秒ごとの再描画で #app は作り直されるので、絞り込みと開いた状態はここに持つ。枠の並びは入れ替わるので、位置ではなくキー（goalKey・mgrKey）で覚える
-// listColumn は、見出しで選んだ欄（'mgr'・'loose'。'' は両方）
-let listData = null, listFilter = 'all', isLooseOpen = false, listColumn = '';
+// 2秒ごとの再描画で #app は作り直されるので、選んだタブ・絞り込み・開いた状態はここに持つ。ゴールの並びは入れ替わるので、位置ではなくキー（goalKey）で覚える
+// listTab は選んでいるタブ（'all' は全体、'loose' はバラ、マネージャーは mgrTab の値）。絞り込みはマネージャーとバラのタブで共通で、タブを切り替えても変えない
+let listData = null, listTab = 'all', listFilter = 'all', isLooseOpen = false;
 const openGoals = new Set(), openMgrs = new Set();
-// 描いた枠のキー。属性には添字だけを書く（キーはリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
-let listKeys = { goal: [], mgr: [] };
-const goalKey = (g) => g.repoDir + '\n' + g.goalId, mgrKey = (m) => m.kind + '\n' + m.key;
+// 描いたゴール・タブのキー。属性には添字だけを書く（キーはリポジトリの絶対パスを含み、?demo=1 のスクリーンショットの画面に残るため）
+let listKeys = { goal: [], tab: [] };
+const goalKey = (g) => g.repoDir + '\n' + g.goalId;
+// マネージャーのタブの値（URL の ?tab= にも書く）。種類を前に付けるので、loose という名前のリポジトリのマネージャーも、バラ（'loose'）と重ならない。
+// ?demo=1 では、リポジトリごとのマネージャーの key（リポジトリの絶対パス）を demoizeList が仮のキーに置き換えてから使う
+const mgrTab = (m) => m.kind + ':' + m.key;
+const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
-const TILE_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
+const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
+// 行の並び順と、「全体」の表の列の順（実行中 → 失敗 → 待機中 → 完了）
+const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
 // takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）に合わせる。中止したゴールは status（awaiting_merge など）が残るが、終わったゴールとして扱う
 const isGoalAborted = (g) => g.executionStatus === 'aborted';
 const isGoalFinished = (g) => g.status === 'completed' || isGoalAborted(g);
-const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20; // 終わったタスクを最初に出す数
+// たたまずに出す数。ゴールの中の完了したタスク・バラの終わったタスク（このうち失敗だけを出す）・絞り込んだときのタスク
+const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20, FILTER_MAX = 20;
 const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
-const ICON_MGR = iconSvg('<circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c0-3 2.4-4.7 5.5-4.7s5.5 1.7 5.5 4.7"/>');
-const ICON_MGRS = iconSvg('<circle cx="6" cy="5.2" r="2.5"/><path d="M1.2 13.5c0-2.7 2-4.2 4.8-4.2s4.8 1.5 4.8 4.2M10.5 2.9a2.5 2.5 0 0 1 0 4.6M12.2 9.7c1.7.6 2.6 1.9 2.6 3.8"/>');
-const ICON_LOOSE = iconSvg('<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>');
+const ICON_ALL = iconSvg('<rect x="2" y="2" width="5" height="7" rx="1"/><rect x="9" y="2" width="5" height="4" rx="1"/><rect x="2" y="11" width="5" height="3" rx="1"/><rect x="9" y="8" width="5" height="6" rx="1"/>');
+const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>');
+// 点は、長さの無い線を丸い端で描く（.ic は塗らずに線で描くため）
+const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
 const isDone = (x) => x.group === 'failed' || x.group === 'completed';
+const countOf = (tasks, group) => tasks.filter((x) => x.group === group).length;
 const minutes = (ms) => ms >= 0 ? Math.floor(ms / 60000) + '分' : '';
 
-// ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、タイルを run へのリンクにしない
+// 文字列だけから決まる 53ビットのハッシュ（16進数）。?demo=1 で、リポジトリの絶対パスの代わりに URL へ書く仮のキーに使う
+function hashHex(text){
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+// ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、行を run へのリンクにしない。
+// リポジトリごとのマネージャーの key は、タブの値として URL の ?tab= に書かれるので、絶対パスのハッシュにする（ワークスペースの key は takt が振る UUID で、名前もパスも含まないのでそのまま）。
+// 見た順の番号にしないのは、URL で開き直したときに同じリポジトリを指すため（サーバーはマネージャーを状態で並べ替え、ワークスペースに入ったリポジトリのマネージャーは無くなるので、番号は別のマネージャーを指しうる）
 function demoizeList(d){
   const repos = new Map(); let taskNo = 0, goalNo = 0;
   const repoName = (r) => { if (!repos.has(r)) repos.set(r, 'my-repo' + (repos.size ? '-' + (repos.size + 1) : '')); return repos.get(r); };
-  const demoTile = (x) => Object.assign(x, { repo: repoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
+  const demoTask = (x) => Object.assign(x, { repo: repoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
   d.managers.forEach((m, i) => {
+    if (m.kind === 'repo') m.key = hashHex(m.key);
     m.name = m.kind === 'repo' ? repoName(m.name) : 'サンプルのワークスペース ' + (i + 1);
     for (const g of m.goals) {
       const n = ++goalNo;
       Object.assign(g, { repo: repoName(g.repo), objective: 'サンプルの目的 ' + n, pullRequest: g.pullRequest ? { number: 123 + n, url: g.pullRequest.url ? DEMO_REPO_URL + '/pull/' + (123 + n) : null } : null });
-      g.tasks.forEach(demoTile);
+      g.tasks.forEach(demoTask);
     }
   });
-  d.loose.forEach(demoTile);
+  d.loose.forEach(demoTask);
   return d;
 }
 
-// たたんだ後に出すタイルと、たたんだ数（isClosable は、開いていて、閉じるとたたまれるタイルがあるか）。終わったものは、終わった時刻（同じなら開始）が新しい limit 件（並びはサーバーの順のまま）。古い run は必ずたたむ
-function foldTiles(tiles, limit, isOpen){
-  const newest = new Set(tiles.filter((x) => !x.isOldRun && isDone(x)).sort((a, b) => (startMs(b.endTime) || 0) - (startMs(a.endTime) || 0) || (startMs(b.startTime) || 0) - (startMs(a.startTime) || 0)).slice(0, limit));
-  const out = tiles.filter((x) => !x.isOldRun && (!isDone(x) || newest.has(x)));
-  const hidden = tiles.length - out.length;
-  return isOpen ? { tiles, hidden: 0, isClosable: hidden > 0 } : { tiles: out, hidden, isClosable: false };
+// 新しさを比べる時刻。待機中は追加、実行中は開始、終わったものは終わった時刻（同じなら開始）。サーバーの並び（bin/takt-dashboard の byTileOrder）と同じ項目
+const taskTimes = (x) => x.group === 'pending' ? [startMs(x.createdAt) || 0, 0] : x.group === 'running' ? [startMs(x.startTime) || 0, 0] : [startMs(x.endTime) || 0, startMs(x.startTime) || 0];
+const byNewest = (a, b) => { const [a1, a2] = taskTimes(a), [b1, b2] = taskTimes(b); return b1 - a1 || b2 - a2; };
+// 実行中 → 失敗 → 待機中 → 完了、同じ状態の中は新しい順に並べた新しい配列（サーバーの並びは 待機中 → 実行中 → 終わったもの）
+function sortTasks(tasks){ return [...tasks].sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNewest(a, b)); }
+// たたんだ後に出す行（rows）と、たたんだ数（hidden）。isShown は、たたんだ状態でも出す行か。isClosable は、開いていて、閉じるとたたまれる行があるか。
+// やり直したタスクの前の run（isOldRun）は必ずたたむ
+function foldRows(sorted, isShown, isOpen){
+  const rows = sorted.filter((x) => !x.isOldRun && isShown(x)), hidden = sorted.length - rows.length;
+  return isOpen ? { rows: sorted, hidden: 0, isClosable: hidden > 0 } : { rows, hidden, isClosable: false };
 }
-// 絞り込みとたたみを済ませた、画面に出すもの。絞り込み中は、該当するタイルが無い枠を出さない。
-// isFolded なら、開いたたたみも閉じたものとして作る（カラムの幅は、開いても変わらないよう、たたんだ状態から決める）
-function listView(d, isFolded = false){
-  const pick = (tiles) => listFilter === 'all' ? tiles : tiles.filter((x) => x.group === listFilter);
-  const mgrs = [];
-  for (const m of d.managers) {
-    const goals = m.goals.filter((g) => listFilter === 'all' || pick(g.tasks).length).map((g) => ({ g, ...foldTiles(pick(g.tasks), GOAL_DONE_MAX, !isFolded && openGoals.has(goalKey(g))) }));
-    if (!goals.length) continue;
-    // 終わったゴールでも、実行中のタスクが見えていれば「終了したゴール」にたたまない（動いているものを隠さない。絞り込みで隠れているときはたたむ）
-    // 中止したゴールにも実行中のタスクは残りうる（takt 0.79.0 の中止（dist/features/mcp/goalExecutionOperations.js → invalidatePendingGoalTasks）は待機中のタスクを failed にするが、実行中のタスクは止めない）
-    // やり直したタスクの古い run（isOldRun）は foldTiles が隠すので数えない（running のまま残っていても、見えるタイルが無いのに開いたままにしないため）
-    const isFoldedGoal = ({ g }) => isGoalFinished(g) && !pick(g.tasks).some((x) => x.group === 'running' && !x.isOldRun);
-    mgrs.push({ m, goals: goals.filter((x) => !isFoldedGoal(x)), done: goals.filter(isFoldedGoal), isDoneOpen: !isFolded && openMgrs.has(mgrKey(m)) });
-  }
-  const view = { mgrs, loose: foldTiles(pick(d.loose), LOOSE_DONE_MAX, !isFolded && isLooseOpen) };
-  // 見出しで片方の欄を選んでいるときは、もう片方を空にする（1カラムになる）。絞り込みで片方が 0件のときは、選んだ欄にかかわらず、ある方を出す（何も出ない画面にしないため）
-  view.hasBoth = mgrs.length > 0 && hasLoose(view);
-  if (view.hasBoth && listColumn === 'mgr') view.loose = { tiles: [], hidden: 0, isClosable: false };
-  if (view.hasBoth && listColumn === 'loose') view.mgrs = [];
-  return view;
+// tasks のうち isCounted のものを新しい順に数えて、limit 件に入るもの
+const newestOf = (tasks, isCounted, limit) => new Set(tasks.filter((x) => !x.isOldRun && isCounted(x)).sort(byNewest).slice(0, limit));
+// 絞り込んだときは、該当するタスクの新しい FILTER_MAX 件を出す（ゴールごと・バラごとに数える）
+function filteredRows(tasks, filter, isOpen){
+  const newest = newestOf(tasks, (x) => x.group === filter, FILTER_MAX);
+  return foldRows(sortTasks(tasks.filter((x) => x.group === filter)), (x) => newest.has(x), isOpen);
 }
-
-// カラムの幅。DOM を測ると描いてから動かすことになるので、app.css の寸法から見積もる（app.css の「タスクの一覧」の寸法を変えたら、ここも合わせる）
-const SZ = { tile: 200, goal: 222, gap: 12, mgrPad: 22, mgrBorder: 1, colPad: 48, divider: 1, scrollbar: 16, tileH: 106, tileGap: 8, goalHead: 126, goalMore: 34, mgrHead: 43, mgrPadH: 22, doneRow: 34 };
-const spanW = (n, w) => n * w + (n - 1) * SZ.gap;
-// マネージャーの枠 1つの中に、ゴールの枠を横に何枚並べるか。「終了したゴール」を開いたときは、終わったゴールも同じ並びに続けるので、その数も足す（上限はカラムに入る数）。
-// カラムの幅はたたんだ状態（isDoneOpen が偽）から決めるので、開いても変わらない
-const mgrCols = (v, cols) => Math.max(1, Math.min(cols, v.goals.length + (v.isDoneOpen ? v.done.length : 0)));
-// ゴールの枠 n 枚分のマネージャーの枠の幅。1枚分の枠を n 個並べたのと同じ幅にする（上下に並んだ枠の右端をそろえるため。1枚分より広げた分は、左右の余白に回す）。
-// マネージャーが 1つだけ（isAlone）なら、そろえる相手がいないので広げない（広げると、1枚増えるごとに余白の分だけ中に入るゴールの枠が減るため）
-const mgrWidth = (n, isAlone) => isAlone ? spanW(n, SZ.goal) + SZ.mgrPad : spanW(n, SZ.goal + SZ.mgrPad);
-// mgrWidth にするための左右の余白（枠の線の内側）
-const mgrPadX = (n, isAlone) => (mgrWidth(n, isAlone) - spanW(n, SZ.goal)) / 2 - SZ.mgrBorder;
-// 高さ hs のものを cols 枚ずつ横に並べて折り返したときの高さ（1行の高さは、その行で一番高いもの）
-function rowsHeight(hs, cols){
-  let h = 0;
-  for (let i = 0; i < hs.length; i += cols) h += Math.max(...hs.slice(i, i + cols)) + (i ? SZ.gap : 0);
-  return h;
+// ゴールの中の行。絞り込みが「すべて」のときは、完了を新しい GOAL_DONE_MAX 件だけ出し、実行中・失敗・待機中はたたまない
+function goalRows(tasks, filter, isOpen){
+  if (filter !== 'all') return filteredRows(tasks, filter, isOpen);
+  const newest = newestOf(tasks, (x) => x.group === 'completed', GOAL_DONE_MAX);
+  return foldRows(sortTasks(tasks), (x) => x.group !== 'completed' || newest.has(x), isOpen);
 }
-// 枠を、上の空いている所へ詰めて並べる。boxes は [{ w, h }]、W は並べる幅。xs を渡すと、左右の位置はそれに従い、上下だけを決める
-function packBoxes(boxes, W, xs){
-  const out = [];
-  const topAt = (x, w) => Math.max(0, ...out.filter((p) => x < p.x + p.w + SZ.gap && p.x < x + w + SZ.gap).map((p) => p.y + p.h + SZ.gap));
-  boxes.forEach(({ w, h }, i) => {
-    let x = 0;
-    if (xs) x = xs[i];
-    else for (const c of out.map((p) => p.x + p.w + SZ.gap).sort((a, b) => a - b)) if (c + w <= W && topAt(c, w) < topAt(x, w)) x = c;
-    out.push({ x, y: topAt(x, w), w, h });
-  });
-  return { xs: out.map((p) => p.x), ys: out.map((p) => p.y), height: Math.max(0, ...out.map((p) => p.y + p.h)) };
+// バラの行。絞り込みが「すべて」のときは、完了をすべてたたみ、失敗は、終わったタスク（失敗と完了）の新しい LOOSE_DONE_MAX 件に入るものだけ出す（対応の済んだ古い失敗を出し続けないため）
+function looseRows(tasks, filter, isOpen){
+  if (filter !== 'all') return filteredRows(tasks, filter, isOpen);
+  const newest = newestOf(tasks, isDone, LOOSE_DONE_MAX);
+  return foldRows(sortTasks(tasks), (x) => !isDone(x) || (x.group === 'failed' && newest.has(x)), isOpen);
 }
-const goalsHeight = (goals, n) => packBoxes(goals.map((x) => ({ w: SZ.goal, h: goalHeight(x) })), spanW(n, SZ.goal)).height;
-const goalHeight = (x) => SZ.goalHead + x.tiles.length * (SZ.tileH + SZ.tileGap) + (x.hidden ? SZ.goalMore : 0);
-function mgrHeight(v, cols){
-  const n = mgrCols(v, cols);
-  return SZ.mgrHead + SZ.mgrPadH + goalsHeight(v.goals, n) + (v.done.length ? SZ.doneRow : 0);
+// マネージャーのゴールを、出すもの（open）と、「完了したゴール N件」などにたたむもの（done）に分ける。絞り込み中は、該当するタスクが無いゴールを出さない
+function mgrGoals(m, filter){
+  const pick = (g) => filter === 'all' ? g.tasks : g.tasks.filter((x) => x.group === filter);
+  const goals = m.goals.filter((g) => filter === 'all' || pick(g).length);
+  // 終わったゴールでも、実行中のタスクが見えていればたたまない（動いているものを隠さない。絞り込みで隠れているときはたたむ）
+  // 中止したゴールにも実行中のタスクは残りうる（takt 0.79.0 の中止（dist/features/mcp/goalExecutionOperations.js → invalidatePendingGoalTasks）は待機中のタスクを failed にするが、実行中のタスクは止めない）
+  // やり直したタスクの前の run（isOldRun）は必ずたたむので数えない（running のまま残っていても、見える行が無いのに開いたままにしないため）
+  const isFolded = (g) => isGoalFinished(g) && !pick(g).some((x) => x.group === 'running' && !x.isOldRun);
+  return { open: goals.filter((g) => !isFolded(g)), done: goals.filter(isFolded) };
 }
-function mgrsHeight(mgrs, cols){
-  const isAlone = mgrs.length === 1;
-  return packBoxes(mgrs.map((v) => ({ w: mgrWidth(mgrCols(v, cols), isAlone), h: mgrHeight(v, cols) })), mgrWidth(cols, isAlone)).height;
+// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」の表の両方に使う。
+// failed は、絞り込みが「すべて」で、どのたたみも閉じているときに見える失敗だけ（たたんだ古い失敗で赤い数を出し続けないため。たたみを開いても、絞り込んでも変えない）。
+// ほかは、たたんだ分も数える。やり直したタスクの前の run は、ゴールの「完了した数 / タスクの数」と同じく、タスクの数に入れない
+function tabSummaries(d){
+  const summary = (tab, name, tasks, failed) => {
+    const current = tasks.filter((x) => !x.isOldRun);
+    return { tab, name, running: countOf(current, 'running'), failed, pending: countOf(current, 'pending'), completed: countOf(current, 'completed') };
+  };
+  const out = d.managers.map((m) => summary(mgrTab(m), m.name, m.goals.flatMap((g) => g.tasks), mgrGoals(m, 'all').open.reduce((n, g) => n + countOf(goalRows(g.tasks, 'all', false).rows, 'failed'), 0)));
+  if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
+  return out;
 }
-const looseHeight = (loose, cols) => rowsHeight(loose.tiles.map(() => SZ.tileH), cols) + (loose.hidden ? SZ.goalMore : 0);
-// 左（マネージャー）に割り当てる枚数の上限。マネージャーの枠の数と、ゴールの枠の数（終わったゴールも数える）の大きいほう
-// （終わっていないゴールだけで数えると、ゴールが全部終わったマネージャーが多いときに 1列に縦に積まれ、右ばかり広くなるため）
-function maxLeft(view){ return Math.max(view.mgrs.length, view.mgrs.reduce((n, v) => n + v.goals.length + v.done.length, 0)); }
-// 左（マネージャー）と右（バラ）に分ける枚数。rightOf(left) は、左に left 枚を割り当てたときに右に入る枚数。
-// 左右の高さの差が一番小さい分け方にする。ただし、左を広げてもマネージャーの欄が低くならない分け方は選ばない（枠が横に並びきっていて、広げた分が空くだけのため）
-function splitColumns(view, rightOf){
-  let best = null, prevHeight = Infinity;
-  for (let left = 1; left <= maxLeft(view); left++) {
-    const right = rightOf(left);
-    if (right < 1) break;
-    const height = mgrsHeight(view.mgrs, left);
-    if (height >= prevHeight) continue;
-    prevHeight = height;
-    const diff = Math.abs(height - looseHeight(view.loose, right));
-    if (!best || diff < best.diff) best = { left, right, diff };
-  }
-  return { left: best.left, right: best.right };
+// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も、やり直したタスクの前の run も含む）
+function filterCounts(d, tab){
+  const tasks = tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks);
+  return Object.fromEntries(FILTERS.map(([key]) => [key, key === 'all' ? tasks.length : countOf(tasks, key)]));
 }
-const hasLoose = (view) => view.loose.tiles.length + view.loose.hidden > 0;
-// 画面の幅から、左右の枚数を決める。isTwo は 2カラムかどうか（片方が 0件・横に 2枚しか入らないときは 1カラム）
-function listLayout(width, view){
-  const room = width - SZ.scrollbar - SZ.colPad;
-  const fit = (widthOf) => { let n = 1; while (n < 100 && widthOf(n + 1) <= room) n++; return n; };
-  const isAlone = view.mgrs.length === 1;
-  const mgrFit = fit((n) => mgrWidth(n, isAlone)), looseFit = fit((n) => spanW(n, SZ.tile));
-  if (!view.mgrs.length) return { isTwo: false, left: 0, right: looseFit };
-  if (!hasLoose(view)) return { isTwo: false, left: mgrFit, right: 0 };
-  const rightOf = (left) => { const rest = room - mgrWidth(left, isAlone) - SZ.colPad - SZ.divider; let n = 0; while (spanW(n + 1, SZ.tile) <= rest) n++; return n; };
-  return rightOf(1) < 2 ? { isTwo: false, left: mgrFit, right: looseFit } : { isTwo: true, ...splitColumns(view, rightOf) };
+// いまの応答にあるタブなら tab、無ければ（マネージャーが無い・バラが 0件）全体
+function resolveTab(d, tab){ return (tab === 'loose' ? d.loose.length > 0 : Boolean(mgrOf(d, tab))) ? tab : 'all'; }
+// 終わったゴールをたたむ行の文言。中止したゴールは、status が completed でも「中止」に数える（小見出しの印と同じ）
+function doneGoalsLabel(goals){
+  const hasAborted = goals.some(isGoalAborted), hasCompleted = goals.some((g) => !isGoalAborted(g));
+  return (hasAborted && hasCompleted ? '完了・中止した' : hasAborted ? '中止した' : '完了した') + 'ゴール ' + goals.length + '件';
 }
+// 一覧の URL。選んだタブと絞り込みを書く（読み込み直しても、run の詳細から戻っても、同じタブを開くため）。全体は絞り込みが無いので、タブも絞り込みも書かない
+function listUrl(tab, filter){
+  const params = new URLSearchParams();
+  if (tab !== 'all') { params.set('tab', tab); if (filter !== 'all') params.set('filter', filter); }
+  if (DEMO) params.set('demo', '1');
+  const query = params.toString();
+  return '/' + (query ? '?' + query : '');
+}
+function showListUrl(){ history.replaceState(null, '', listUrl(listTab, listFilter)); }
 
 const runHref = (runDir) => '/?run=' + encodeURIComponent(runDir);
 const elapsedText = (x) => minutes(Date.now() - startMs(x.startTime)) + '経過';
-function tileSub(x, isLoose){
-  const parts = isLoose ? [esc(x.repo)] : [];
+// 行の補足。hasRepo は、先頭にリポジトリ名を付けるか（全体とバラ。マネージャーのタブでは、タブかゴールの小見出しで分かるので付けない）
+function taskSub(x, hasRepo){
+  const parts = hasRepo ? [esc(x.repo)] : [];
   if (x.group === 'pending') parts.push(startAt(x.createdAt) ? startAt(x.createdAt) + ' に追加' : '');
   else if (x.group === 'running') parts.push(esc(x.step), startAt(x.startTime) ? '<span class="lelapsed" data-start="' + escA(x.startTime) + '">' + elapsedText(x) + '</span>' : '');
   else parts.push(startAt(x.startTime), minutes(startMs(x.updatedAt) - startMs(x.startTime)));
   return parts.filter(Boolean).join(' · ');
 }
-function tileHtml(x, isLoose){
+// タスクの 1行。タイトルは切らずに全文を出す。run がまだ無いタスクはリンクにしない
+function taskRowHtml(x, hasRepo){
   const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug);
-  const attrs = ' class="tile t-' + escA(x.group) + '" data-tip="' + escA(label) + '"';
-  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TILE_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + tileSub(x, isLoose) + '</span>';
-  return x.runDir ? '<a href="' + escA(runHref(x.runDir)) + '"' + attrs + '>' + body + '</a>' : '<div' + attrs + '>' + body + '</div>';
+  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TASK_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + taskSub(x, hasRepo) + '</span>';
+  return x.runDir ? '<a class="trow" href="' + escA(runHref(x.runDir)) + '">' + body + '</a>' : '<div class="trow">' + body + '</div>';
 }
-function goalHtml({ g, tiles, hidden, isClosable }){
-  const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId;
+const moreButton = (kind, attrs, text) => '<button type="button" class="more" data-open="' + kind + '"' + attrs + '>' + text + '</button>';
+// ゴールの小見出しと、その下の行。hasRepo は、小見出しにリポジトリ名を出すか（ワークスペースのマネージャーだけ。リポジトリごとのマネージャーはタブの名前と同じになるため）
+function goalHtml(g, hasRepo){
+  const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId, at = ' data-i="' + i + '"';
+  const { rows, hidden, isClosable } = goalRows(g.tasks, listFilter, openGoals.has(goalKey(g)));
   // 中止したゴールに残っている status の印（マージ待ちなど）は出さない。マージを待っているように見えるため
   const marks = isGoalAborted(g) ? [[GOAL_EXEC.aborted, 'aborted']] : [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]];
   const badges = marks.filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
-  const info = [esc(g.repo), g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
-  return '<div class="goal" tabindex="-1" data-frame="goal" data-i="' + i + '"><div class="gh"><div class="go" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
-    + (tiles.length ? '<div class="gt">' + tiles.map((x) => tileHtml(x, false)).join('') + '</div>' : '')
-    + (hidden ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">ほか ' + hidden + '件を表示</button>' : '') + (isClosable ? '<button type="button" class="more" data-open="goal" data-i="' + i + '">閉じる</button>' : '') + '</div>';
+  const info = [hasRepo ? esc(g.repo) : '', g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
+  return '<div class="goal" tabindex="-1" data-frame="goal"' + at + '><div class="gh"><div class="go" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+    + (rows.length ? '<div class="trows">' + rows.map((x) => taskRowHtml(x, false)).join('') + '</div>' : '')
+    + (hidden ? moreButton('goal', at, listFilter === 'all' ? 'ほか ' + hidden + '件を表示' : 'すべて表示（ほか ' + hidden + '件）') : '') + (isClosable ? moreButton('goal', at, '閉じる') : '') + '</div>';
 }
-function mgrHtml(v, cols, isAlone){
-  const { m } = v, i = listKeys.mgr.push(mgrKey(m)) - 1, n = mgrCols(v, cols);
-  const counts = Object.entries({ ...GOAL_STATUS, aborted: GOAL_EXEC.aborted }).filter(([st]) => m.goalCounts[st]).map(([st, text]) => text + ' ' + m.goalCounts[st]).join(' · ');
-  const grid = (goals) => goals.length ? '<div class="goals">' + goals.map(goalHtml).join('') + '</div>' : '';
-  // 「終了したゴール」を開いたら、終わったゴールを終わっていないゴールの後ろに続けて 1つの並びにする。
-  // ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
-  const isDoneShown = v.isDoneOpen && v.done.length > 0;
-  return '<div class="mgr" style="width:' + mgrWidth(n, isAlone) + 'px;padding-left:' + mgrPadX(n, isAlone) + 'px;padding-right:' + mgrPadX(n, isAlone) + 'px"><div class="mh">' + ICON_MGR + '<b>' + esc(m.name) + '</b> <span class="muted">' + counts + '</span></div>' + grid(isDoneShown ? [...v.goals, ...v.done] : v.goals)
-    + (isDoneShown ? '<button type="button" class="more" data-open="mgr" data-i="' + i + '">閉じる</button>'
-      : v.done.length ? '<button type="button" class="more mdone" data-open="mgr" data-i="' + i + '" aria-expanded="false">終了したゴール ' + v.done.length + '件</button>' : '') + '</div>';
+// 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる
+function tabHtml(tab, icon, name, counts){
+  const i = listKeys.tab.push(tab) - 1, shown = counts.filter(([, , n]) => n);
+  const spoken = shown.length ? ' aria-label="' + escA(name + ' ' + shown.map(([, text, n]) => text + ' ' + n + '件').join(' ')) + '"' : '';
+  return '<button type="button" class="tab" role="tab" id="ltab-' + i + '" aria-controls="lpanel" aria-selected="' + (tab === listTab) + '" data-tab="' + i + '"' + spoken + '>' + icon + '<span class="tn">' + esc(name) + '</span>'
+    + shown.map(([cls, , n]) => '<span class="tc n-' + cls + '">' + n + '</span>').join('') + '</button>';
 }
-// 節の見出し。両方の欄があるときは、押すとその欄だけを出すボタンにする（もう一度押すと両方に戻る）。
-// 片方だけを出しているときは、隠した欄の見出しもタブのように並べ、押すとそちらに切り替える（両方に戻さずに行き来できるように）。
-// 末尾には両方に戻すボタンも置く（出している欄の見出しを押すと戻ることに気づかなくても戻れるように）
-const COLUMNS = [['mgr', ICON_MGRS, 'マネージャーのタスク'], ['loose', ICON_LOOSE, 'バラのタスク']];
-function columnHeading(view, col){
-  const own = COLUMNS.find(([c]) => c === col);
-  if (!view.hasBoth) return '<h2 class="lh">' + own[1] + own[2] + '</h2>';
-  const button = ([c, icon, text]) => '<button type="button" data-col="' + c + '" aria-pressed="' + (listColumn === c) + '"' + (listColumn && listColumn !== c ? ' class="off"' : '')
-    + ' title="' + (listColumn === c ? '両方の欄を表示' : 'この欄だけを表示') + '">' + icon + text + '</button>';
-  const all = '<button type="button" data-col="all" class="off">両方を表示</button>';
-  return '<h2 class="lh">' + (listColumn ? COLUMNS.map(button).join('') + all : button(own)) + '</h2>';
+// タブの中の絞り込みのボタン。counts は filterCounts の件数
+const filtersHtml = (counts) => '<div class="filters" role="group" aria-label="状態で絞り込む">' + FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + counts[key] + '</button>').join('') + '</div>';
+const NO_MATCH = '<div class="muted">この状態のタスクはありません</div>';
+// 「全体」のタブ。上は、マネージャーとバラを 1行ずつ並べた件数の表（行を押すと、そのタブを開く。キーボードでは名前のボタンを押す）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数は表で分かるため）
+function allHtml(d, sums){
+  if (!sums.length) return '<div class="muted">takt のタスクが見つかりません</div>';
+  const cell = (s, group) => s[group] ? '<td class="n-' + group + '">' + s[group] + '</td>' : '<td>–</td>';
+  const table = '<table class="sum"><thead><tr><td></td>' + GROUP_ORDER.map((group) => '<th scope="col">' + TASK_STATUS[group] + '</th>').join('') + '</tr></thead><tbody>'
+    + sums.map((s) => '<tr data-tab="' + listKeys.tab.indexOf(s.tab) + '"><th scope="row"><button type="button">' + esc(s.name) + '</button></th>' + GROUP_ORDER.map((group) => cell(s, group)).join('') + '</tr>').join('') + '</tbody></table>';
+  const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
+  return table + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '');
 }
-function listHtml(view, layout){
-  const left = view.mgrs.length ? '<div class="lcol lmgr"' + (layout.isTwo ? ' style="width:' + (mgrWidth(layout.left, view.mgrs.length === 1) + SZ.colPad + SZ.divider) + 'px"' : '') + '>' + columnHeading(view, 'mgr') + '<div class="mgrs">' + view.mgrs.map((v) => mgrHtml(v, layout.left, view.mgrs.length === 1)).join('') + '</div></div>' : '';
-  const right = hasLoose(view) ? '<div class="lcol">' + columnHeading(view, 'loose') + '<div class="loose" tabindex="-1" data-frame="loose" style="grid-template-columns:repeat(' + layout.right + ',minmax(0,' + SZ.tile + 'px))">' + view.loose.tiles.map((x) => tileHtml(x, true)).join('') + '</div>'
-    + (view.loose.hidden ? '<button type="button" class="more" data-open="loose">すべて表示（ほか ' + view.loose.hidden + '件）</button>' : '') + (view.loose.isClosable ? '<button type="button" class="more" data-open="loose">閉じる</button>' : '') + '</div>' : '';
-  if (!left && !right) return '<div class="lcol muted">' + (listFilter === 'all' ? 'takt のタスクが見つかりません' : 'この状態のタスクはありません') + '</div>';
-  return '<div class="list' + (layout.isTwo ? ' two' : '') + '">' + left + right + '</div>';
+// マネージャーのタブ。「完了したゴール N件」などを開いたら、終わったゴールを終わっていないゴールの後ろに続ける。
+// ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
+function mgrHtml(m){
+  const { open, done } = mgrGoals(m, listFilter), isDoneShown = openMgrs.has(listTab) && done.length > 0;
+  if (!open.length && !done.length) return NO_MATCH;
+  return (isDoneShown ? [...open, ...done] : open).map((g) => goalHtml(g, m.kind === 'workspace')).join('')
+    + (isDoneShown ? moreButton('mgr', '', '閉じる') : done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="false">' + doneGoalsLabel(done) + '</button>' : '');
 }
-// 描いた枠を詰めて並べる。左右の位置は、開いても動かないよう、たたんだ状態（folded）の見積もりの高さから決め、上下は実際の高さで決める
-function packFrames(view, folded, cols){
-  const place = (box, hs) => {
-    const els = [...box.children], sizes = els.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight })), W = box.clientWidth;
-    const { xs } = packBoxes(sizes.map(({ w }, i) => ({ w, h: hs[i] })), W), { ys, height } = packBoxes(sizes, W, xs);
-    els.forEach((el, i) => { el.style.cssText += ';position:absolute;left:' + xs[i] + 'px;top:' + ys[i] + 'px;width:' + sizes[i].w + 'px'; });
-    box.style.cssText += ';display:block;position:relative;height:' + height + 'px';
-  };
-  const mgrs = document.querySelector('#app .mgrs'); if (!mgrs || !mgrs.clientWidth) return;
-  // 中のゴールの枠を先に並べる（マネージャーの枠の高さが決まるため）
-  [...mgrs.querySelectorAll('.mgr')].forEach((el, i) => {
-    const v = view.mgrs[i], list = [...folded.mgrs[i].goals, ...(v.isDoneOpen && v.done.length ? folded.mgrs[i].done : [])]; // mgrHtml と同じ並び
-    const box = el.querySelector('.goals'); if (box) place(box, list.map(goalHeight));
-  });
-  place(mgrs, folded.mgrs.map((v) => mgrHeight(v, cols)));
+function looseHtml(tasks){
+  const { rows, hidden, isClosable } = looseRows(tasks, listFilter, isLooseOpen);
+  if (!rows.length && !hidden) return NO_MATCH;
+  return '<div class="trows" tabindex="-1" data-frame="loose">' + rows.map((x) => taskRowHtml(x, true)).join('') + '</div>'
+    + (hidden ? moreButton('loose', '', 'すべて表示（ほか ' + hidden + '件）') : '') + (isClosable ? moreButton('loose', '', '閉じる') : '');
 }
-// フォーカスしている要素を、描き直した後に探し直すためのキー。枠（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
+// 左のタブと、選んだタブの中身。絞り込みは、マネージャーとバラのタブの中身の一番上に置く
+function listHtml(d){
+  const sums = tabSummaries(d);
+  const tabs = tabHtml('all', ICON_ALL, '全体', []) + sums.map((s) => tabHtml(s.tab, s.tab === 'loose' ? ICON_LOOSE : ICON_MGR, s.name, [['running', TASK_STATUS.running, s.running], ['failed', TASK_STATUS.failed, s.failed]])).join('');
+  const body = listTab === 'all' ? allHtml(d, sums) : filtersHtml(filterCounts(d, listTab)) + (listTab === 'loose' ? looseHtml(d.loose) : mgrHtml(mgrOf(d, listTab)));
+  // 矢印キーは上下（幅が狭いときはタブが横に並ぶが、キーは変えない）
+  return '<div class="tabs" role="tablist" aria-orientation="vertical">' + tabs + '</div><div class="tabc" id="lpanel" role="tabpanel" aria-labelledby="ltab-' + listKeys.tab.indexOf(listTab) + '">' + body + '</div>';
+}
+// フォーカスしている要素を、描き直した後に探し直すためのキー。まとまり（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
+const tabFocusKey = (tab) => 'tab ' + tab;
 function listFocusKey(el){
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
-  if (el.dataset.col) return 'col ' + el.dataset.col;
+  if (el.matches('.tab')) return tabFocusKey(listKeys.tab[Number(el.dataset.tab)]);
+  const sumRow = el.closest('tr[data-tab]');
+  if (sumRow) return 'sum ' + listKeys.tab[Number(sumRow.dataset.tab)];
   if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
-  if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (listKeys[el.dataset.open]?.[Number(el.dataset.i)] ?? '');
+  if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (el.dataset.open === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
-// ヘッダーの絞り込みのボタン。current は選んでいる絞り込み（run の詳細のページでは null）
-const filtersHtml = (counts, current) => FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === current) + '">' + text + ' ' + counts[key] + '</button>').join('');
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
-const listElOf = (key) => [...document.querySelectorAll('#filters button, #app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
+const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
 function renderList(focusTo){
-  const app = document.getElementById('app'), filters = document.getElementById('filters'), winY = window.scrollY;
-  const fa = document.activeElement, focused = focusTo ?? (fa && (app.contains(fa) || filters.contains(fa)) ? listFocusKey(fa) : null);
-  filters.innerHTML = filtersHtml(listData.counts, listFilter);
-  listKeys = { goal: [], mgr: [] };
-  const view = listView(listData), folded = listView(listData, true), layout = listLayout(window.innerWidth, folded);
-  app.innerHTML = listHtml(view, layout);
-  packFrames(view, folded, layout.left);
+  const app = document.getElementById('app'), winY = window.scrollY;
+  const fa = document.activeElement, focused = focusTo ?? (fa && app.contains(fa) ? listFocusKey(fa) : null);
+  // URL のタブが見つからないとき・開いていたタブのマネージャーやバラのタスクが無くなったときは、全体を開く。
+  // 絞り込みも「すべて」に戻し、URL を書き直す（タブの無い URL の絞り込みを無視するのと同じ。URL と表示を食い違わせない）
+  if (resolveTab(listData, listTab) !== listTab) { listTab = 'all'; listFilter = 'all'; showListUrl(); }
+  listKeys = { goal: [], tab: [] };
+  app.innerHTML = listHtml(listData);
   window.scrollTo(0, winY);
   if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
   refreshTip(); // フォーカスを戻した後に呼ぶ（キーボードで出した吹き出しは、フォーカスのある要素に出し直すため）
@@ -1090,10 +1084,7 @@ async function openLatestRun(){
   if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
   else selectRun(st.active.runDir);
 }
-// 一覧の絞り込みを URL の ?filter= に書く（run の詳細のページの絞り込みのボタンが、この URL で一覧を開くため。読み込み直しても同じ絞り込みにする）
-const filterUrl = (key) => key === 'all' ? '/' + (DEMO ? '?demo=1' : '') : '/?filter=' + key + (DEMO ? '&demo=1' : '');
-function showFilterUrl(key){ history.replaceState(null, '', filterUrl(key)); }
-// 一覧のゴールの目的・タイルのタイトルの全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
+// 一覧のゴールの目的の全文を出す吹き出し（data-tip。行のタイトルは切らずに出すので、吹き出しは無い）。標準の title は文字の大きさを変えられないので自作する。
 // 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない。
 // 長い文は吹き出しの中でスクロールして読むので、カーソルを吹き出しの中へ入れても消さない
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
@@ -1116,20 +1107,16 @@ function isTipHeld(){
   const sel = window.getSelection?.();
   return Boolean(tipFor && sel?.toString() && document.getElementById('tip').contains(sel.anchorNode));
 }
-// 吹き出しは、タイトルの文字（タイルは .tt、ゴールは .go 自身）に重ねて出す。下に出すと、タイトルから離れたり、下の段のタイルを覆ったりするため。
-// タイルの吹き出しはカーソルを下の要素へ通す（pointer-events:none）ので、重ねてもタイルを押せる。ゴールの吹き出しはカーソルを受け止め、文字を選べる
-const tipAnchor = (el) => (el.querySelector('.tt') ?? el).getBoundingClientRect();
+// 吹き出しは、目的の文字（.go）に重ねて出す。下に出すと、目的から離れたり、下の行を覆ったりするため。吹き出しはカーソルを受け止め、文字を選べる
+const tipAnchor = (el) => el.getBoundingClientRect();
 // 吹き出しを出している要素。描き直しで作り直されていたら、同じものを探し直す（無くなっていれば null）
-function currentTipEl(){
-  if (tipFor.isConnected) return tipFor;
-  return tipKey ? listElOf(tipKey) : [...document.querySelectorAll('#app [data-tip]')].find((x) => x.dataset.tip === tipFor.dataset.tip) ?? null;
-}
+function currentTipEl(){ return tipFor.isConnected ? tipFor : listElOf(tipKey); }
 const isTipMoved = (el) => { const r = tipAnchor(el); return r.left !== tipPos.left || r.top !== tipPos.top; };
 const isTipScrollable = () => { const t = document.querySelector('#tip .tipt'); return t.scrollHeight > t.clientHeight; };
 function showTip(el){
   const tip = document.getElementById('tip'), margin = 8, t = tip.querySelector('.tipt');
   const r = tipAnchor(el), H = window.innerHeight || 0;
-  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。画面の高さに入る行数まで。ゴールの目的は、さらに 16行まで（長い目的でタイルを覆いすぎないように）
+  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。画面の高さに入る行数までで、16行まで（長い目的で下の行を覆いすぎないように）
   // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
   const fit = Math.floor((H - margin * 2 - 16) / 21);
   // 1行も入らないときは出さない（1行に満たない高さでは読めないため）
@@ -1139,12 +1126,10 @@ function showTip(el){
   if (t.textContent !== el.dataset.tip) { t.textContent = el.dataset.tip; t.scrollTop = 0; }
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
-  tip.style.setProperty?.('--tip-lines', String(el.matches('.go') ? Math.min(16, fit) : fit));
+  tip.style.setProperty?.('--tip-lines', String(Math.min(16, fit)));
   tip.hidden = false;
-  // ゴールの吹き出しと、中をスクロールできる吹き出しは、カーソルを受け止める（data-hoverable。文字を選ぶ・スクロールするため）。それ以外のタイルの吹き出しは下の要素へ通す（覆ったタイルを押せなくなるため）
-  if (el.matches('.go') || isTipScrollable()) tip.setAttribute('data-hoverable', ''); else tip.removeAttribute('data-hoverable');
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 吹き出しの左上の角を、タイトルの文字の左上にそろえる。画面からはみ出すときはずらす
+  // 吹き出しの左上の角を、目的の文字の左上にそろえる。画面からはみ出すときはずらす
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
   tip.style.top = Math.max(margin, Math.min(r.top, H - h - margin)) + 'px';
 }
@@ -1189,7 +1174,7 @@ function recheckTip(){
   if (el) { cancelHideTip(); showTip(el); } else hideTip();
 }
 function startListPage(){
-  // Tab で選んだ要素（ゴールの目的・タイル）にも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
+  // Tab で選んだゴールの目的にも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
   let isTabbing = false, isTouch = false;
   document.addEventListener('pointerdown', (e) => { isTouch = e.pointerType === 'touch'; });
   document.addEventListener('mousedown', (e) => {
@@ -1246,60 +1231,53 @@ function startListPage(){
   // スクロールする文の無い吹き出しは、消してからページを動かす（吹き出しの上でホイールを回しても、一覧をスクロールできるように）
   document.getElementById('tip').addEventListener('wheel', (e) => { if (!isTipScrollable()) { if (!isTipHeld()) hideTip(); } else if (!e.target.closest?.('.tipt')) e.preventDefault(); }, { passive: false });
   document.body.classList.add('list-page');
-  const initialFilter = new URLSearchParams(location.search).get('filter');
-  if (FILTERS.some(([key]) => key === initialFilter)) listFilter = initialFilter;
+  // 選んだタブと絞り込みを URL から読む。絞り込みはタブの中にしか無いので、タブの無い URL の絞り込み（/?filter=failed など）は読まずに全体を開き、URL も書き直す。
+  // タブが実際にあるかは、最初の応答が届いてから renderList で確かめる
+  const params = new URLSearchParams(location.search), urlTab = params.get('tab'), urlFilter = params.get('filter');
+  if (urlTab) { listTab = urlTab; if (FILTERS.some(([key]) => key === urlFilter)) listFilter = urlFilter; }
+  else if (urlFilter !== null) showListUrl();
   document.getElementById('runsel').hidden = true;
   loadListRuns();
-  document.getElementById('filters').hidden = false;
+  // タブを選ぶ。focusTo は renderList と同じ
+  const selectTab = (tab, focusTo) => { listTab = tab; showListUrl(); renderList(focusTo); };
   document.addEventListener('click', (e) => {
-    const b = e.target.closest && e.target.closest('button[data-filter], button[data-open], button[data-col]'); if (!b || !listData) return;
-    const { filter, open, col } = b.dataset, key = listKeys[open]?.[Number(b.dataset.i)];
-    // 「ほか N件を表示」「すべて表示（ほか N件）」「終了したゴール N件」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いた枠へ移す
+    if (!listData || !e.target.closest) return;
+    // 左のタブと、「全体」の表の行。表の行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
+    const t = e.target.closest('[data-tab]');
+    if (t) { const tab = listKeys.tab[Number(t.dataset.tab)]; selectTab(tab, t.matches('.tab') ? undefined : tabFocusKey(tab)); return; }
+    const b = e.target.closest('button[data-filter], button[data-open]'); if (!b) return;
+    const { filter, open } = b.dataset, goal = listKeys.goal[Number(b.dataset.i)];
+    // 「ほか N件を表示」「すべて表示（ほか N件）」「完了したゴール N件」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いたまとまりへ移す
     // 閉じたときは、長い並びが消えて画面の外に出ることがあるので、開くボタンへフォーカスを移して、見える位置まで戻す
     let focusTo, isClosing = false;
-    const close = () => { isClosing = true; focusTo = 'open ' + open + ' ' + (key ?? ''); };
-    // 見出しは、選んでいる欄を押すと両方に戻り、ほかの欄を押すとその欄だけにする。「両方を表示」は両方に戻す。
-    // 描き直した後も、押した見出しにフォーカスを残す（「両方を表示」は両方に戻すと消えるので、出していた欄の見出しへ移す）
-    if (col) { const prev = listColumn; listColumn = col === 'all' || col === listColumn ? '' : col; focusTo = 'col ' + (col === 'all' ? prev : col); }
-    else if (filter) {
+    const close = () => { isClosing = true; focusTo = listFocusKey(b); };
+    if (filter) {
       // 開いたたたみは、絞り込みを押したら閉じる。別の絞り込みに移ったときに残すと、移った先でも全部開くため。
-      // 選んでいる絞り込みを押し直したときも閉じる（「すべて」はロゴと同じ / なのに、ロゴだけ閉じると食い違って見えるため）
+      // 選んでいる絞り込みを押し直したときも閉じる
       openGoals.clear(); openMgrs.clear(); isLooseOpen = false;
       listFilter = filter;
-      showFilterUrl(filter);
+      showListUrl();
     }
-    else if (open === 'goal') { if (openGoals.delete(key)) close(); else { openGoals.add(key); focusTo = frameFocusKey('goal', key); } }
+    else if (open === 'goal') { if (openGoals.delete(goal)) close(); else { openGoals.add(goal); focusTo = frameFocusKey('goal', goal); } }
     else if (open === 'mgr') {
-      if (openMgrs.delete(key)) close();
-      else { openMgrs.add(key); const first = listView(listData).mgrs.find((v) => mgrKey(v.m) === key)?.done[0]; if (first) focusTo = frameFocusKey('goal', goalKey(first.g)); }
+      if (openMgrs.delete(listTab)) close();
+      else { openMgrs.add(listTab); const first = mgrGoals(mgrOf(listData, listTab), listFilter).done[0]; if (first) focusTo = frameFocusKey('goal', goalKey(first)); }
     }
     else if (isLooseOpen) { isLooseOpen = false; close(); }
     else { isLooseOpen = true; focusTo = frameFocusKey('loose', ''); }
     renderList(focusTo);
-    // 「終了したゴール」を開いたときも、移した先（終わったゴール）が画面の上に隠れることがある（同じ並びの右に、枠の上端の高さで出るため）ので、見える位置まで動かす
-    if (isClosing || (open === 'mgr' && focusTo)) document.activeElement?.scrollIntoView?.({ block: 'nearest' });
+    if (isClosing) document.activeElement?.scrollIntoView?.({ block: 'nearest' });
   });
-  window.addEventListener('resize', () => { if (listData) renderList(); });
-}
-// run の詳細のページにも、一覧と同じ絞り込みのボタンを出す。押すと、その絞り込みで一覧を開く。
-// 件数は、開いたときに /api/tasks から 1回だけ取る（詳細のページの 2秒ごとの処理は /api/state だけを取る）。
-// <run_dir> で起動したときは、/ が一覧ではなくこの run の詳細なので出さない
-// 取得に失敗したら、取れるまで 2秒ごとに取り直す（一覧のプルダウンと同じく、読み込み直すまで出ないままにしない）
-function startDetailFilters(){
-  const filters = document.getElementById('filters');
-  filters.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-filter]'); if (b) location.href = filterUrl(b.dataset.filter); });
-  const load = async () => {
-    try {
-      const res = await fetch('/api/tasks');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      filters.innerHTML = filtersHtml((await res.json()).counts, null);
-      filters.hidden = false;
-    } catch { setTimeout(load, 2000); }
-  };
-  load();
+  // タブにフォーカスがあるときは、上下の矢印キーで隣のタブへ移って開く（端では動かない）。ページはスクロールさせない
+  document.addEventListener('keydown', (e) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key], el = e.target.closest?.('.tab');
+    if (!step || !el || !listData) return;
+    e.preventDefault();
+    const tab = listKeys.tab[Number(el.dataset.tab) + step];
+    if (tab) selectTab(tab, tabFocusKey(tab));
+  });
 }
 if (isListPage) startListPage();
-else if (!isFixedRun) startDetailFilters();
 if (!isFixedRun) document.getElementById('latest').addEventListener('click', openLatestRun);
 const poll = isListPage ? tickTasks : tick;
 poll(); setInterval(poll, 2000);
