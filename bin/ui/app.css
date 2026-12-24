@@ -285,8 +285,8 @@
      ゴールが少ないときも下に置くので、中身を縦に並べて、余った高さを帯の上に入れる */
   .tabc:has(> .mdock) { display:flex; flex-direction:column; }
   .mdock { position:sticky; bottom:0; z-index:2; flex:none; display:flex; flex-direction:column; margin:auto -24px -20px; border-top:1px solid rgba(233,245,238,.4); background:#1c1d1f; }
-  /* 開いた高さは、中身の量によらず画面の半分にそろえる。上のゴールの続きに見えないよう、グレーのバー・一段明るい地・丸い角・上への影で、手前に重なって見せる */
-  .mdock.open { height:50vh; height:50dvh; border:1px solid rgba(233,245,238,.4); border-bottom:none; border-radius:14px 14px 0 0; box-shadow:0 -16px 40px 8px rgba(0,0,0,.85); overflow:hidden; }
+  /* 開いた高さは、中身の量によらず画面の約3分の2にそろえる。上のゴールの続きに見えないよう、グレーのバー・一段明るい地・丸い角・上への影で、手前に重なって見せる */
+  .mdock.open { height:66vh; height:66dvh; border:1px solid rgba(233,245,238,.4); border-bottom:none; border-radius:14px 14px 0 0; box-shadow:0 -16px 40px 8px rgba(0,0,0,.85); overflow:hidden; }
   .mdone { flex:none; display:flex; align-items:center; gap:8px; margin:0; padding:12px 28px; border-radius:0; background:#3a3c40; color:var(--fg); font-size:13px; font-weight:600; }
   .mdone:hover { background:#484a4f; }
   .mdone .ic { transform:rotate(-90deg); }
@@ -297,7 +297,7 @@
   /* 帯の上に少し空ける。キーボードで移った先や、閉じて戻した位置が、帯の後ろに隠れないようにもする */
   .tabc:has(> .mdock) > :nth-last-child(2) { margin-bottom:40px; }
   .tabc:has(> .mdock) > .goal :is(a, button) { scroll-margin-bottom:64px; }
-  .tabc:has(> .mdock.open) > .goal :is(a, button) { scroll-margin-bottom:calc(50vh + 20px); }
+  .tabc:has(> .mdock.open) > .goal :is(a, button) { scroll-margin-bottom:calc(66vh + 20px); }
   /* 幅が狭いとき: タブを上に移して横に並べ（入りきらない分は折り返す）、選んでいるタブは下の線を緑にする。補足はタイトルの下に出す */
   @media (max-width:720px) {
     body.list-page main { flex-direction:column; }

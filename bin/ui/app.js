@@ -1000,7 +1000,7 @@ function allHtml(d, sums){
   return '<div class="all">' + (d.managers.length ? '<h2 class="rh">マネージャー</h2>' : '') + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
 }
 // マネージャーのタブ。「完了したゴール N件」などは、画面の下に固定した帯にする（ゴールが多いと、画面の外に出て気づけないため）。
-// 押すと、帯が画面の半分の高さまで上がり、その下に終わったゴールが出る。中はその中だけでスクロールする。もう一度押すと閉じる
+// 押すと、帯が画面の約3分の2の高さまで上がり、その下に終わったゴールが出る。中はその中だけでスクロールする。もう一度押すと閉じる
 function mgrHtml(m){
   const { open, done } = mgrGoals(m, listFilter), isDoneShown = openMgrs.has(listTab) && done.length > 0;
   if (!open.length && !done.length) return NO_MATCH;
