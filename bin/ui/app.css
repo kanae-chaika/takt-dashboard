@@ -213,13 +213,13 @@
   .tab .n-running { color:var(--run); }
   .tab .n-failed { color:var(--err); }
   .tabc { flex:1; min-width:0; padding:20px 24px; }
-  /* 「全体」の件数のカード。マネージャーとバラを 1つずつ、横長の白い枠で囲んで縦に並べる。
+  /* 「全体」の件数のカード。マネージャーとバラを 1つずつ、横長の枠で囲んで縦に並べる。枠は薄めの白にし、カーソルを置いたときだけ白くする。
      件数の列の幅は中身によらずそろえる。0件（–）は、数のある所が目に入るよう薄くする */
   /* 「全体」の中身は 900px まで。広い画面で、名前と件数・タイトルと補足が離れないように */
   .all { max-width:900px; }
   .sum { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
-  .sumc { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 24px; margin:0; padding:14px 12px; border:1px solid var(--fg); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
-  .sumc:hover { background:rgba(233,245,238,.06); }
+  .sumc { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 24px; margin:0; padding:14px 12px; border:1px solid rgba(233,245,238,.4); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
+  .sumc:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
   .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
   .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
