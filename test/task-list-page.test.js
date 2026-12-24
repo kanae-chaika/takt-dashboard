@@ -722,6 +722,125 @@ test('Tab キーで出した左のタブの吹き出しは、描き直しても�
   assert.equal(tipText(page), null, '描き直しで名前が入るようになったのに、吹き出しが残っている');
 });
 
+// ----- 720px 以下で、末尾の 8文字と「…」が 110px に入らない名前（Issue #82 の「名前の幅の上限」の例外） -----
+// 文字は 14px なので、末尾の 8文字が全角だと約 112px になり、それだけで 110px を超える（前半が幅 0 まで縮み、「…」が見えなくなる）。
+// そのときだけ、名前（.tn）に data-wide を付け、720px 以下の CSS で 110px の上限を外す（入るときは 110px のまま）。
+// レイアウトは計算しないので、.tn・.th・.tt の幅は、文字の幅（全角 14px・半角 7px。「…」は全角）と app.css の指定（.tt は縮めない。.th は残りの幅まで縮む。
+// .tn は layout.cap まで。data-wide があれば上限なし）をまねて与える。layout.cap は、テストの途中で変えると次に測ったとき（描き直し・幅の変更）から効く
+const NAME_WIDE_TAIL = LONG_PREFIX + '日本語の名前一覧'; // 末尾の 8文字が全角: 112px（「…」を足すと 126px）
+const NAME_MIXED_TAIL = LONG_PREFIX + 'abcd名前一覧'; // 末尾に全角を含むが、「…」を足しても 98px で 110px に入る
+const NAME_SHORT = 'short-repo'; // 70px で、切らずに入る
+const textWidth = (s) => Array.from(s).reduce((n, c) => n + (c.codePointAt(0) > 0xff ? 14 : 7), 0);
+async function narrowNameWorld(t) {
+  const w = createWorld(t);
+  [NAME_WIDE_TAIL, NAME_MIXED_TAIL, LONG_API, NAME_SHORT].forEach((name, i) => {
+    const repo = w.repo(name), goalId = uuid(String(i + 1));
+    w.goal(repo, goalId, { objective: name + ' のゴール' });
+    w.pendingTask(repo, { name: 'waiting-' + i, summary: '待機 ' + i, goal_id: goalId });
+  });
+  await w.start();
+  return w;
+}
+async function openNarrowList(w, layout) {
+  const page = await openPage(w);
+  const tnOf = (el) => el.closest('.tn');
+  const isWide = (el) => tnOf(el).hasAttribute('data-wide');
+  const ttWidth = (el) => textWidth(tnOf(el).querySelector('.tt').textContent);
+  page.document.onElement = (el) => {
+    const own = () => textWidth(el.textContent);
+    if (el.classList.contains('th')) Object.defineProperties(el, {
+      scrollWidth: { configurable: true, get: own },
+      clientWidth: { configurable: true, get: () => isWide(el) ? own() : Math.max(0, Math.min(own(), layout.cap - ttWidth(el))) },
+    });
+    else if (el.classList.contains('tt')) Object.defineProperties(el, { scrollWidth: { configurable: true, get: own }, clientWidth: { configurable: true, get: own } });
+    else if (el.classList.contains('tn')) Object.defineProperties(el, { scrollWidth: { configurable: true, get: own }, clientWidth: { configurable: true, get: () => isWide(el) ? own() : Math.min(own(), layout.cap) } });
+  };
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
+  return page;
+}
+// タブの名前の描き方。headShown は前半（.th）の見えている幅、headFull は前半の文字の幅（headShown が headFull より狭ければ、「…」が欠けている）
+function tabNameLayout(tab) {
+  const tn = tab.querySelector('.tn'), th = tn.querySelector('.th'), tt = tn.querySelector('.tt');
+  return { head: th.textContent, tail: tt.textContent, headShown: th.clientWidth, headFull: th.scrollWidth, width: tn.clientWidth, isWide: tn.hasAttribute('data-wide'), isCut: th.hasAttribute('data-cut') };
+}
+// 「…」と末尾の 8文字が見える形で描いている
+function assertCutShown(name, got) {
+  assert.ok(got.head.endsWith('…'), name + ': 前半が「…」で終わっていない: ' + JSON.stringify(got));
+  assert.ok(got.headShown >= got.headFull, name + ': 前半の幅が文字の幅より狭く、「…」が欠けている: ' + JSON.stringify(got));
+  assert.equal(got.tail, Array.from(name).slice(-8).join(''), name + ': 末尾の 8文字が残っていない');
+  assert.equal(got.isCut, true, name + ': 切ったのに data-cut が無い（吹き出しが出ない）');
+}
+
+test('720px 以下で、末尾の 8文字と「…」が 110px に入らない名前（末尾が全角）は、110px を超えて「…」と末尾の 8文字を出す。幅は「…」と末尾の分だけにする', async (t) => {
+  const w = await narrowNameWorld(t);
+  const page = await openNarrowList(w, { cap: 110 });
+  const got = tabNameLayout(tabSpoken(page, NAME_WIDE_TAIL));
+  assertCutShown(NAME_WIDE_TAIL, got);
+  assert.equal(got.isWide, true, '「…」が 110px に入らないのに、上限を外す data-wide が付いていない: ' + JSON.stringify(got));
+  // 上限を外しても、前半は「…」だけにする（前半の文字まで出して広げすぎない）
+  assert.equal(got.head, '…', '上限を外したときに、前半の文字まで出している: ' + JSON.stringify(got));
+  assert.equal(got.width, textWidth('…' + got.tail));
+  // 読み上げる名前は全文のまま
+  assert.equal(spokenName(tabSpoken(page, NAME_WIDE_TAIL)), NAME_WIDE_TAIL);
+});
+
+test('720px 以下で、「…」と末尾の 8文字が 110px に入る名前（末尾に全角を含むものと英数字のもの）は、110px の上限のまま「…」を出す。入る名前は切らない', async (t) => {
+  const w = await narrowNameWorld(t);
+  const page = await openNarrowList(w, { cap: 110 });
+  for (const name of [NAME_MIXED_TAIL, LONG_API]) {
+    const got = tabNameLayout(tabSpoken(page, name));
+    assertCutShown(name, got);
+    assert.equal(got.isWide, false, name + ': 「…」と末尾が 110px に入るのに、上限を外す data-wide が付いている: ' + JSON.stringify(got));
+    assert.ok(got.width <= 110, name + ': 110px を超えている: ' + JSON.stringify(got));
+  }
+  const short = tabNameLayout(tabSpoken(page, NAME_SHORT));
+  assert.equal(short.head + short.tail, NAME_SHORT);
+  assert.equal(short.isWide, false, '入る名前に data-wide が付いている');
+  assert.equal(short.isCut, false, '入る名前に data-cut が付いている');
+});
+
+test('上限を外した左のタブは、幅の変更・描き直しで「…」と末尾が入るようになったら上限を戻し、また入らなくなったら外す（同じタブの要素で測り直す）', async (t) => {
+  const w = await narrowNameWorld(t);
+  const layout = { cap: 110 };
+  const page = await openNarrowList(w, layout);
+  const tab = tabSpoken(page, NAME_WIDE_TAIL);
+  assert.equal(tabNameLayout(tab).isWide, true, '最初の描画で data-wide が付いていない');
+  // 幅の変更: 要素は作り直さないので、前の判定（data-wide）を外してから測り直す必要がある
+  layout.cap = 1000;
+  page.resize();
+  assert.equal(tabSpoken(page, NAME_WIDE_TAIL), tab, '幅の変更でタブの要素が作り直された（fixture の誤り）');
+  const fitted = tabNameLayout(tab);
+  assert.equal(fitted.isWide, false, '幅の変更で名前が入るようになったのに、data-wide が残っている: ' + JSON.stringify(fitted));
+  assert.equal(fitted.isCut, false);
+  assert.equal(fitted.head + fitted.tail, NAME_WIDE_TAIL);
+  layout.cap = 110;
+  page.resize();
+  const narrowed = tabNameLayout(tab);
+  assertCutShown(NAME_WIDE_TAIL, narrowed);
+  assert.equal(narrowed.isWide, true, '幅の変更で「…」が入らなくなったのに、data-wide が付いていない: ' + JSON.stringify(narrowed));
+  // 描き直し: 応答が変わるようにタスクを足す
+  const addTask = (name) => w.pendingTask(path.join(w.root, 'repos', LONG_API), { name, summary: name, goal_id: uuid('3') });
+  layout.cap = 1000;
+  addTask('redraw-1');
+  await redrawn(page, '.tab', 'タスクを足した後の描き直し');
+  assert.equal(tabNameLayout(tabSpoken(page, NAME_WIDE_TAIL)).isWide, false, '描き直しで名前が入るようになったのに、data-wide が付いている');
+  layout.cap = 110;
+  addTask('redraw-2');
+  await redrawn(page, '.tab', 'タスクを足した後の描き直し');
+  const redrawnLayout = tabNameLayout(tabSpoken(page, NAME_WIDE_TAIL));
+  assertCutShown(NAME_WIDE_TAIL, redrawnLayout);
+  assert.equal(redrawnLayout.isWide, true, '描き直しで「…」が入らなくなったのに、data-wide が付いていない');
+});
+
+test('左のタブの名前の上限を外す指定（.tn[data-wide] の max-width:none）は、720px 以下の @media の中にだけあり、色・文字の大きさは指定しない', () => {
+  const tabRules = cssRules().filter((r) => isTabSel(r.sel));
+  const wide = tabRules.filter((r) => /\.tn\[data-wide\]/.test(r.sel));
+  const show = (rs) => rs.map((r) => (r.media ? r.media + ' ' : '') + r.sel + ' { ' + r.body + ' }').join(' / ');
+  assert.ok(wide.some((r) => /max-width\s*:\s*720px/.test(r.media) && /(?:^|;)\s*max-width\s*:\s*none/.test(r.body)), '720px 以下で上限を外す指定が無い: ' + show(tabRules));
+  assert.deepEqual(wide.filter((r) => !/max-width\s*:\s*720px/.test(r.media)).map((r) => r.sel), [], '広い幅にも上限を外す指定がある（広い幅の動きが変わる）: ' + show(wide));
+  for (const r of wide) assert.doesNotMatch(r.body, /color|font/, '上限を外す指定で色・文字の大きさを変えている: ' + show([r]));
+});
+
 // ---------- URL のタブ ----------
 
 test('タブを選ぶと URL の ?tab= に入り（マネージャーは repo:<リポジトリの絶対パス> か workspace:<id>、バラは loose、全体は / ）、その URL で開き直すと同じタブを開く', async (t) => {
