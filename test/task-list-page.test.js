@@ -519,7 +519,7 @@ test('タブを押すと、そのタブだけを選んで、その中身を出�
   await openTab(page, LOOSE);
   assert.deepEqual(selectedTabs(page, TABS), [LOOSE]);
   assert.deepEqual(goalFrames(page.app), []);
-  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断', 'バラ 待機']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['バラ 待機', 'direct-run', 'バラ 中断']);
   await openTab(page, ALL);
   assert.deepEqual(selectedTabs(page, TABS), [ALL]);
   assert.equal(sumRows(page).length, 3);
@@ -934,7 +934,7 @@ test('URL のマネージャーが見つからないときと、URL に絞り込
     // 無視した絞り込みは、マネージャーのタブへ移っても効かない
     await openTab(page, 'gamma');
     assert.deepEqual(pressedFilters(page), ['すべて'], search);
-    assert.deepEqual(shownLabels(page.app, ['ゴールの失敗', 'ゴールの待機']), ['ゴールの失敗', 'ゴールの待機'], search);
+    assert.deepEqual(shownLabels(page.app, ['ゴールの失敗', 'ゴールの待機']), ['ゴールの待機', 'ゴールの失敗'], search);
   }
 });
 
@@ -952,7 +952,7 @@ test('「全体」の上は、マネージャーとバラを 1つずつカード
   await openTab(page, ALL);
   sumButton(page, LOOSE).click();
   await waitFor(() => isTabSelected(page, LOOSE), '「バラ」のタブの表示');
-  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断', 'バラ 待機']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['バラ 待機', 'direct-run', 'バラ 中断']);
 });
 
 test('「全体」の下は、見出し「いま実行中」と、全部のマネージャーとバラの実行中のタスクの行（補足の先頭にリポジトリ名）。絞り込みのボタンは置かない', async (t) => {
@@ -1081,7 +1081,7 @@ test('マネージャーのタブは、ゴールを小見出しにしてタス�
   assert.equal(has(gg, 'gamma'), false, textOf(gg));
 });
 
-test('ゴールの中の行は、実行中 → 失敗 → 待機中 → 完了の順に並ぶ', async (t) => {
+test('ゴールの中の行は、実行中 → 待機中 → 終わったものの順に並ぶ', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openListAt(w, WS);
   assert.deepEqual(shownLabels(goalFrame(page.app, OBJ.ga), LABELS), ['A 実行', 'A 待機', 'A 完了']);
@@ -1204,8 +1204,8 @@ test('ゴールの中は、実行中・失敗・待機中をすべて出し、�
   await w.start();
   const page = await openListAt(w, 'alpha');
   const frame = () => goalFrame(page.app, FOLD_OBJ);
-  // 失敗は新しい順（F4 → F7）。完了は、F1 は開始が一番古いが、終わったのが一番新しいので先頭
-  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 実行', 'F4 失敗', 'F7 失敗', 'F 待機', 'F1 完了', 'F5 完了', 'F3 完了']);
+  // 失敗と完了は混ぜて、終わった時刻の新しい順。F1 は開始が一番古いが、終わったのが一番新しいので先頭
+  assert.deepEqual(shownLabels(frame(), FOLD_LABELS), ['F 実行', 'F 待機', 'F1 完了', 'F5 完了', 'F4 失敗', 'F3 完了', 'F7 失敗']);
   // やり直したタスクの行は新しい run を開く。前の run の行は、開始・終わった時刻が F4 より新しくても最初は出ない
   assert.equal(runOfRow(rowTitled(frame(), 'F5 完了')), newRun);
   assert.equal(rowOfRun(page.app, oldRun), null);
@@ -1233,16 +1233,16 @@ function looseFold(w, repo) {
   return { done, oldFailed, newFailed };
 }
 
-test('バラのタブは、実行中・失敗・待機中を出し、完了はすべて「すべて表示（ほか N件）」にたたむ。失敗は、終わったタスクを新しい順に数えて 20件に入るものだけを出す。押すと全部が、実行中 → 失敗 → 待機中 → 完了（同じ状態の中は新しい順）で出る', async (t) => {
+test('バラのタブは、実行中・失敗・待機中を出し、完了はすべて「すべて表示（ほか N件）」にたたむ。失敗は、終わったタスクを新しい順に数えて 20件に入るものだけを出す。押すと全部が、実行中 → 待機中 → 終わったもの（失敗と完了を混ぜて新しい順）で出る', async (t) => {
   const w = createWorld(t);
   const { done, oldFailed } = looseFold(w, w.repo('alpha'));
   await w.start();
   const page = await openListAt(w, LOOSE);
-  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'new-failed', 'バラの待機']);
+  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'バラの待機', 'new-failed']);
   assert.equal(rowOfRun(page.app, oldFailed), null);
   press(page.app, 'すべて表示（ほか 26件）');
   await waitFor(() => rows(page.app).length === 29, 'たたんだ分の表示');
-  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'new-failed', 'old-failed', 'バラの待機', ...[...RUN_LABELS].reverse()]);
+  assert.deepEqual(shownLabels(page.app, LOOSE_FOLD_LABELS), ['バラの実行', 'バラの待機', ...[...RUN_LABELS].reverse().slice(0, 19), 'new-failed', 'old-failed', ...[...RUN_LABELS].reverse().slice(19)]);
   assert.deepEqual(done.filter((r) => !rowOfRun(page.app, r)), []);
 });
 

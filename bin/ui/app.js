@@ -779,7 +779,7 @@ const mgrTab = (m) => m.kind + ':' + m.key;
 const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
 const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
-// 行の並び順と、「全体」のカードの件数の順（実行中 → 失敗 → 待機中 → 完了）
+// 「全体」のカードの件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
 const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
@@ -836,8 +836,10 @@ function demoizeList(d){
 // 新しさを比べる時刻。待機中は追加、実行中は開始、終わったものは終わった時刻（同じなら開始）。サーバーの並び（bin/takt-dashboard の byTileOrder）と同じ項目
 const taskTimes = (x) => x.group === 'pending' ? [startMs(x.createdAt) || 0, 0] : x.group === 'running' ? [startMs(x.startTime) || 0, 0] : [startMs(x.endTime) || 0, startMs(x.startTime) || 0];
 const byNewest = (a, b) => { const [a1, a2] = taskTimes(a), [b1, b2] = taskTimes(b); return b1 - a1 || b2 - a2; };
-// 実行中 → 失敗 → 待機中 → 完了、同じ状態の中は新しい順に並べた新しい配列（サーバーの並びは 待機中 → 実行中 → 終わったもの）
-function sortTasks(tasks){ return [...tasks].sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNewest(a, b)); }
+// 実行中 → 待機中 → 終わったもの（失敗と完了）の順。同じ中では新しい順。
+// 失敗を完了より上に集めないのは、たたみを開いたときに、古い失敗が新しい完了より上に並ばないように。実行中と待機中は、終わったタスクに埋もれないよう上に残す
+const sortRank = (x) => x.group === 'running' ? 0 : x.group === 'pending' ? 1 : 2;
+function sortTasks(tasks){ return [...tasks].sort((a, b) => sortRank(a) - sortRank(b) || byNewest(a, b)); }
 // たたんだ後に出す行（rows）と、たたんだ数（hidden）。isShown は、たたんだ状態でも出す行か。isClosable は、開いていて、閉じるとたたまれる行があるか。
 // やり直したタスクの前の run（isOldRun）は必ずたたむ
 function foldRows(sorted, isShown, isOpen){
