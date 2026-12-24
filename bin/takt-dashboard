@@ -1039,16 +1039,11 @@ function state(sel, showAll = false) {
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
   // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と order_file は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
   if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
-  // 「マネージャー」の行で開く一覧のタブ。一覧はリポジトリの候補の tasks.yaml だけを読むので、候補に無いリポジトリでは出さない（一覧にそのタブが無いため）
-  const repoDir = tasks.path ? realDir(path.dirname(path.dirname(tasks.path))) : null;
-  // run を入れるタスクは、一覧（taskList）と同じ順で決める。taskForRun の結果をそのまま使わないのは、待機中に戻したタスクの run_slug にも当たり、一覧と食い違うため
-  // 1. run_slug が一致するタスク（isTaskRun）  2. run_slug がまだ無い実行中のタスク  3. 同じ worktree の最初のタスク（やり直す前の run）
-  // リポジトリの直下には、worktree の無いタスク（ゴールのマージのタスクなど）の run も、関係の無い run もあるので、全部のタスクから探し、3 は使わない
-  const isRepoRun = repoDir !== null && realDir(active.root) === repoDir;
-  const runTasks = (taskCache.get(active.root) ?? []).filter((t) => isRepoRun || (t.worktree_path && t.worktree_path === active.root));
-  const startingTask = task && !task.run_slug && active.meta.status === 'running' ? task : null;
-  const managerTask = runTasks.find((t) => isTaskRun(t, active.meta)) ?? startingTask ?? (isRepoRun ? null : runTasks[0]);
-  const manager = managerTask?.goal_id && repoDir && repoCandidates().some((d) => realDir(d) === repoDir) ? managerOf(repoDir, readWorkspaces()) : null;
+  // 「マネージャー」の行で開く一覧のタブ。一覧と同じ割り当て（assignRuns）で、この run の入るタスクから決める。別に決めると、一覧と所属が食い違う。
+  // 一覧に出ない run（一覧で探さない場所に置いた run・候補に無いリポジトリの run）は割り当てに出てこないので、出さない（タブを開いても、この run が無いため）
+  const realRunDir = realDir(active.runDir);
+  const owner = assignRuns(found).entries.find(({ e }) => [e.run, ...e.oldRuns].some((r) => r && realDir(r.runDir) === realRunDir));
+  const manager = owner?.e.t.goal_id ? managerOf(owner.repo.dir, readWorkspaces()) : null;
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), stepCount: stepCountOf(events, active.meta), ...progress },
@@ -1136,7 +1131,6 @@ function taskTile(t, label, repo) {
     startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
 }
 // run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
-// 一覧（currentRunOf）と run の詳細の「マネージャー」の行（state）で、run をタスクに結び付ける条件を同じにする
 const isTaskRun = (t, meta) => t.status !== 'pending' && Boolean(t.run_slug) && t.run_slug === meta.runSlug;
 // タスクの新しい run
 function currentRunOf(t, worktreeRuns, repoRuns) {
@@ -1146,9 +1140,11 @@ function currentRunOf(t, worktreeRuns, repoRuns) {
   const newest = [...worktreeRuns].sort((a, b) => timeOf(b.meta.startTime) - timeOf(a.meta.startTime));
   return newest.find((r) => t.status !== 'running' || r.meta.status === 'running') ?? null;
 }
-function taskList() {
+// 候補のリポジトリの全タスクに、run を割り当てる（今の run と、やり直す前の run）。runs は findRuns() の結果。
+// 一覧（taskList）と、run の詳細の「マネージャー」の行（state）の両方がここを通る
+function assignRuns(runs) {
   const runsByRoot = new Map(), seenRuns = new Set();
-  for (const r of findRuns(new Map())) {
+  for (const r of runs) {
     const real = realDir(r.runDir);
     if (seenRuns.has(real)) continue;
     seenRuns.add(real);
@@ -1158,7 +1154,7 @@ function taskList() {
   const runsIn = (dir) => runsByRoot.get(dir) ?? [];
   const repos = [...new Set(repoCandidates().map(realDir))].map((dir) => {
     let tasks = []; try { tasks = parseTasks(readFileSync(path.join(dir, '.takt', 'tasks.yaml'), 'utf8'), dir); } catch {}
-    return { dir, name: path.basename(dir), goals: new Map(readGoals(dir).map((g) => [g.goalId, { ...g, tasks: [] }])),
+    return { dir, name: path.basename(dir),
       entries: tasks.map((t) => ({ t, worktree: t.worktree_path ? realDir(t.worktree_path) : null, run: null, oldRuns: [] })) };
   });
   // 1つの run を 2枚のタイルにしない。複数のタスクが同じ worktree を使うことがあるので、全タスクの新しい run を決めてから、残りを古い run にする
@@ -1173,6 +1169,11 @@ function taskList() {
     e.oldRuns = runsIn(e.worktree).filter((r) => !usedRuns.has(r));
     for (const r of e.oldRuns) usedRuns.add(r);
   }
+  return { repos, entries, runsByRoot, usedRuns };
+}
+function taskList() {
+  const { repos, entries, runsByRoot, usedRuns } = assignRuns(findRuns(new Map()));
+  for (const repo of repos) repo.goals = new Map(readGoals(repo.dir).map((g) => [g.goalId, { ...g, tasks: [] }]));
   const loose = [];
   for (const { e: { t, run, oldRuns }, repo } of entries) {
     const label = taskTitle(t);

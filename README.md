@@ -81,7 +81,7 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
 - **Back to the manager**: for a run of a task that belongs to a goal, a "マネージャー" (manager) row is added above the "リポジトリ" (repository) row of the "タスク" (task) panel. Its value is a button with the manager's icon and name.
   - Click it to open that manager's tab in the list with the "すべて" (all) filter. Managers are grouped the same way as the tabs of the list.
   - A long name is not cut but wrapped.
-  - It is not shown for a run of a task that does not belong to a goal ("バラ"), for a run with no task in `tasks.yaml`, or when started with `<run_dir>`.
+  - It is not shown for a run of a task that does not belong to a goal ("バラ"), for a run with no task in `tasks.yaml`, for a run that is not in the list (one kept where the dashboard does not look and opened with `?run=`), or when started with `<run_dir>`.
 - **Links to the repository, Issue and PR**: "リポジトリ" (repository), "Issue" and "PR" in the "タスク" (task) panel are links. The "PR" row appears for a run where takt created a PR, and for a run that reviewed a PR (the task has `pr_number`, or the task text contains a number such as `PR #19`).
   - The "Issue" row shows the task's `issue:` number first, followed by numbers written as `Issue #50` in the task text (duplicates are removed). A bare number such as `#50` is not treated as an Issue.
   - The link targets come from the `pr_url` that takt writes to `tasks.yaml` (only on tasks where it created a PR). `.git/config` is not read.

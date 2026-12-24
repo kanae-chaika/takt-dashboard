@@ -146,6 +146,32 @@ test('同じ worktree にバラのタスクが先にあると、待機中に戻�
   assert.equal(await managerOf(w, runDir), null);
 });
 
+// run_slug の無い失敗のタスク。一覧は、同じ worktree の最新の run をこのタスクに結び付ける
+test('同じ worktree のバラのタスクの後に、run_slug の無い失敗したゴールのタスクがあるとき、最新の run の manager は、一覧がその run を入れるマネージャーと同じ', async (t) => {
+  const w = createWorld(t), repo = w.repo('epsilon');
+  w.goal(repo, uuid('4'), { objective: 'epsilon のゴール' });
+  const { worktree, runDirs: [first] } = w.startedTask(repo, { name: 'loose', summary: 'バラ', runs: [{ slug: '20261218-000000-loose', startTime: day(18) }] });
+  const slug = '20261219-000000-goal', runDir = w.run(worktree, slug, { startTime: day(19) });
+  const goalTask = { goal_id: uuid('4'), summary: 'ゴール', worktree_path: worktree, created_at: day(1), started_at: 'null', completed_at: 'null', owner_pid: 'null' };
+  w.task(repo, { ...goalTask, name: 'failed', status: 'failed' });
+  w.task(repo, { ...goalTask, name: 'goal', status: 'pending', run_slug: slug });
+  await w.start();
+  const list = await getJson(w, '/api/tasks');
+  assert.ok(list.managers.some((m) => m.goals.some((g) => g.tasks.some((x) => x.runDir === runDir))), '一覧のゴールに run が無い（fixture の誤り）: ' + JSON.stringify(list));
+  assert.deepEqual(await managerOf(w, runDir), { kind: 'repo', key: repo, name: 'epsilon' });
+  assert.equal(await managerOf(w, first), null);
+});
+
+// README の案内どおり、一覧で探さない場所に写した run を ?run= で開くとき。tasks.yaml には同じ run_slug が残っている
+test('一覧に出ない場所（リポジトリの中の、探さないディレクトリ）に写したゴールの run では、manager は null（タブを開いても、その run が無いため）', async (t) => {
+  const { w, repo, runDir } = repoRunWorld(t);
+  const saved = path.join(repo, 'saved', '.takt', 'runs', path.basename(runDir)), direct = path.join(repo, '.takt', 'archive', path.basename(runDir));
+  for (const dir of [saved, direct]) fs.cpSync(runDir, dir, { recursive: true });
+  await w.start();
+  assert.equal((await managerOf(w, runDir))?.key, repo);
+  for (const dir of [saved, direct]) assert.equal(await managerOf(w, dir), null, dir);
+});
+
 // ゴールのタスクの worktree_path がリポジトリそのものを指すとき。taskForRun は同じ worktree の別の run（やり直す前の run）にもタスクを返すが、
 // リポジトリの直下には関係の無い run もあるので、一覧はタスクの run_slug の run だけをゴールに入れる
 test('worktree_path がリポジトリの直下を指すゴールのタスクがあっても、関係の無い直下の run の manager は、一覧と同じく null', async (t) => {
