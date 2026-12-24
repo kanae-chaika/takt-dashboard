@@ -239,8 +239,8 @@
   .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
   /* タスクの 1行（状態・タイトル・補足）。タイトルは切らずに折り返す。補足は右に寄せ、長いときは行の 4割までで折り返す */
   .trow { display:grid; grid-template-columns:5em minmax(0,1fr) fit-content(40%); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
-  /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
-  a.trow { border-color:var(--line); background:#0d110f; }
+  /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。枠の色は「全体」のカードと同じ。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
+  a.trow { border-color:rgba(233,245,238,.4); background:#0d110f; }
   a.trow:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
   .trows { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
   /* 行の状態は、色の付いた文字だけにする（.badge の丸い地と余白を外す） */
