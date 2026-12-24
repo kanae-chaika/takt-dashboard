@@ -793,6 +793,8 @@ const ICON_ALL = iconSvg('<rect x="2" y="2" width="5" height="7" rx="1"/><rect x
 const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>');
 // 点は、長さの無い線を丸い端で描く（.ic は塗らずに線で描くため）
 const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
+// 「完了したゴール」の開閉の矢印。閉じているときの向き（右）で描き、開いたら CSS で下に回す
+const ICON_CHEVRON = iconSvg('<path d="M6 3.5L10.5 8L6 12.5"/>');
 const isDone = (x) => x.group === 'failed' || x.group === 'completed';
 const countOf = (tasks, group) => tasks.filter((x) => x.group === group).length;
 const minutes = (ms) => ms >= 0 ? Math.floor(ms / 60000) + '分' : '';
@@ -994,7 +996,8 @@ function allHtml(d, sums){
   const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
   const cards = '<div class="sum">' + sums.map((s) => '<button type="button" class="sumc" data-tab="' + listKeys.tab.indexOf(s.tab) + '"><span class="sumn">' + esc(s.name) + '</span> <span class="svs">' + GROUP_ORDER.map((group) => count(s, group)).join(' ') + '</span></button>').join('') + '</div>';
   const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
-  return '<div class="all">' + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
+  // マネージャーが無く「バラ」だけのときは、見出しと中身が食い違うので出さない
+  return '<div class="all">' + (d.managers.length ? '<h2 class="rh">マネージャー</h2>' : '') + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
 }
 // マネージャーのタブ。「完了したゴール N件」などを押すと、そのボタンの下に終わったゴールを出す。
 // ボタンは開いても同じ位置に残し、もう一度押すと閉じる（終わったゴールの並びは長く、下に「閉じる」を出すと、閉じるのに一番下まで動くことになるため）
@@ -1002,7 +1005,7 @@ function mgrHtml(m){
   const { open, done } = mgrGoals(m, listFilter), isDoneShown = openMgrs.has(listTab) && done.length > 0;
   if (!open.length && !done.length) return NO_MATCH;
   const html = (goals) => goals.map((g) => goalHtml(g, m.kind === 'workspace')).join('');
-  return html(open) + (done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="' + isDoneShown + '">' + doneGoalsLabel(done) + '</button>' : '') + (isDoneShown ? html(done) : '');
+  return html(open) + (done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="' + isDoneShown + '">' + ICON_CHEVRON + doneGoalsLabel(done) + '</button>' : '') + (isDoneShown ? html(done) : '');
 }
 function looseHtml(tasks){
   const { rows, hidden, isClosable } = looseRows(tasks, listFilter, isLooseOpen);
