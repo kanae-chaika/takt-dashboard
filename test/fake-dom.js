@@ -107,8 +107,8 @@ class FakeElement {
   addEventListener(t, fn) { this.listeners.add(t, fn); }
   removeEventListener(t, fn) { this.listeners.remove(t, fn); }
   dispatchEvent(ev) { return this.ownerDocument.dispatch(this, ev); }
-  // ブラウザでフォーカスできる要素だけ受け付ける（href の無い <a> や tabindex の無い <div> はフォーカスできない）
-  get isFocusable() { return this.localName === 'button' || this.localName === 'select' || this.hasAttribute('tabindex') || (this.localName === 'a' && this.hasAttribute('href')); }
+  // ブラウザでフォーカスできる要素だけ受け付ける（href の無い <a>・tabindex の無い <div>・disabled のボタンはフォーカスできない）
+  get isFocusable() { return !this.hasAttribute('disabled') && (this.localName === 'button' || this.localName === 'select' || this.hasAttribute('tabindex') || (this.localName === 'a' && this.hasAttribute('href'))); }
   focus() { if (this.isConnected && this.isFocusable) this.ownerDocument._focused = this; }
   click() { this.dispatchEvent(new FakeEvent('click')); }
   showPicker() {}

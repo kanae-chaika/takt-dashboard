@@ -531,8 +531,8 @@ document.getElementById('vsteps').addEventListener('click', (e) => {
   if (vi < 0) showJudge(viewerStep.judge); else openReport(viewerStep.reps[vi], viewerStep);
 });
 function noteOpener(el){ viewerOpener = locate(el); viewerGen++; }
-// 一覧の要素から開いたとき。描き直された後は、一覧のフォーカスのキーで探し直す
-function noteListOpener(el){ const key = listFocusKey(el); viewerOpener = { el, find: () => listElOf(key) }; viewerGen++; }
+// 一覧の要素から開いたとき。描き直された後は、一覧のフォーカスのキーで探し直す。押せなくなっていたら（目的が 2行に収まった）、同じまとまりに戻す
+function noteListOpener(el){ const key = listFocusKey(el), frameKey = frameKeyOf(el); viewerOpener = { el, find: () => listElOf(key) ?? (frameKey && listElOf(frameKey)) }; viewerGen++; }
 // showModal で背景を操作できなくし（Tab・クリックとも）、フォーカスを中へ移す。開いたまま別の内容に切り替えるときは呼び直さない
 function showViewer(){
   const v = document.getElementById('viewer'), html = document.documentElement;
@@ -545,7 +545,7 @@ function closeViewer(){ const v = document.getElementById('viewer'); if (v.open)
 // Esc（dialog 標準）・×・背景のどれで閉じてもここを通る
 document.getElementById('viewer').addEventListener('close', () => {
   const o = viewerOpener; viewerOpener = null; if (!o) return;
-  const el = o.el.isConnected ? o.el : o.find ? o.find() : relocate(o);
+  const el = o.el.isConnected && !o.el.hasAttribute('disabled') ? o.el : o.find ? o.find() : relocate(o);
   if (el) el.focus();
 });
 // 背景（モーダルの外側）クリックで閉じる。box 内で文字選択して外で離した場合は閉じない（mousedown も背景のときだけ）
@@ -973,7 +973,12 @@ function fitTabNames(){
 window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); fitGoals(); refreshTip(); });
 // ゴールの目的が 2行（app.css の .got）に入りきらないときだけ、押せるようにする（全文が見えているときは、開いても同じ文しか無いため）。描き直し・幅が変わったときに呼ぶ
 function fitGoals(){
-  for (const go of document.querySelectorAll('#app .go')) { const t = go.querySelector('.got'); if (t.scrollHeight > t.clientHeight) go.removeAttribute('disabled'); else go.setAttribute('disabled', ''); }
+  for (const go of document.querySelectorAll('#app .go')) {
+    const t = go.querySelector('.got');
+    if (t.scrollHeight > t.clientHeight) { go.removeAttribute('disabled'); continue; }
+    if (go === document.activeElement) go.closest('[data-frame]').focus({ preventScroll: true }); // 押せなくするとフォーカスが失われるので、先に同じゴールへ移す
+    go.setAttribute('disabled', '');
+  }
 }
 function openGoalText(go){
   noteListOpener(go);
@@ -1039,8 +1044,10 @@ function listFocusKey(el){
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (el.dataset.open === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
-// listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
-const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === key) ?? null;
+// listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）。押せないボタン（2行に収まった目的）はフォーカスを受け取れないので除く
+const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => !x.hasAttribute('disabled') && listFocusKey(x) === key) ?? null;
+// el の入っているまとまり（ゴール・バラ）のキー。無ければ null
+const frameKeyOf = (el) => { const frame = el.closest('[data-frame]'); return frame && listFocusKey(frame); };
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
 let doneListTab = null; // 描いてある「完了したゴール」の並び（.mdl）が、どのタブのものか
 function renderList(focusTo, winY = window.scrollY){
@@ -1048,7 +1055,7 @@ function renderList(focusTo, winY = window.scrollY){
   const doneTop = app.querySelector('.mdl')?.scrollTop ?? 0;
   const fa = document.activeElement, focused = focusTo ?? (fa && app.contains(fa) ? listFocusKey(fa) : null);
   // フォーカスしている行がたたまれて消えたとき（実行中のタスクが終わったなど）の移し先: 同じまとまり（ゴール・バラ）、無ければ選んでいるタブ
-  const frame = focused && fa && app.contains(fa) ? fa.closest('[data-frame]') : null, frameKey = frame && listFocusKey(frame);
+  const frameKey = focused && fa && app.contains(fa) ? frameKeyOf(fa) : null;
   // URL のタブが見つからないとき・開いていたタブのマネージャーやバラのタスクが無くなったときは、全体を開く。
   // 絞り込みも「すべて」に戻し、URL を書き直す（タブの無い URL の絞り込みを無視するのと同じ。URL と表示を食い違わせない）
   if (resolveTab(listData, listTab) !== listTab) { listTab = 'all'; listFilter = 'all'; showListUrl(); }

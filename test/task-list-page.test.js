@@ -1659,6 +1659,34 @@ test('ゴールの目的は、2行に入りきらないときだけ押せる。�
   assert.equal(go(LONG_OBJECTIVE).hasAttribute('disabled'), true);
 });
 
+test('フォーカスしているゴールの目的が、2行に収まって押せなくなったら、フォーカスは同じゴールに移る（幅が変わったとき・描き直したとき）', async (t) => {
+  const { page, go, cut, redraw } = await openGoalPage(t);
+  const frame = () => goalFrame(page.app, LONG_OBJECTIVE);
+  go(LONG_OBJECTIVE).focus();
+  assert.ok(activeOf(page) === go(LONG_OBJECTIVE), '目的にフォーカスできていない（fixture の誤り）');
+  cut.delete(LONG_OBJECTIVE);
+  page.resize();
+  assert.ok(activeOf(page) === frame(), '幅が変わったときに、同じゴールに移っていない');
+  cut.add(LONG_OBJECTIVE);
+  page.resize();
+  go(LONG_OBJECTIVE).focus();
+  cut.delete(LONG_OBJECTIVE);
+  await redraw('2行に収まった後の描き直し');
+  assert.equal(go(LONG_OBJECTIVE).hasAttribute('disabled'), true);
+  assert.ok(activeOf(page) === frame(), '描き直したときに、同じゴールに移っていない');
+});
+
+test('ゴールの目的の表示窓を開いているあいだに、目的が2行に収まって押せなくなったら、閉じた後のフォーカスは同じゴールに移る', async (t) => {
+  const { page, go, viewer, cut } = await openGoalPage(t);
+  go(LONG_OBJECTIVE).focus();
+  go(LONG_OBJECTIVE).click();
+  assert.equal(viewer.open, true, '表示窓が開かない');
+  cut.delete(LONG_OBJECTIVE);
+  page.resize();
+  viewer.close();
+  await waitFor(() => activeOf(page) === goalFrame(page.app, LONG_OBJECTIVE), '閉じた後の、同じゴールへのフォーカス');
+});
+
 test('ゴールの目的は 2行で切る（app.css）', () => {
   const got = cssRules().find((x) => x.sel === '.got');
   assert.match(got?.body ?? '', /-webkit-line-clamp:\s*2\b/);
