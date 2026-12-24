@@ -994,7 +994,7 @@ function allHtml(d, sums){
   const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
   const cards = '<div class="sum">' + sums.map((s) => '<button type="button" class="sumc" data-tab="' + listKeys.tab.indexOf(s.tab) + '"><span class="sumn">' + esc(s.name) + '</span> <span class="svs">' + GROUP_ORDER.map((group) => count(s, group)).join(' ') + '</span></button>').join('') + '</div>';
   const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
-  return cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '');
+  return '<div class="all">' + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
 }
 // マネージャーのタブ。「完了したゴール N件」などを押すと、そのボタンの下に終わったゴールを出す。
 // ボタンは開いても同じ位置に残し、もう一度押すと閉じる（終わったゴールの並びは長く、下に「閉じる」を出すと、閉じるのに一番下まで動くことになるため）

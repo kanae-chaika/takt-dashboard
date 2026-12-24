@@ -214,7 +214,9 @@
   .tab .n-failed { color:var(--err); }
   .tabc { flex:1; min-width:0; padding:20px 24px; }
   /* 「全体」の件数のカード。マネージャーとバラを 1つずつ白い枠で囲む。名前と件数を近くに置き、カードの幅は中身によらずそろえる。0件（–）は薄くする */
-  .sum { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); gap:12px; }
+  .sum { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),220px)); gap:12px; }
+  /* 「全体」の中身は 916px（カード 4枚分）まで。広い画面で、行の左のタイトルと右の補足が離れすぎないように */
+  .all { max-width:916px; }
   .sumc { display:flex; flex-direction:column; justify-content:space-between; gap:10px; margin:0; padding:12px 14px; border:1px solid var(--fg); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
   .sumc:hover { background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
@@ -231,7 +233,7 @@
   .trow { display:grid; grid-template-columns:5em minmax(0,1fr) fit-content(40%); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
   /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
   a.trow { border-color:var(--line); background:#0d110f; }
-  a.trow:hover { border-color:var(--acc); background:rgba(233,245,238,.06); }
+  a.trow:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
   .trows { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
   /* 行の状態は、色の付いた文字だけにする（.badge の丸い地と余白を外す） */
   .trow .badge { padding:0; border-radius:0; background:none; overflow-wrap:anywhere; }
@@ -244,13 +246,17 @@
   .filters button[aria-pressed="true"] { color:var(--fg); background:rgba(115,205,162,.12); border-color:var(--ok); }
   .filters + .trows, .filters + .muted { margin-top:10px; }
   /* ゴールの小見出し（目的・状態の印・完了した数 / タスクの数・PR）と、その下の行。枠では囲まない */
-  .goal { margin-top:24px; }
-  .filters + .goal { margin-top:18px; }
-  .gh { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding:0 4px 4px; }
+  /* ゴールごとのまとまりが分かるよう、ゴールの間はゴールの中より大きく空け、タスクの行は目的より字下げする */
+  .goal { margin-top:72px; }
+  .goal .trows, .goal .more { margin-left:24px; }
+  .goal .more { width:auto; }
+  .filters + .goal { margin-top:26px; }
+  .mdone + .goal { margin-top:28px; }
+  .gh { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; padding:0 4px 12px; }
   .go { min-width:0; padding:0; border:none; background:none; color:inherit; font:inherit; font-weight:600; font-size:15px; line-height:1.45; text-align:left; }
   .go:disabled { cursor:auto; user-select:text; -webkit-user-select:text; }
-  /* 押せるときは、カーソルを置くと背景を明るくする。影で外へ広げるのは、文字の位置を動かさずに余白を付けるため */
-  .go:not(:disabled):hover { background:rgba(233,245,238,.1); box-shadow:0 0 0 4px rgba(233,245,238,.1); }
+  /* 押せるときは、カーソルを置くと文字を薄くする */
+  .go:not(:disabled):hover { opacity:.65; }
   .got { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
   .gm { overflow-wrap:anywhere; }
   .gm .muted { display:inline-block; max-width:100%; }
@@ -268,7 +274,7 @@
   .more { display:block; width:100%; margin-top:10px; padding:2px 4px; border:none; color:var(--dim); font-size:12px; text-align:left; scroll-margin:110px 0 20px; }
   .more:hover { color:var(--fg); }
   /* 「完了したゴール N件」は、ゴールの中の「ほか N件を表示」と見分けられるよう、線で区切って間を空け、見出しの大きさにする */
-  .mdone { margin-top:36px; padding:16px 4px 4px; border-top:1px solid var(--line); border-radius:0; color:var(--fg); font-size:15px; font-weight:600; }
+  .mdone { margin-top:72px; padding:16px 4px 4px; border-top:1px solid var(--line); border-radius:0; color:var(--fg); font-size:15px; font-weight:600; }
   .mdone:hover { background:rgba(233,245,238,.06); }
   .mdone::before { content:'› '; }
   .mdone[aria-expanded="true"]::before { content:'⌄ '; }
@@ -282,6 +288,8 @@
     /* 末尾の 8文字と「…」が 110px に入らないとき（末尾が全角のときなど）だけ、両方が見える幅まで広げる。data-wide は app.js の fitTabNames が付ける */
     .tab .tn[data-wide] { max-width:none; }
     .tabc { padding:16px 12px; }
+    .sum { grid-template-columns:minmax(0,1fr); }
+    .goal .trows, .goal .more { margin-left:0; }
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }
   }
