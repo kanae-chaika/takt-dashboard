@@ -961,8 +961,8 @@ function fitTabNames(){
     if (th.scrollWidth > room) tn.setAttribute('data-wide', '');
   }
 }
-// 幅が変わると名前を切るかが変わるので、左のタブの吹き出しは出し直す（名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
-window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); if (tipFor?.matches('.tab')) refreshTip(); });
+// 幅が変わると要素が動き、左のタブの名前を切るかも変わるので、吹き出しを出し直す（位置を合わせ、名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
+window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); refreshTip(); });
 // 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる。
 // 件数が無くても aria-label を付ける（名前を切ったとき、文字のままだと「…」で切った名前を読み上げるため）
 function tabHtml(tab, icon, name, counts){
@@ -1020,9 +1020,9 @@ function listFocusKey(el){
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
 const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
-// focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す
-function renderList(focusTo){
-  const app = document.getElementById('app'), winY = window.scrollY;
+// focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
+function renderList(focusTo, winY = window.scrollY){
+  const app = document.getElementById('app');
   const fa = document.activeElement, focused = focusTo ?? (fa && app.contains(fa) ? listFocusKey(fa) : null);
   // URL のタブが見つからないとき・開いていたタブのマネージャーやバラのタスクが無くなったときは、全体を開く。
   // 絞り込みも「すべて」に戻し、URL を書き直す（タブの無い URL の絞り込みを無視するのと同じ。URL と表示を食い違わせない）
@@ -1289,8 +1289,13 @@ function startListPage(){
   else if (urlFilter !== null) showListUrl();
   document.getElementById('runsel').hidden = true;
   loadListRuns();
-  // タブを選ぶ。focusTo は renderList と同じ
-  const selectTab = (tab, focusTo) => { listTab = tab; showListUrl(); renderList(focusTo); };
+  // タブを選ぶ。focusTo は renderList と同じ。別のタブに移ったら先頭から見せる（前のタブのスクロール位置のままだと、絞り込みのボタンや最初のゴールが隠れるため）。
+  // タブが多くて、選んだタブが画面の外に出るときは、見える位置まで動かす（矢印キーで下のタブへ移っているときに見失わないため）
+  const selectTab = (tab, focusTo) => {
+    const isMoved = tab !== listTab;
+    listTab = tab; showListUrl(); renderList(focusTo, isMoved ? 0 : undefined);
+    if (isMoved && document.activeElement?.matches?.('.tab')) document.activeElement.scrollIntoView?.({ block: 'nearest' });
+  };
   document.addEventListener('click', (e) => {
     if (!listData || !e.target.closest) return;
     // 左のタブと、「全体」の表の行。表の行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
@@ -1322,13 +1327,15 @@ function startListPage(){
   // タブにフォーカスがあるときは、上下の矢印キーで隣のタブへ移って開く（端では動かない）。ページはスクロールさせない
   document.addEventListener('keydown', (e) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[e.key], el = e.target.closest?.('.tab');
-    if (!step || !el || !listData) return;
+    if (!step || !el || !listData || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return; // 修飾キー付き（macOS の Cmd+↓ でページの末尾へ、など）はブラウザの動作のままにする
     e.preventDefault();
     const tab = listKeys.tab[Number(el.dataset.tab) + step];
     if (tab) selectTab(tab, tabFocusKey(tab));
   });
 }
 if (isListPage) startListPage();
+// ロゴで一覧に戻ったときも ?demo=1 を残す（外れると、一覧に実名が出るため）
+if (DEMO) document.querySelector('header h1 a').setAttribute('href', listUrl('all', 'all'));
 if (!isFixedRun) document.getElementById('latest').addEventListener('click', openLatestRun);
 const poll = isListPage ? tickTasks : tick;
 poll(); setInterval(poll, 2000);

@@ -1109,9 +1109,8 @@ function managerOf(repoDir, workspaces) {
   const ws = workspaces.find((w) => w.repoDirs.has(repoDir));
   return ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repoDir, name: path.basename(repoDir) };
 }
-// タイルの状態の分類。件数・並び順・画面の絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
+// タイルの状態の分類。並び順・画面の件数と絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
 const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
-const GROUP_ORDER = ['pending', 'running', 'failed', 'completed'];
 // 並び順: 待機中（追加が新しい順）→ 実行中（開始が新しい順）→ 終わったもの（失敗・中断と完了を分けず、終わった時刻が新しい順。同じなら開始が新しい順）
 const tileRank = (x) => x.group === 'pending' ? 0 : x.group === 'running' ? 1 : 2;
 function byTileOrder(a, b) {
@@ -1206,21 +1205,13 @@ function taskList() {
     }
   }
   const list = [...managers.values()];
-  // 中止したゴールは、takt が executionStatus だけを aborted にして status（awaiting_merge など）を残す。takt 0.79.0 の isGoalFinished（dist/infra/goals/activity.js）と同じく終わったゴールとして、status の件数には入れず「中止」として数える
-  const countKey = (g) => g.executionStatus === 'aborted' ? 'aborted' : g.status;
-  for (const m of list) {
-    m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
-    m.goalCounts = Object.fromEntries(['created', 'awaiting_merge', 'completed', 'aborted'].map((key) => [key, m.goals.filter((g) => countKey(g) === key).length]));
-  }
-  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（一覧の先頭が「終了したゴール」のボタンだけの枠にならないよう）。
+  for (const m of list) m.goals.sort(byRunningThenNew(hasRunning, (g) => timeOf(g.createdAt)));
+  // ゴールが全部「完了」のマネージャーは、作成日時が新しくても、終わっていないゴールのあるマネージャーより下に置く（先頭のタブを開いたときに、たたんだ「完了したゴール N件」だけにならないよう）。
   // 実行中のタスクは、「完了」のゴールの中のものも数える（動いているものを下に埋めない。画面もそのゴールはたたまない）
   const hasRunningGoal = (m) => m.goals.some(hasRunning), hasOpenGoal = (m) => m.goals.some((g) => g.status !== 'completed');
   const newestGoalMs = (m) => Math.max(...m.goals.map((g) => timeOf(g.createdAt)));
   list.sort((a, b) => byFlag(hasRunningGoal)(a, b) || byFlag(hasOpenGoal)(a, b) || newestGoalMs(b) - newestGoalMs(a));
-  const all = [...list.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...loose];
-  const counts = { all: all.length };
-  for (const group of GROUP_ORDER) counts[group] = all.filter((x) => x.group === group).length;
-  return { counts, managers: list, loose };
+  return { managers: list, loose };
 }
 
 // ---------- HTML ----------

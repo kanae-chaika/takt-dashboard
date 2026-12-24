@@ -543,6 +543,41 @@ test('タブにフォーカスして下の矢印キーを押すと、次のタ�
   assert.deepEqual(selectedTabs(page, TABS), [WS]);
 });
 
+test('修飾キー付きの上下の矢印キーでは、タブを移らず、ブラウザの動作（Cmd+↓ でページの末尾へ、など）を止めない', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w);
+  tabNamed(page, ALL).focus();
+  for (const mod of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) {
+    const e = new FakeEvent('keydown', { key: 'ArrowDown', [mod]: true });
+    activeOf(page).dispatchEvent(e);
+    assert.equal(Boolean(e.defaultPrevented), false, mod + ': ブラウザの動作を止めた');
+    assert.deepEqual(selectedTabs(page, TABS), [ALL], mod + ': タブを移った');
+  }
+});
+
+test('別のタブに移ると先頭から見せる（表の行・タブ・矢印キー）。選んでいるタブを押し直したとき・絞り込みを押したときは、スクロール位置を保つ', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w);
+  const topAfter = (act) => { page.ctx.scrollY = 321; page.scrolls.length = 0; act(); const last = page.scrolls.at(-1); assert.ok(last, 'scrollTo を呼んでいない'); return last[1]; };
+  assert.equal(topAfter(() => sumButton(page, 'gamma').click()), 0, '表の行');
+  assert.equal(topAfter(() => tabNamed(page, WS).click()), 0, 'タブ');
+  tabNamed(page, WS).focus();
+  assert.equal(topAfter(() => activeOf(page).dispatchEvent(new FakeEvent('keydown', { key: 'ArrowDown' }))), 0, '矢印キー');
+  assert.deepEqual(selectedTabs(page, TABS), ['gamma']);
+  assert.equal(topAfter(() => tabNamed(page, 'gamma').click()), 321, '選んでいるタブの押し直し');
+  assert.equal(topAfter(() => page.app.querySelector('button[data-filter="completed"]').click()), 321, '絞り込み');
+});
+
+test('?demo=1 では、ヘッダーのロゴで一覧に戻っても ?demo=1 が残る（一覧でも run の詳細でも）。付けていなければ / のまま', async (t) => {
+  const { w } = await standardWorld(t);
+  const run = runOfRow(rows((await openListAt(w, 'gamma')).app).find((x) => runOfRow(x)));
+  const logo = async (search) => (await openPage(w, search)).document.querySelector('header h1 a').getAttribute('href');
+  assert.equal(await logo('?demo=1'), '/?demo=1');
+  assert.equal(await logo('?run=' + encodeURIComponent(run) + '&demo=1'), '/?demo=1');
+  assert.equal(await logo(''), '/');
+  assert.equal(await logo('?run=' + encodeURIComponent(run)), '/');
+});
+
 // ---------- 左のタブの長い名前 ----------
 // 長い名前は、折り返さずに真ん中を「…」で省略して 1行に収め、末尾の 8文字は必ず残す。全文は吹き出しで出し、読み上げる名前も全文にする。件数は省略しない。
 // 「全体」の表では省略せずに折り返す。レイアウトは計算しないので、幅（広い幅ではタブの列、720px 以下では 110px）と「…」の前後のすき間は、app.css の指定の文字で見る
@@ -1520,6 +1555,20 @@ test('ページをスクロールすると吹き出しが消え（カーソル�
   top = 180;
   await redraw('要素が動く描き直し');
   assert.equal(isTipShown(), false, '要素が動いても元の位置に残った');
+});
+
+test('ゴールの目的の吹き出しは、ウィンドウの幅が変わって目的が動いたら、動いた先に出し直す', async (t) => {
+  const { page } = await openGoalPage(t);
+  const tip = page.document.getElementById('tip');
+  let at = [244, 120];
+  placeAt(t, page, (el) => el.matches('.go') ? at : null);
+  tabKeyTo(page, page.app.querySelector('.go'));
+  assert.equal(tip.hidden, false, 'Tab キーで吹き出しが出ていない');
+  const before = [tip.style.left, tip.style.top];
+  at = [16, 159];
+  page.resize();
+  assert.equal(tip.hidden, false, '目的は画面の中にあるのに、吹き出しが消えた');
+  assert.notDeepEqual([tip.style.left, tip.style.top], before, '元の位置に取り残された');
 });
 
 test('Tab で出した吹き出しは、スクロールで選んだ要素に付いていき、画面の外へ出たら消える。中を押した後は、描き直しても同じ位置に残る', async (t) => {
