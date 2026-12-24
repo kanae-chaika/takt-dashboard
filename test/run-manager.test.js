@@ -133,6 +133,22 @@ test('待機中に戻したゴールのタスク（run_slug が残る）のリ�
   assert.equal(await managerOf(w, runDir), null);
 });
 
+// ゴールのタスクの worktree_path がリポジトリそのものを指すとき。taskForRun は同じ worktree の別の run（やり直す前の run）にもタスクを返すが、
+// リポジトリの直下には関係の無い run もあるので、一覧はタスクの run_slug の run だけをゴールに入れる
+test('worktree_path がリポジトリの直下を指すゴールのタスクがあっても、関係の無い直下の run の manager は、一覧と同じく null', async (t) => {
+  const { w, repo, runDir } = repoRunWorld(t);
+  const other = w.run(repo, '20261219-000000-other', { startTime: day(19) });
+  const yaml = path.join(repo, '.takt', 'tasks.yaml');
+  const text = fs.readFileSync(yaml, 'utf8');
+  fs.writeFileSync(yaml, text.replace(/^( *)run_slug:.*$/m, (line, indent) => line + '\n' + indent + 'worktree_path: ' + repo));
+  assert.notEqual(fs.readFileSync(yaml, 'utf8'), text, 'worktree_path を足せていない（fixture の誤り）');
+  await w.start();
+  const list = await getJson(w, '/api/tasks');
+  assert.ok(list.loose.some((x) => x.runDir === other), '一覧のバラに run が無い: ' + JSON.stringify(list.loose));
+  assert.equal(await managerOf(w, other), null);
+  assert.equal((await managerOf(w, runDir))?.key, repo);
+});
+
 test('候補（--roots）に無いリポジトリの、worktree の無いゴールのタスクの run では、manager は null（一覧にそのタブが無いため）', async (t) => {
   const { w, repo, runDir } = repoRunWorld(t);
   // 一覧で manager が付く内容（上のテスト）を、そのまま --roots の外へ写し、そちらの run を開く

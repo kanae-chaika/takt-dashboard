@@ -490,7 +490,7 @@ function setViewerTitle(text, hover = ''){ const t = document.getElementById('vt
 function fillViewer(text, fontSize, isReport){
   const body = document.getElementById('vbody'), md = document.getElementById('vmd');
   document.querySelector('#viewer .box').style.width = ''; isWidthFitted = false; // 判定・エラー・別のレポートは既定の幅（app.css の min(1000px,100%)）から決め直す
-  body.textContent = text; body.style.fontSize = fontSize;
+  body.textContent = text; body.style.fontSize = fontSize; body.style.overflowWrap = '';
   let html = null;
   if (isReport) try { html = renderMarkdown(text); } catch {} // 変換に失敗しても、元のテキストでは読めるようにする
   hasPreview = html !== null; md.innerHTML = html ?? '';
@@ -833,8 +833,9 @@ function demoizeList(d){
   return d;
 }
 
-// 新しさを比べる時刻。待機中は追加、実行中は開始、終わったものは終わった時刻（同じなら開始）。サーバーの並び（bin/takt-dashboard の byTileOrder）と同じ項目
-const taskTimes = (x) => x.group === 'pending' ? [startMs(x.createdAt) || 0, 0] : x.group === 'running' ? [startMs(x.startTime) || 0, 0] : [startMs(x.endTime) || 0, startMs(x.startTime) || 0];
+// 新しさを比べる時刻。待機中は追加、実行中は開始、終わったものは終わった時刻（同じなら開始）。サーバーの並び（bin/takt-dashboard の byTileOrder）と同じ項目。
+// 終わった時刻の無いもの（run が見つからない中断など）は開始で代える（0 のままだと、最近のものでも一番下に並ぶため）
+const taskTimes = (x) => x.group === 'pending' ? [startMs(x.createdAt) || 0, 0] : x.group === 'running' ? [startMs(x.startTime) || 0, 0] : [startMs(x.endTime) || startMs(x.startTime) || 0, startMs(x.startTime) || 0];
 const byNewest = (a, b) => { const [a1, a2] = taskTimes(a), [b1, b2] = taskTimes(b); return b1 - a1 || b2 - a2; };
 // 実行中 → 待機中 → 終わったもの（失敗と完了）の順。同じ中では新しい順。
 // 失敗を完了より上に集めないのは、たたみを開いたときに、古い失敗が新しい完了より上に並ばないように。実行中と待機中は、終わったタスクに埋もれないよう上に残す
@@ -979,6 +980,7 @@ function openGoalText(go){
   setViewerTitle('ゴールの目的');
   setViewerStep(null);
   fillViewer(go.textContent, '13px');
+  document.getElementById('vbody').style.overflowWrap = 'anywhere'; // 空白の無い長い URL・パスで横スクロールにしない。レポートなどの元のテキストは今までどおり
   showViewer();
 }
 // 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる。
@@ -1283,7 +1285,11 @@ function startListPage(){
     if (!step || !el || !listData || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return; // 修飾キー付き（macOS の Cmd+↓ でページの末尾へ、など）はブラウザの動作のままにする
     e.preventDefault();
     const tab = listKeys.tab[Number(el.dataset.tab) + step];
-    if (tab) selectTab(tab, tabFocusKey(tab));
+    if (!tab) return;
+    selectTab(tab, tabFocusKey(tab));
+    // 名前が入るタブから移ったときは、出している吹き出しが無く、描き直し（refreshTip）では出ないので、ここで出す
+    const cutTab = tipElOf(document.activeElement);
+    if (cutTab) { cancelHideTip(); showTip(cutTab); isTipByKey = true; }
   });
 }
 if (isListPage) startListPage();

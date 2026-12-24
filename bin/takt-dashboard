@@ -1043,7 +1043,10 @@ function state(sel, showAll = false) {
   const repoDir = tasks.path ? realDir(path.dirname(path.dirname(tasks.path))) : null;
   // worktree の無いタスク（ゴールのマージのタスクなど。リポジトリの直下で動く）の run は taskForRun では引けない。
   // 一覧はリポジトリの直下の run を同じリポジトリのタスクと run_slug で結び付ける（currentRunOf）ので、同じ条件で引く
-  const managerTask = task ?? (repoDir && realDir(active.root) === repoDir ? (taskCache.get(active.root) ?? []).find((t) => isTaskRun(t, active.meta)) ?? null : null);
+  // taskForRun は、同じ worktree の別の run にもタスクを返す（やり直す前の run のため）。リポジトリの直下には関係の無い run もあるので、直下では run_slug の一致だけで決める（run_slug がまだ無い実行中のタスクは除く）
+  const isRepoRun = repoDir !== null && realDir(active.root) === repoDir;
+  const startingTask = task && !task.run_slug && active.meta.status === 'running' ? task : null;
+  const managerTask = isRepoRun ? (taskCache.get(active.root) ?? []).find((t) => isTaskRun(t, active.meta)) ?? startingTask : task;
   const manager = managerTask?.goal_id && repoDir && repoCandidates().some((d) => realDir(d) === repoDir) ? managerOf(repoDir, readWorkspaces()) : null;
   return {
     runs, runsTotal: runs.total,

@@ -732,6 +732,16 @@ test('Tab キーで出した左のタブの吹き出しは、上下の矢印キ�
   assert.equal(tipText(page), null, '描き直した後に、名前が入るタブの吹き出しが出た');
 });
 
+test('名前が入る「全体」から矢印キーで長い名前のタブへ移ったときも、全文を吹き出しで出す', async (t) => {
+  const page = await openSizedList(await longNameWorld(t), new Set([LONG_API, LONG_WEB]));
+  tabKeyTo(page, tabs(page)[0]);
+  assert.equal(tipText(page), null, '名前が入る「全体」で吹き出しが出ている');
+  arrowKey(page, 'ArrowDown');
+  assert.equal(tipText(page), page.document.activeElement.dataset.tip);
+  arrowKey(page, 'ArrowUp');
+  assert.equal(tipText(page), null, '「全体」へ戻っても吹き出しが残っている');
+});
+
 test('Tab キーで出した左のタブの吹き出しは、幅が変わってもそのタブの名前が切れたままなら残り、名前が入るようになったら消える', async (t) => {
   const w = await longNameWorld(t);
   const cut = new Set([LONG_API, LONG_WEB]);
@@ -1218,6 +1228,15 @@ test('ゴールの中は、実行中・失敗・待機中をすべて出し、�
   assert.equal(rowsTitled(frame(), 'F6 完了').length, 1);
 });
 
+test('終わった時刻の無い失敗（run が見つからない中断など）は、開始した時刻の位置に並ぶ', async (t) => {
+  const w = createWorld(t), repo = w.repo('alpha');
+  for (const d of [5, 9]) w.startedTask(repo, { name: 'done-' + d, summary: '完了 ' + d, goal_id: uuid('1'), runs: [{ slug: `2026120${d}-000000-done-${d}`, startTime: day(d), updatedAt: day(d, '00:10:00') }] });
+  w.task(repo, { name: 'lost', summary: '中断', goal_id: uuid('1'), status: 'running', created_at: day(7), started_at: day(7), completed_at: 'null', owner_pid: 'null' });
+  await w.start();
+  const page = await openListAt(w, 'alpha');
+  assert.deepEqual(shownLabels(page.app, ['完了 5', '完了 9', '中断']), ['完了 9', '中断', '完了 5']);
+});
+
 // tasks.yaml にエントリが無い完了の run を 25件（run-1 が一番古い）
 const looseRuns = (w, repo) => Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
 const RUN_LABELS = Array.from({ length: 25 }, (_, i) => 'run-' + (i + 1));
@@ -1618,6 +1637,7 @@ test('2行に入りきらないゴールの目的を押すと、改行を残し�
   assert.equal(viewer.open, true, '表示窓が開かない');
   assert.equal(page.document.getElementById('vtitle').textContent, 'ゴールの目的');
   assert.equal(page.document.getElementById('vbody').textContent, LONG_OBJECTIVE);
+  assert.equal(page.document.getElementById('vbody').style.overflowWrap, 'anywhere', '空白の無い長い URL が折り返されない');
   assert.equal(page.document.getElementById('vbody').hidden, false);
   assert.equal(page.document.getElementById('vsteps').hidden, true);
   await redraw('開いているあいだの描き直し');

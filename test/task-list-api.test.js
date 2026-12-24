@@ -363,7 +363,7 @@ test('run が完了していなければ、タスクが failed でもタイル�
 
 // ---------- 件数 ----------
 
-test('counts は、すべてのタイルの状態ごとの数。completed のゴールの中のタイルと古い run を含み、失敗には中断・exceeded・pr_failed・aborted を含む', async (t) => {
+test('状態の分類（group）は、completed のゴールの中のタイルと古い run にも付き、中断・exceeded・pr_failed・aborted は失敗になる', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const dead = await deadPid();
@@ -391,7 +391,7 @@ test('counts は、すべてのタイルの状態ごとの数。completed のゴ
 
 // ---------- 全件 ----------
 
-test('run が 21件以上あっても、新しい 20件に絞らず、見つかったすべての run を返し、counts も全件から数える', async (t) => {
+test('run が 21件以上あっても、新しい 20件に絞らず、見つかったすべての run を返す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const runs = Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
