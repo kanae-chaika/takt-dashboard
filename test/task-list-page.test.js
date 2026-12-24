@@ -1,16 +1,17 @@
 // 実行: node --test test/task-list-page.test.js
 // タスクの一覧のページ（/。Issue #57・#82）: URL ごとに開くページ、ヘッダーの並び、左のタブ（全体・マネージャーごと・バラ）と数、「全体」の表と「いま実行中」、
 // ゴールの小見出しとタスクの行、たたみ方、タブの中の絞り込みと件数、失敗の件数の数え方、URL のタブ、
-// 2秒ごとの再描画でタブ・絞り込み・開いた状態・フォーカス・スクロール位置が消えないこと、?demo=1 で実名が残らないこと。
+// 2秒ごとの再描画でタブ・絞り込み・開いた状態・フォーカス・スクロール位置が消えないこと、?demo=1 で実名が残らないこと、
+// run の詳細の「タスク」の枠から、そのタスクのマネージャーのタブへ戻る「マネージャー」のボタン、左のタブの長い名前の出し方（真ん中の省略・吹き出し・読み上げ）。
 // テストごとに一時ディレクトリへ takt のファイルを置いて bin/takt-dashboard を起動し（task-list-world.js）、/ の HTML の <script> を node:vm で動かす。
 // document は fake-dom.js の FakeDocument。一覧のデータは起動中のサーバーから取り、再描画のテストは、置いたファイルを書き換えてから 2秒ごとの処理（setInterval に渡された関数）を呼ぶ。
 // 画面の要素は次のクラスで探す（実装はこのクラスを付ける）:
 //   .tab  左のタブ 1つ（role="tab"。選んでいるタブは aria-selected="true"）   .sum  「全体」の表（マネージャー・バラの行は、名前のセルに <button>）
 //   .trow  タスクの 1行（run がある行は <a href="/?run=…">）   .goal  ゴールの小見出しとその下の行のまとまり   .go  ゴールの目的   .badge  状態の印
-//   #app .filters  タブの中の絞り込み（<button>）
+//   #app .filters  タブの中の絞り込み（<button>）   #tasksec a.mgr  run の詳細の「マネージャー」の行のボタン（<a href="/?tab=…">）
 // タブの名前・行のタイトル・表の行の名前は、それだけを文字に持つ要素に入れる（数や補足とつながった文字からは探さない）。
 // たたみの行（「ほか N件を表示」など）は文言で探す。
-// レイアウトは計算しないので、線・色・折り返し・720px 以下の配置は確かめない
+// レイアウトは計算しないので、線・色・折り返し・720px 以下の配置は確かめない（「マネージャー」のボタン・左のタブの名前・「全体」の表の名前の折り返しと幅は、app.css の指定の文字を見る）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -31,7 +32,7 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 async function openPage(w, search = '', { failFetch = () => false } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), failFetch };
+  const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), onResize: [], resize: () => page.onResize.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
@@ -39,7 +40,7 @@ async function openPage(w, search = '', { failFetch = () => false } = {}) {
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); }, removeEventListener() {},
+    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo: (...a) => { page.scrolls.push(a); }, addEventListener: (type, fn) => { if (type === 'scroll') page.onScroll.push(fn); if (type === 'blur') page.onBlur.push(fn); if (type === 'resize') page.onResize.push(fn); }, removeEventListener() {},
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -135,10 +136,14 @@ const tabNames = (page, known) => tabs(page).map((x) => labelOf(x, known));
 // 選んでいるタブの名前（1つのはず）
 const selectedTabs = (page, known) => tabs(page).filter((x) => x.getAttribute('aria-selected') === 'true').map((x) => labelOf(x, known));
 const isTabSelected = (page, name) => tabNamed(page, name).getAttribute('aria-selected') === 'true';
-// タブに出ている数（名前の中の数字は除く）
-const tabNumbers = (page, name) => [...spacedText(tabNamed(page, name)).replace(name, '').matchAll(/\d+/g)].map((m) => Number(m[0]));
-// 読み上げられる名前（aria-label があればそれ、無ければ中の文字）
-const spokenName = (el) => el.getAttribute('aria-label') ?? spacedText(el);
+// el の中で文字が name と同じ、一番内側の要素（長い名前は、省略する前半と残す末尾のように、複数の要素に分けて描かれることがある）
+const nameElOf = (el, name) => [el, ...el.descendants()].filter((x) => textOf(x) === name).at(-1) ?? null;
+// skip の要素を除いた文字（要素の境目に空白を入れる）
+const textWithout = (el, skip) => el === skip ? '' : norm(el.nodes.map((n) => typeof n === 'string' ? n : textWithout(n, skip)).join(' '));
+// タブに出ている数（名前の要素の中の文字は除く）
+const tabNumbers = (page, name) => { const tab = tabNamed(page, name); return [...textWithout(tab, nameElOf(tab, name)).matchAll(/\d+/g)].map((m) => Number(m[0])); };
+// 読み上げられる名前（aria-label があればそれ、無ければ中の文字。ボタンの中の span の文字は、境目に空白を入れずにつながって読まれる）
+const spokenName = (el) => el.getAttribute('aria-label') ?? textOf(el);
 async function openTab(page, name) {
   tabNamed(page, name).click();
   await waitFor(() => isTabSelected(page, name), '「' + name + '」のタブの表示');
@@ -536,6 +541,185 @@ test('タブにフォーカスして下の矢印キーを押すと、次のタ�
   await waitFor(() => isTabSelected(page, WS), '前のタブの表示');
   assert.equal(activeOf(page), tabNamed(page, WS));
   assert.deepEqual(selectedTabs(page, TABS), [WS]);
+});
+
+// ---------- 左のタブの長い名前 ----------
+// 長い名前は、折り返さずに真ん中を「…」で省略して 1行に収め、末尾の 8文字は必ず残す。全文は吹き出しで出し、読み上げる名前も全文にする。件数は省略しない。
+// 「全体」の表では省略せずに折り返す。レイアウトは計算しないので、幅（広い幅ではタブの列、720px 以下では 110px）と「…」の前後のすき間は、app.css の指定の文字で見る
+
+// 先頭が同じで末尾だけが違う、リポジトリごとのマネージャー 2つ。api-server には実行中のタスクがあり（タブに件数が出る）、web-client は待機中だけ（件数が出ない）
+const LONG_PREFIX = 'sample-shared-prefix-repository-name-for-the-company-';
+const LONG_API = LONG_PREFIX + 'api-server', LONG_WEB = LONG_PREFIX + 'web-client';
+async function longNameWorld(t) {
+  const w = createWorld(t);
+  const api = w.repo(LONG_API), web = w.repo(LONG_WEB);
+  w.goal(api, uuid('1'), { objective: 'api のゴール' });
+  w.startedTask(api, { name: 'api-running', summary: 'API 実行', goal_id: uuid('1'), status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-api-running', status: 'running', currentStep: 'implement', startTime: day(10) }] });
+  w.goal(web, uuid('2'), { objective: 'web のゴール' });
+  w.pendingTask(web, { name: 'web-waiting', summary: 'Web 待機', goal_id: uuid('2') });
+  await w.start();
+  return w;
+}
+// 一覧を開く。省略するかを要素の幅で決める作りでも省略されるよう、描いた要素はすべて、中身が幅からはみ出している寸法にする
+async function openOverflowingList(w, search = '') {
+  const page = await openPage(w, search);
+  page.document.onElement = (el) => Object.assign(el, { scrollWidth: 1000, clientWidth: 100, offsetWidth: 100 });
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
+  return page;
+}
+// 読み上げる名前が name から始まるタブ（全文で読み上げるので、名前で 1つに決まる）
+const tabSpoken = (page, name) => { const hits = tabs(page).filter((x) => spokenName(x).startsWith(name)); assert.equal(hits.length, 1, '読み上げる名前が「' + name + '」で始まるタブが 1つでない（' + hits.length + '）: ' + tabs(page).map(spokenName).join(' / ')); return hits[0]; };
+// 文字を持つ、一番内側の要素（カーソルを置く所）
+const textLeaf = (el) => el.descendants().find((x) => !x.children.length && textOf(x)) ?? el;
+// app.css の指定の一覧（{ sel, body, media }。media は囲んでいる @media の条件。コメントは除く）
+function cssRules() {
+  const css = fs.readFileSync(new URL('../bin/ui/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = [], stack = [];
+  let buf = '';
+  for (const ch of css) {
+    if (ch === '{') { stack.push(buf.trim()); buf = ''; }
+    else if (ch === '}') { const sel = stack.pop(); if (!sel.startsWith('@')) out.push({ sel, body: buf.trim(), media: stack.filter((s) => s.startsWith('@')).join(' ') }); buf = ''; }
+    else buf += ch;
+  }
+  return out;
+}
+// 左のタブ（.tab。.tabs・.tabc は除く）とその中の要素の指定
+const isTabSel = (sel) => sel.split(',').some((s) => /\.tab(?![\w-])/.test(s));
+
+test('左のタブの長い名前は、読み上げる名前を全文にし、件数は省略せずに出す', async (t) => {
+  const w = await longNameWorld(t);
+  const page = await openOverflowingList(w);
+  const api = tabSpoken(page, LONG_API), web = tabSpoken(page, LONG_WEB);
+  assert.ok(/実行中\D*1(?!\d)/.test(spokenName(api)), '件数が読み上げる名前に無い: ' + spokenName(api));
+  assert.equal(spokenName(web), LONG_WEB);
+  // 件数は、名前とは別の要素に省略せずに出す
+  assert.deepEqual(api.querySelectorAll('.tc').map(textOf), ['1']);
+  assert.deepEqual(web.querySelectorAll('.tc'), []);
+});
+
+test('左のタブの長い名前は、全文を吹き出しで出す（?demo=1 では置き換えた名前を出す）', async (t) => {
+  const w = await longNameWorld(t);
+  const page = await openOverflowingList(w);
+  const tip = page.document.getElementById('tip');
+  let x = 10;
+  const over = (el) => el.dispatchEvent(new FakeEvent('mouseover', { clientX: x++, clientY: 10 }));
+  for (const name of [LONG_API, LONG_WEB]) {
+    over(textLeaf(tabSpoken(page, name)));
+    assert.equal(tip.hidden, false, name + ': 吹き出しが出ていない');
+    assert.equal(tip.querySelector('.tipt').textContent, name);
+    over(page.app);
+    await waitFor(() => tip.hidden !== false, name + ': 吹き出しの無い所へ出た後に消える');
+  }
+  const demo = await openOverflowingList(w, '?demo=1');
+  const demoTip = demo.document.getElementById('tip');
+  over(textLeaf(tabs(demo)[1]));
+  assert.equal(demoTip.hidden, false, '?demo=1: 吹き出しが出ていない');
+  const text = demoTip.querySelector('.tipt').textContent;
+  assert.equal(text.includes('sample-shared-prefix') || text.includes('api-server') || text.includes('web-client'), false, '?demo=1 の吹き出しに実名: ' + text);
+  assert.ok(spokenName(tabs(demo)[1]).startsWith(text), '?demo=1 の吹き出し「' + text + '」が、読み上げる名前「' + spokenName(tabs(demo)[1]) + '」と違う');
+});
+
+test('左のタブの長い名前は、真ん中を「…」で省略しても、末尾の 8文字は省略しない要素に残す（先頭が同じリポジトリを見分けるため）', async (t) => {
+  const w = await longNameWorld(t);
+  const page = await openOverflowingList(w);
+  for (const name of [LONG_API, LONG_WEB]) {
+    const tab = tabSpoken(page, name), tail = name.slice(-8);
+    // CSS で省略する作りなら、末尾の 8文字を持つ要素がある。文字を「…」に置き換える作りなら、名前の文字が「…」を含み、末尾の 8文字で終わる
+    const nameText = textWithout(tab, null).replace(/\s*\d+\s*$/, '');
+    const hasTailEl = tab.descendants().some((x) => !x.children.length && textOf(x) === tail);
+    const isCutInText = nameText.includes('…') && nameText.endsWith(tail);
+    assert.ok(hasTailEl || isCutInText, name + ': 末尾の 8文字「' + tail + '」が残る形で描いていない: ' + spacedText(tab));
+  }
+});
+
+test('左のタブの名前の指定は、折り返さず 1行に収め、720px 以下では名前の幅を 110px までにする。「全体」の表の名前は省略せずに折り返す', () => {
+  const rules = cssRules();
+  const tabRules = rules.filter((r) => isTabSel(r.sel));
+  const show = (rs) => rs.map((r) => (r.media ? r.media + ' ' : '') + r.sel + ' { ' + r.body + ' }').join(' / ');
+  assert.ok(tabRules.length, 'app.css に .tab の指定が無い');
+  assert.deepEqual(tabRules.filter((r) => /overflow-wrap\s*:\s*(anywhere|break-word)|word-break\s*:\s*break-(all|word)/.test(r.body)).map((r) => r.sel), [], '左のタブの名前を折り返す指定が残っている: ' + show(tabRules));
+  // 折り返さない指定は nowrap か pre（pre は名前の中の空白も残す）。pre-wrap・pre-line は折り返すので当たらない
+  assert.ok(tabRules.some((r) => !r.media && /white-space\s*:\s*(?:nowrap|pre)\s*(?:;|$)/.test(r.body)), '左のタブの名前を 1行に収める指定が無い: ' + show(tabRules));
+  const narrow = tabRules.filter((r) => /max-width\s*:\s*720px/.test(r.media));
+  assert.ok(narrow.some((r) => /(?:^|;)\s*(?:max-)?width\s*:\s*110px/.test(r.body)), '720px 以下で名前の幅を 110px までにする指定が無い: ' + show(narrow));
+  // 「全体」の表の名前（.sum の行の見出しのボタン）は、折り返す指定のまま、1行に収めて切る指定を足さない
+  const sumRules = rules.filter((r) => /\.sum\b/.test(r.sel) && /button|tbody th/.test(r.sel));
+  assert.ok(sumRules.some((r) => /overflow-wrap\s*:\s*anywhere/.test(r.body)), '「全体」の表の名前を折り返す指定が無い: ' + show(sumRules));
+  for (const r of sumRules) assert.doesNotMatch(r.body, /white-space\s*:\s*nowrap|text-overflow\s*:\s*ellipsis/, r.sel);
+});
+
+test('「全体」の表では、長い名前を省略せず、全文を名前のボタンの文字にする', async (t) => {
+  const w = await longNameWorld(t);
+  const page = await openOverflowingList(w);
+  const names = shown(page.app, '.sum tbody th button').map(textOf);
+  assert.deepEqual(names.filter((n) => n.startsWith(LONG_PREFIX)).sort(), [LONG_API, LONG_WEB]);
+  for (const n of names) assert.equal(n.includes('…'), false, n);
+});
+
+// 一覧を開く。名前が cutNames にあるタブの中の要素だけ、中身が幅からはみ出している寸法にする（ほかのタブは名前が入る）。
+// 寸法は読むたびに cutNames を見るので、テストの途中で cutNames を変えると、次に測ったとき（描き直し・幅の変更）から名前が入るようになる
+async function openSizedList(w, cutNames) {
+  const page = await openPage(w);
+  page.document.onElement = (el) => Object.defineProperties(el, {
+    scrollWidth: { configurable: true, get: () => cutNames.has(el.closest('.tab')?.dataset.tip) ? 1000 : 100 },
+    clientWidth: { configurable: true, value: 100 }, offsetWidth: { configurable: true, value: 100 },
+  });
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
+  return page;
+}
+// Tab キーで el へ移る（吹き出しを出す操作）。上下の矢印キーは、フォーカスのある要素に送る
+const tabKeyTo = (page, el) => { page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: 'Tab' })); el.focus(); el.dispatchEvent(new FakeEvent('focusin')); el.dispatchEvent(new FakeEvent('keyup', { key: 'Tab' })); };
+const arrowKey = (page, k) => page.document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: k }));
+const tipText = (page) => { const tip = page.document.getElementById('tip'); return tip.hidden === false ? tip.querySelector('.tipt').textContent : null; };
+// 応答が変わるようにタスクを 1つ足し、描き直されるのを待つ
+async function redrawLongNames(w, page, name) {
+  w.pendingTask(path.join(w.root, 'repos', LONG_WEB), { name, summary: name, goal_id: uuid('2') });
+  await redrawn(page, '.tab', 'タスクを足した後の描き直し');
+}
+
+test('Tab キーで出した左のタブの吹き出しは、上下の矢印キーで隣のタブへ移ると、移った先の名前に替わる（名前が入るタブでは消える）。描き直しても同じ', async (t) => {
+  const w = await longNameWorld(t);
+  const page = await openSizedList(w, new Set([LONG_API, LONG_WEB]));
+  const names = tabs(page).map((x) => x.dataset.tip);
+  // 隣り合う長い名前のタブ 2つ（「全体」の次から）
+  assert.deepEqual(names.slice(1, 3).sort(), [LONG_API, LONG_WEB].sort(), 'タブの並びが想定と違う（fixture の誤り）: ' + names.join(' / '));
+  tabKeyTo(page, tabs(page)[1]);
+  assert.equal(tipText(page), names[1], 'Tab キーで選んだタブの全文が出ていない');
+  arrowKey(page, 'ArrowDown');
+  assert.equal(page.document.activeElement.dataset.tip, names[2], '矢印キーで隣のタブへ移っていない');
+  assert.equal(tipText(page), names[2], '移った先のタブの全文になっていない（前のタブの名前が残っている）');
+  await redrawLongNames(w, page, 'redraw-1');
+  assert.equal(tipText(page), names[2], '描き直した後に、フォーカスのあるタブの全文になっていない');
+  arrowKey(page, 'ArrowUp'); arrowKey(page, 'ArrowUp');
+  assert.equal(page.document.activeElement.dataset.tip, '全体', '「全体」へ移っていない');
+  assert.equal(tipText(page), null, '名前が入る「全体」へ移っても、吹き出しが残っている');
+  await redrawLongNames(w, page, 'redraw-2');
+  assert.equal(tipText(page), null, '描き直した後に、名前が入るタブの吹き出しが出た');
+});
+
+test('Tab キーで出した左のタブの吹き出しは、幅が変わってもそのタブの名前が切れたままなら残り、名前が入るようになったら消える', async (t) => {
+  const w = await longNameWorld(t);
+  const cut = new Set([LONG_API, LONG_WEB]);
+  const page = await openSizedList(w, cut);
+  tabKeyTo(page, tabSpoken(page, LONG_API));
+  assert.equal(tipText(page), LONG_API);
+  page.resize();
+  assert.equal(tipText(page), LONG_API, '名前が切れたままなのに、幅の変更で吹き出しが消えた');
+  cut.delete(LONG_API);
+  page.resize();
+  assert.equal(tipText(page), null, '幅の変更で名前が入るようになったのに、吹き出しが残っている');
+});
+
+test('Tab キーで出した左のタブの吹き出しは、描き直してもそのタブの名前が切れたままなら残り、名前が入るようになったら消える', async (t) => {
+  const w = await longNameWorld(t);
+  const cut = new Set([LONG_API, LONG_WEB]);
+  const page = await openSizedList(w, cut);
+  tabKeyTo(page, tabSpoken(page, LONG_API));
+  await redrawLongNames(w, page, 'redraw-1');
+  assert.equal(tipText(page), LONG_API, '名前が切れたままなのに、描き直しで吹き出しが消えた');
+  cut.delete(LONG_API);
+  await redrawLongNames(w, page, 'redraw-2');
+  assert.equal(tipText(page), null, '描き直しで名前が入るようになったのに、吹き出しが残っている');
 });
 
 // ---------- URL のタブ ----------
@@ -1097,6 +1281,41 @@ test('一覧を ?tab= と ?filter= 付きで開くと、そのタブをその絞
   assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
 });
 
+test('マネージャーのタブの絞り込みの件数には、やり直したタスクの前の run を入れない（タブと「全体」の表と同じ数え方）。前の run は、今と同じく、たたんだ中から開ける', async (t) => {
+  const w = failedCountWorld(t);
+  await w.start();
+  const page = await openListAt(w, 'm1');
+  // O やり直し の前の run（失敗）を数えない。タスクは 12件で、失敗は O 失敗 と D 失敗（終わったゴールの中）の 2件
+  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '完了': 7 });
+  filterButton(page, '失敗').click();
+  await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
+  const KNOWN = ['O 失敗', 'O やり直し', 'D 失敗'];
+  assert.deepEqual(shownLabels(page.app, KNOWN), ['O 失敗']);
+  // 前の run の行は消さず、たたんだ中に残す
+  press(page.app, 'すべて表示（ほか 1件）');
+  await waitFor(() => rowsTitled(page.app, 'O やり直し').length === 1, 'たたんだ前の run の表示');
+  assert.ok(has(rowTitled(page.app, 'O やり直し'), '失敗'), '開いた行が前の run（失敗）でない: ' + textOf(rowTitled(page.app, 'O やり直し')));
+  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '完了': 7 }, 'たたみを開いた後');
+});
+
+test('バラのタブの絞り込みの件数にも、やり直したタスクの前の run を入れない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.startedTask(repo, { name: 'l-retried', summary: 'バラのやり直し', runs: [
+    { slug: '20261201-000000-l-retried', status: 'failed', startTime: day(1), updatedAt: day(1, '00:10:00') },
+    { slug: '20261202-000000-l-retried', startTime: day(2), updatedAt: day(2, '00:10:00') },
+  ] });
+  w.pendingTask(repo, { name: 'l-waiting', summary: 'バラの待機' });
+  await w.start();
+  const page = await openListAt(w, LOOSE);
+  assert.deepEqual(filterCounts(page), { 'すべて': 2, '待機中': 1, '実行中': 0, '失敗': 0, '完了': 1 });
+  // タブの数も、前の run の失敗を数えない（今と同じ）
+  assert.deepEqual(tabNumbers(page, LOOSE), []);
+  // 前の run は、完了と一緒にたたんだ中にある
+  press(page.app, 'すべて表示（ほか 2件）');
+  await waitFor(() => rowsTitled(page.app, 'バラのやり直し').length === 2, 'たたんだ分の表示');
+});
+
 test('絞り込んだときに 21件以上あるタスクは、新しい 20件を出して、残りを「すべて表示（ほか N件）」にたたむ。押すと出る', async (t) => {
   const w = createWorld(t);
   const { done } = looseFold(w, w.repo('alpha'));
@@ -1115,7 +1334,7 @@ test('絞り込んだときに 21件以上あるタスクは、新しい 20件�
 });
 
 // ---------- 吹き出し ----------
-// 吹き出しを出すのはゴールの目的だけ（行のタイトルは全文を出すので、吹き出しは無い）。ゴールの目的は、マネージャーのタブの中にある
+// ここで見るのはゴールの目的の吹き出し（行のタイトルは全文を出すので、吹き出しは無い。左のタブの長い名前の吹き出しは「左のタブの長い名前」で見る）。ゴールの目的は、マネージャーのタブの中にある
 
 // リポジトリ alpha にゴールを 1つ置き、alpha のタブを開く
 async function openGoalPage(t, objective = 'ゴールの目的') {
@@ -1948,6 +2167,212 @@ test('?demo=1 で書いた URL は、開き直すまでにマネージャーの�
   assert.deepEqual(selectedIndexes(gone), [0]);
   assert.equal(urlState(gone.urls.at(-1)).tab, null);
   assert.equal(new URLSearchParams(gone.urls.at(-1).slice(gone.urls.at(-1).indexOf('?'))).get('demo'), '1');
+});
+
+// ---------- run の詳細の「マネージャー」 ----------
+// run の詳細の「タスク」の枠（#tasksec）の「マネージャー」の行。値は、そのマネージャーのタブを開くリンク（a.mgr）
+
+// run の詳細のページを開き、最初の描画を待つ。extra は ?run= の後に足す（'&demo=1'）
+async function openDetail(w, runDir, extra = '') {
+  const page = await openPage(w, '?run=' + encodeURIComponent(runDir) + extra);
+  await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
+  return page;
+}
+const taskBox = (page) => page.document.getElementById('tasksec');
+// 「タスク」の枠の行の名前（.k の文字）。上から順に
+const taskRowKeys = (page) => taskBox(page).querySelectorAll('.row').map((r) => r.querySelector('.k')).filter(Boolean).map(textOf);
+const mgrRows = (page) => taskBox(page).querySelectorAll('.row').filter((r) => { const k = r.querySelector('.k'); return k && textOf(k) === 'マネージャー'; });
+// 「マネージャー」の行のボタン。行が無ければ null
+function mgrButton(page) {
+  const hits = mgrRows(page);
+  assert.ok(hits.length <= 1, '「マネージャー」の行が 2つ以上ある（' + hits.length + '）');
+  if (!hits.length) return null;
+  const a = hits[0].querySelector('a.mgr');
+  assert.ok(a, '「マネージャー」の行に a.mgr が無い: ' + textOf(hits[0]));
+  return a;
+}
+// 「マネージャー」の行があるはずのときのボタン
+const shownMgrButton = (page, what = '') => { const a = mgrButton(page); assert.ok(a, what + '「マネージャー」の行が無い: ' + taskRowKeys(page).join(' / ')); return a; };
+// アイコンの形（svg の中の要素と属性）。左のタブのアイコンと比べる
+const iconShape = (svg) => svg.descendants().map((x) => x.localName + JSON.stringify(x.attrs)).join('');
+// 一覧でそのタスクの行が開く run
+const runTitled = async (w, tab, label) => runOfRow(rowTitled((await openListAt(w, tab)).app, label));
+
+test('ゴールのタスクの run の詳細では、「タスク」の枠の「リポジトリ」の行のすぐ上に「マネージャー」の行を出す。値は、左のタブと同じマネージャーのアイコンと、一覧のタブと同じ名前のボタン', async (t) => {
+  const { w, runs } = await standardWorld(t);
+  const gRun = await runTitled(w, 'gamma', 'G pr');
+  const list = await openList(w);
+  for (const [runDir, name] of [[runs.aDone, WS], [gRun, 'gamma']]) {
+    const page = await openDetail(w, runDir);
+    const keys = taskRowKeys(page);
+    assert.ok(keys.includes('マネージャー'), name + ': 「マネージャー」の行が無い: ' + keys.join(' / '));
+    assert.equal(keys.indexOf('マネージャー') + 1, keys.indexOf('リポジトリ'), name + ': 行の順: ' + keys.join(' / '));
+    const a = mgrButton(page);
+    assert.equal(textOf(a), name);
+    const icon = a.querySelector('svg.ic');
+    assert.ok(icon, name + ': アイコンが無い');
+    assert.equal(iconShape(icon), iconShape(tabNamed(list, name).querySelector('svg.ic')), name + ': 左のタブと違うアイコン');
+  }
+});
+
+test('「マネージャー」のボタンのリンク先は、一覧でそのマネージャーのタブを選んだときの URL（?tab= は一覧のタブの値。?filter= は付けない）で、開くとそのタブを絞り込み「すべて」で開く', async (t) => {
+  const { w, gamma, runs } = await standardWorld(t);
+  const gRun = await runTitled(w, 'gamma', 'G pr');
+  for (const [runDir, name, tab] of [[runs.aDone, WS, 'workspace:' + WS_ID], [gRun, 'gamma', 'repo:' + gamma]]) {
+    const href = shownMgrButton(await openDetail(w, runDir), name + ': ').getAttribute('href');
+    assert.deepEqual(urlState(href), { path: '/', tab, filter: null }, name);
+    assert.equal(href, (await openListAt(w, name)).urls.at(-1), name + ': 一覧でタブを選んだときの URL と違う');
+    const opened = await openList(w, href.slice(1));
+    assert.deepEqual(selectedTabs(opened, TABS), [name]);
+    assert.deepEqual(pressedFilters(opened), ['すべて']);
+  }
+});
+
+test('バラのタスクの run・tasks.yaml にエントリの無い run・takt ui の run の詳細では、「マネージャー」の行を出さない', async (t) => {
+  const { w, alpha, runs } = await standardWorld(t);
+  const uiRun = w.uiRun('p1', alpha, '20261211-000000-ui-run', { startTime: day(11) });
+  for (const [name, runDir] of [['バラのタスク', runs.looseDone], ['エントリの無い run', runs.direct], ['takt ui の run', uiRun]]) {
+    const page = await openDetail(w, runDir);
+    assert.ok(taskRowKeys(page).includes('リポジトリ'), name + ': 「タスク」の枠が描かれていない');
+    assert.deepEqual(mgrRows(page), [], name);
+    assert.deepEqual(page.app.querySelectorAll('a.mgr'), [], name);
+  }
+});
+
+test('やり直したゴールのタスクの前の run の詳細でも、今の run と同じ「マネージャー」のボタンを出す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'alpha のゴール' });
+  const [oldRun, newRun] = w.startedTask(repo, { name: 'o-retried', summary: 'O やり直し', goal_id: uuid('1'), runs: [
+    { slug: '20261216-000000-o-retried', status: 'failed', startTime: day(16), updatedAt: day(16, '00:10:00') },
+    { slug: '20261217-000000-o-retried', startTime: day(17), updatedAt: day(17, '00:10:00') },
+  ] }).runDirs;
+  await w.start();
+  const current = mgrButton(await openDetail(w, newRun)), old = mgrButton(await openDetail(w, oldRun));
+  assert.ok(current && old, '「マネージャー」の行が無い');
+  assert.deepEqual([textOf(old), old.getAttribute('href')], [textOf(current), current.getAttribute('href')]);
+  assert.equal(urlState(old.getAttribute('href')).tab, 'repo:' + repo);
+});
+
+test('<run_dir> を指定して起動したときは、ゴールのタスクの run でも「マネージャー」の行を出さない（一覧のページが無いため）', async (t) => {
+  const goalRun = (w) => {
+    const repo = w.repo('alpha');
+    w.goal(repo, uuid('1'), { objective: 'alpha のゴール' });
+    return w.startedTask(repo, { name: 'a-done', summary: 'A 完了', goal_id: uuid('1'), runs: [{ slug: '20261201-000000-a-done' }] }).runDirs[0];
+  };
+  // 同じ run を、<run_dir> なしで起動して開くとボタンが出る（fixture の確認）
+  const normal = createWorld(t);
+  const normalRun = goalRun(normal);
+  await normal.start();
+  assert.ok(mgrButton(await openDetail(normal, normalRun)), '<run_dir> なしで「マネージャー」の行が出ていない（fixture の誤り）');
+  const fixed = createWorld(t);
+  const fixedRun = goalRun(fixed);
+  await fixed.start([fixedRun]);
+  const page = await openPage(fixed);
+  await waitFor(() => page.document.querySelector('#tl table'), 'run の詳細の描画');
+  assert.ok(taskRowKeys(page).includes('リポジトリ'), '「タスク」の枠が描かれていない');
+  assert.deepEqual(mgrRows(page), []);
+  assert.deepEqual(page.app.querySelectorAll('a.mgr'), []);
+});
+
+test('長いマネージャーの名前は、切らずに全文をボタンの文字にする。ボタンの指定に、1行に収めて切る指定（nowrap・ellipsis）を使わず、長い単語も折り返す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const LONG = 'とても長い名前のワークスペース'.repeat(6) + '-' + 'x'.repeat(120);
+  w.workspace(WS_ID, { id: WS_ID, name: LONG, repositoryDirectories: [repo] });
+  w.goal(repo, uuid('1'), { objective: 'alpha のゴール' });
+  const runDir = w.startedTask(repo, { name: 'a-done', summary: 'A 完了', goal_id: uuid('1'), runs: [{ slug: '20261201-000000-a-done' }] }).runDirs[0];
+  await w.start();
+  assert.equal(textOf(shownMgrButton(await openDetail(w, runDir))), LONG);
+  // レイアウトは計算しないので、app.css の .mgr を含むセレクタの指定を見る（コメントを除き、@media の中の指定も見る）
+  const css = fs.readFileSync(new URL('../bin/ui/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const bodies = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.mgr(?![\w-])/.test(sel)).map(([, sel, body]) => sel.trim() + ' { ' + body.trim() + ' }');
+  assert.ok(bodies.length, 'app.css に .mgr の指定が無い');
+  for (const b of bodies) assert.doesNotMatch(b, /white-space\s*:\s*nowrap|text-overflow\s*:\s*ellipsis/, b);
+  assert.ok(bodies.some((b) => /overflow-wrap\s*:\s*(anywhere|break-word)|word-break\s*:\s*break-(all|word)/.test(b)), '長い単語を折り返す指定が無い: ' + bodies.join(' / '));
+});
+
+test('名前が loose のリポジトリのマネージャーのボタンは、「バラ」ではなく、そのマネージャーのタブを開く（?demo=1 でも）', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('loose');
+  w.goal(repo, uuid('1'), { objective: 'loose のゴール' });
+  const runDir = w.startedTask(repo, { name: 'g-done', summary: 'ゴールの完了', goal_id: uuid('1'), runs: [{ slug: '20261201-000000-g-done' }] }).runDirs[0];
+  w.pendingTask(repo, { name: 'l-waiting', summary: 'バラの待機' });
+  await w.start();
+  const NAMES = [ALL, 'loose', LOOSE], KNOWN = ['ゴールの完了', 'バラの待機'];
+  const a = shownMgrButton(await openDetail(w, runDir));
+  assert.equal(textOf(a), 'loose');
+  assert.equal(urlState(a.getAttribute('href')).tab, 'repo:' + repo);
+  const opened = await openList(w, a.getAttribute('href').slice(1));
+  assert.deepEqual(tabNames(opened, NAMES), NAMES);
+  assert.deepEqual(selectedTabs(opened, NAMES), ['loose']);
+  assert.deepEqual(shownLabels(opened.app, KNOWN), ['ゴールの完了']);
+  // ?demo=1 では名前が置き換わるので、タブは並び（全体・loose・バラ）で見る
+  const demoHref = shownMgrButton(await openDetail(w, runDir, '&demo=1'), '?demo=1: ').getAttribute('href');
+  assert.ok(urlState(demoHref).tab.startsWith('repo:'), demoHref);
+  const demoOpened = await openList(w, demoHref.slice(1));
+  assert.deepEqual(tabs(demoOpened).map((x) => x.getAttribute('aria-selected') === 'true'), [false, true, false]);
+});
+
+test('「マネージャー」のボタンにフォーカスがあるときに応答が変わって描き直されても、ボタンは消えず、フォーカスは作り直された同じボタンに残り、「タスク」の枠のスクロール位置も残る', async (t) => {
+  const { w, runs } = await standardWorld(t);
+  const page = await openDetail(w, runs.aDone);
+  const before = shownMgrButton(page);
+  before.focus();
+  assert.equal(activeOf(page), before, 'ボタンにフォーカスできない');
+  const sec = taskBox(page);
+  sec.scrollHeight = 900; sec.clientHeight = 300; sec.scrollTop = 120;
+  const metaPath = path.join(runs.aDone, 'meta.json');
+  fs.writeFileSync(metaPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaPath, 'utf8')), updatedAt: day(10, '05:30:00') }));
+  await tick(page, () => { const a = page.app.querySelector('a.mgr'); return a && a !== before; }, '応答が変わった後の描き直し');
+  assert.equal(before.isConnected, false, '描き直しで作り直されていない（前提）');
+  const after = shownMgrButton(page, '描き直した後: ');
+  assert.deepEqual([textOf(after), after.getAttribute('href')], [WS, before.getAttribute('href')]);
+  assert.equal(activeOf(page), after, '描き直した後のフォーカス');
+  assert.equal(taskBox(page).scrollTop, 120);
+});
+
+// ワークスペース（kakushi-workspace に secretrepo）と、リポジトリごとのマネージャー 2つ（hiddenrepo・otherrepo）。
+// otherrepo のゴールが新しいので、一覧では otherrepo が hiddenrepo より前に並ぶ（一覧の並びの番号で名付けると、一覧を持たない詳細のページでは同じ名前を作れない）
+async function demoManagerWorld(t) {
+  const w = createWorld(t);
+  const repoA = w.repo('secretrepo'), repoB = w.repo('hiddenrepo'), repoC = w.repo('otherrepo');
+  w.workspace(WS_ID, { id: WS_ID, name: 'kakushi-workspace', repositoryDirectories: [repoA] });
+  w.goal(repoA, uuid('1'), { objective: 'ヒミツの目的' });
+  const wsRun = w.startedTask(repoA, { name: 'himitsu-done', summary: 'ヒミツの完了', goal_id: uuid('1'), runs: [{ slug: '20261201-000000-himitsu-done' }] }).runDirs[0];
+  w.goal(repoB, uuid('2'), { objective: 'ナイショの目的', createdAt: day(2) });
+  const repoRun = w.startedTask(repoB, { name: 'naisho-done', summary: 'ナイショの完了', goal_id: uuid('2'), runs: [{ slug: '20261202-000000-naisho-done' }] }).runDirs[0];
+  w.goal(repoC, uuid('3'), { objective: 'ほかの目的', createdAt: day(20) });
+  w.pendingTask(repoC, { name: 'other-waiting', summary: 'ほかの待機', goal_id: uuid('3') });
+  await w.start();
+  return { w, runs: { ws: wsRun, repo: repoRun }, secrets: ['secretrepo', 'hiddenrepo', 'otherrepo', 'kakushi-workspace', w.root] };
+}
+
+test('?demo=1 の run の詳細の「マネージャー」のボタンは、/api/tasks を取らずに、?demo=1 の一覧の同じマネージャーのタブと同じ名前・同じタブの URL にし、実名もパスも出さない（ワークスペースのマネージャーも、リポジトリごとのマネージャーも）', async (t) => {
+  const { w, runs, secrets } = await demoManagerWorld(t);
+  const leaks = (values) => values.flatMap((v) => [v, decodeURIComponent(v)]).filter((v) => secrets.some((s) => v.toLowerCase().includes(s.toLowerCase())));
+  const isNthSelected = (page, i) => tabs(page)[i].getAttribute('aria-selected') === 'true';
+  // ?demo=1 は名前を置き換えるだけで並びは変えないので、タブの位置は ?demo=1 なしの一覧から取る
+  const realList = await openList(w);
+  for (const [runDir, realName] of [[runs.ws, 'kakushi-workspace'], [runs.repo, 'hiddenrepo']]) {
+    const index = tabs(realList).indexOf(tabNamed(realList, realName));
+    const real = shownMgrButton(await openDetail(w, runDir), realName + ': ');
+    assert.ok(leaks([textOf(real), real.getAttribute('href')]).length, realName + ': ?demo=1 なしのボタンに実名が無い（fixture か集め方の誤り）');
+
+    const demoList = await openList(w, '?demo=1');
+    tabs(demoList)[index].click();
+    await waitFor(() => isNthSelected(demoList, index), realName + ': ?demo=1 の一覧のタブの表示');
+    const page = await openDetail(w, runDir, '&demo=1');
+    const a = shownMgrButton(page, realName + ': ?demo=1 で');
+    const name = textOf(a), href = a.getAttribute('href');
+    assert.ok(nameIs(tabs(demoList)[index], name), realName + ': 詳細の名前「' + name + '」が、一覧のタブ「' + spacedText(tabs(demoList)[index]) + '」と違う');
+    assert.equal(href, demoList.urls.at(-1), realName + ': 一覧でタブを選んだときの URL と違う');
+    assert.equal(new URLSearchParams(href.slice(href.indexOf('?'))).get('demo'), '1', realName + ': ?demo=1 が無い: ' + href);
+    const row = mgrRows(page)[0];
+    assert.deepEqual(leaks([textOf(row), ...row.descendants().flatMap((x) => Object.values(x.attrs))]), [], realName);
+    assert.deepEqual(page.fetched.filter((u) => u.startsWith('/api/tasks')), [], realName + ': run の詳細のページが /api/tasks を取った');
+    assert.ok(isNthSelected(await openList(w, href.slice(1)), index), realName + ': リンク先で同じタブが開いていない');
+  }
 });
 
 // ---------- 空のとき ----------

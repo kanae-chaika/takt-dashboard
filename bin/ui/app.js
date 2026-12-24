@@ -577,6 +577,8 @@ function demoize(st){
       failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '',
       run_slug: st.currentTask.run_slug ? (isTaskOfRun ? 'sample-task' : 'other-task') : st.currentTask.run_slug });
   }
+  if (st.manager) demoManager(st.manager); // 「マネージャー」の行の名前とタブの値。一覧（demoizeList）と同じマネージャーには同じ値にする
+
   (st.runs || []).forEach((r, i) => { r.label = (r.label && r.label.startsWith('UI: ') ? 'UI: ' : '') + 'サンプルタスク ' + (i + 1); });
   st.lastOutput = null; st.tasksPath = null;
   return st;
@@ -707,6 +709,7 @@ async function tick(){
     <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>
       <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : slugTitle(m.runSlug))}</div>
+      ${st.manager && !isFixedRun ? '<div class="row"><span class="k">マネージャー</span><span class="mgrv"><a class="mgr" href="'+escA(listUrl(mgrTab(st.manager), 'all'))+'">'+ICON_MGR+'<span>'+esc(st.manager.name)+'</span></a></span></div>' : ''}
       <div class="row"><span class="k">リポジトリ</span><span>${extLink(st.repoUrl, st.repo)}</span></div>
       ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
@@ -800,19 +803,25 @@ function hashHex(text){
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
+// ?demo=1 のリポジトリ名とマネージャー。一覧（demoizeList）と run の詳細の「マネージャー」の行（demoize）で同じ値にする。
+// 詳細のページは /api/tasks を取らず、一覧の並びが分からないので、並びの番号ではなく実名（リポジトリ名・ワークスペースの id）から決める
+const demoRepoName = (name) => 'my-repo-' + hashHex(name).slice(0, 4);
+function demoManager(m){
+  if (m.kind === 'repo') { m.key = hashHex(m.key); m.name = demoRepoName(m.name); }
+  else m.name = 'サンプルのワークスペース ' + hashHex(m.key).slice(0, 4);
+  return m;
+}
 // ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、行を run へのリンクにしない。
 // リポジトリごとのマネージャーの key は、タブの値として URL の ?tab= に書かれるので、絶対パスのハッシュにする（ワークスペースの key は takt が振る UUID で、名前もパスも含まないのでそのまま）。
 // 見た順の番号にしないのは、URL で開き直したときに同じリポジトリを指すため（サーバーはマネージャーを状態で並べ替え、ワークスペースに入ったリポジトリのマネージャーは無くなるので、番号は別のマネージャーを指しうる）
 function demoizeList(d){
-  const repos = new Map(); let taskNo = 0, goalNo = 0;
-  const repoName = (r) => { if (!repos.has(r)) repos.set(r, 'my-repo' + (repos.size ? '-' + (repos.size + 1) : '')); return repos.get(r); };
-  const demoTask = (x) => Object.assign(x, { repo: repoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
-  d.managers.forEach((m, i) => {
-    if (m.kind === 'repo') m.key = hashHex(m.key);
-    m.name = m.kind === 'repo' ? repoName(m.name) : 'サンプルのワークスペース ' + (i + 1);
+  let taskNo = 0, goalNo = 0;
+  const demoTask = (x) => Object.assign(x, { repo: demoRepoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
+  d.managers.forEach((m) => {
+    demoManager(m);
     for (const g of m.goals) {
       const n = ++goalNo;
-      Object.assign(g, { repo: repoName(g.repo), objective: 'サンプルの目的 ' + n, pullRequest: g.pullRequest ? { number: 123 + n, url: g.pullRequest.url ? DEMO_REPO_URL + '/pull/' + (123 + n) : null } : null });
+      Object.assign(g, { repo: demoRepoName(g.repo), objective: 'サンプルの目的 ' + n, pullRequest: g.pullRequest ? { number: 123 + n, url: g.pullRequest.url ? DEMO_REPO_URL + '/pull/' + (123 + n) : null } : null });
       g.tasks.forEach(demoTask);
     }
   });
@@ -872,9 +881,9 @@ function tabSummaries(d){
   if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
   return out;
 }
-// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も、やり直したタスクの前の run も含む）
+// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」の表（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
 function filterCounts(d, tab){
-  const tasks = tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks);
+  const tasks = (tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks)).filter((x) => !x.isOldRun);
   return Object.fromEntries(FILTERS.map(([key]) => [key, key === 'all' ? tasks.length : countOf(tasks, key)]));
 }
 // いまの応答にあるタブなら tab、無ければ（マネージャーが無い・バラが 0件）全体
@@ -923,11 +932,40 @@ function goalHtml(g, hasRepo){
     + (rows.length ? '<div class="trows">' + rows.map((x) => taskRowHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? moreButton('goal', at, listFilter === 'all' ? 'ほか ' + hidden + '件を表示' : 'すべて表示（ほか ' + hidden + '件）') : '') + (isClosable ? moreButton('goal', at, '閉じる') : '') + '</div>';
 }
-// 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる
+// 左のタブの名前。長い名前は折り返さず、真ん中を「…」で省略して 1行に収める。末尾の TAB_TAIL 文字は必ず残す（先頭が同じで、末尾だけが違うリポジトリを見分けるため）。
+// CSS は途中を省略できないので、前半（.th）と末尾（.tt）に分け、末尾は縮めない。前半は描いた後に fitTabNames() が入る文字数まで縮めて「…」を付ける
+// （text-overflow の「…」は文字の切れ目で切るので、日本語の名前では「…」の後ろに 1文字分近いすき間が残るため。text-overflow は fitTabNames() の前の表示用）。
+// 全文は吹き出し（タブの data-tip。名前が切れているときだけ出す。isTipNeeded）で出す。読み上げる名前は、切った文字ではなく全文にする（aria-label）
+const TAB_TAIL = 8;
+const tabNameParts = (name) => { const chars = Array.from(name); return [chars.slice(0, -TAB_TAIL), chars.slice(-TAB_TAIL).join('')]; }; // 絵文字などのサロゲートペアを途中で分けない
+function tabNameHtml(name){
+  const [head, tail] = tabNameParts(name);
+  return '<span class="tn"><span class="th">' + esc(head.join('')) + '</span><span class="tt">' + esc(tail) + '</span></span>';
+}
+// 左のタブの前半を、入る文字数まで縮めて「…」を付ける（切ったタブの .th には data-cut を付ける）。描き直し・幅が変わったときに呼ぶ。
+// 「…」の前後にすき間を空けないよう、「…」の前の空白と、切ったときの末尾の先頭の空白は出さない（white-space:pre で空白も幅を取るため）
+function fitTabNames(){
+  for (const tab of document.querySelectorAll('#app .tab[data-tip]')) {
+    const th = tab.querySelector('.th'), tt = tab.querySelector('.tt');
+    if (!th || !tt) continue;
+    const [head, tail] = tabNameParts(tab.dataset.tip);
+    th.textContent = head.join(''); tt.textContent = tail; th.removeAttribute('data-cut');
+    const room = th.clientWidth;
+    if (th.scrollWidth <= room) continue;
+    const cut = (k) => head.slice(0, k).join('').trimEnd() + '…';
+    let lo = 0, hi = head.length - 1; // 入る最大の文字数を二分探索で探す（0文字でも「…」は出す）
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); th.textContent = cut(mid); if (th.scrollWidth <= room) lo = mid; else hi = mid - 1; }
+    th.textContent = cut(lo); tt.textContent = tail.trimStart(); th.setAttribute('data-cut', '');
+  }
+}
+// 幅が変わると名前を切るかが変わるので、左のタブの吹き出しは出し直す（名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
+window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); if (tipFor?.matches('.tab')) refreshTip(); });
+// 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる。
+// 件数が無くても aria-label を付ける（名前を切ったとき、文字のままだと「…」で切った名前を読み上げるため）
 function tabHtml(tab, icon, name, counts){
   const i = listKeys.tab.push(tab) - 1, shown = counts.filter(([, , n]) => n);
-  const spoken = shown.length ? ' aria-label="' + escA(name + ' ' + shown.map(([, text, n]) => text + ' ' + n + '件').join(' ')) + '"' : '';
-  return '<button type="button" class="tab" role="tab" id="ltab-' + i + '" aria-controls="lpanel" aria-selected="' + (tab === listTab) + '" data-tab="' + i + '"' + spoken + '>' + icon + '<span class="tn">' + esc(name) + '</span>'
+  const spoken = ' aria-label="' + escA([name, ...shown.map(([, text, n]) => text + ' ' + n + '件')].join(' ')) + '"';
+  return '<button type="button" class="tab" role="tab" id="ltab-' + i + '" aria-controls="lpanel" aria-selected="' + (tab === listTab) + '" data-tab="' + i + '" data-tip="' + escA(name) + '"' + spoken + '>' + icon + tabNameHtml(name)
     + shown.map(([cls, , n]) => '<span class="tc n-' + cls + '">' + n + '</span>').join('') + '</button>';
 }
 // タブの中の絞り込みのボタン。counts は filterCounts の件数
@@ -988,6 +1026,7 @@ function renderList(focusTo){
   if (resolveTab(listData, listTab) !== listTab) { listTab = 'all'; listFilter = 'all'; showListUrl(); }
   listKeys = { goal: [], tab: [] };
   app.innerHTML = listHtml(listData);
+  fitTabNames(); // 吹き出しを出すか（isTipNeeded）が切ったかで決まるので、refreshTip より前に呼ぶ
   window.scrollTo(0, winY);
   if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
   refreshTip(); // フォーカスを戻した後に呼ぶ（キーボードで出した吹き出しは、フォーカスのある要素に出し直すため）
@@ -1084,7 +1123,7 @@ async function openLatestRun(){
   if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
   else selectRun(st.active.runDir);
 }
-// 一覧のゴールの目的の全文を出す吹き出し（data-tip。行のタイトルは切らずに出すので、吹き出しは無い）。標準の title は文字の大きさを変えられないので自作する。
+// 一覧のゴールの目的と、左のタブの切れた名前の全文を出す吹き出し（data-tip。行のタイトルは切らずに出すので、吹き出しは無い）。標準の title は文字の大きさを変えられないので自作する。
 // 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない。
 // 長い文は吹き出しの中でスクロールして読むので、カーソルを吹き出しの中へ入れても消さない
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
@@ -1108,7 +1147,12 @@ function isTipHeld(){
   return Boolean(tipFor && sel?.toString() && document.getElementById('tip').contains(sel.anchorNode));
 }
 // 吹き出しは、目的の文字（.go）に重ねて出す。下に出すと、目的から離れたり、下の行を覆ったりするため。吹き出しはカーソルを受け止め、文字を選べる
-const tipAnchor = (el) => el.getBoundingClientRect();
+// 左のタブは、名前の文字（.tn）に重ねて出す（アイコンを覆わないように）
+const tipAnchor = (el) => (el.matches('.tab') ? el.querySelector('.tn') ?? el : el).getBoundingClientRect();
+// 左のタブの名前は、切れているとき（fitTabNames() が前半を縮めたとき）だけ吹き出しを出す。全文が見えている名前に重ねて出しても読むものが無いため
+const isTipNeeded = (el) => !el.matches('.tab') || el.querySelector('.th[data-cut]') !== null;
+// node を含む、吹き出しを出す要素。無ければ null
+const tipElOf = (node) => { const el = node?.closest?.('[data-tip]') ?? null; return el && isTipNeeded(el) ? el : null; };
 // 吹き出しを出している要素。描き直しで作り直されていたら、同じものを探し直す（無くなっていれば null）
 function currentTipEl(){ return tipFor.isConnected ? tipFor : listElOf(tipKey); }
 const isTipMoved = (el) => { const r = tipAnchor(el); return r.left !== tipPos.left || r.top !== tipPos.top; };
@@ -1127,6 +1171,8 @@ function showTip(el){
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.style.setProperty?.('--tip-lines', String(Math.min(16, fit)));
+  // 左のタブの吹き出しはタブに重なるので、カーソルを受け止めずに下のタブへ通す（重なったままでもタブを押せるように）。名前は 1行なので、中の文を選んだりスクロールしたりすることは無い
+  tip.classList.toggle('is-through', el.matches('.tab'));
   tip.hidden = false;
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
   // 吹き出しの左上の角を、目的の文字の左上にそろえる。画面からはみ出すときはずらす
@@ -1144,9 +1190,11 @@ function keepTip(){
   const el = currentTipEl();
   if (el && !isTipMoved(el)) tipFor = el; else hideTip();
 }
-// キーボードで出した吹き出しを、選んだ要素の今の位置に出し直す。要素が無くなったか、画面の外へ出たら消す（画面の端に残ると、何の吹き出しか分からないため）
+// キーボードで出した吹き出しを、選んだ要素（フォーカスのある要素）の今の位置に出し直す。要素が無くなったか、画面の外へ出たら消す（画面の端に残ると、何の吹き出しか分からないため）。
+// 出したときの要素ではなくフォーカスで決めるのは、矢印キーで隣のタブへ移ったときに、前のタブの名前を出したまま残さないため。
+// 左のタブは、名前を切っていないときは消す（tipElOf が isTipNeeded を通す。描き直し・幅の変更で名前が入るようになることがあるため）
 function followTip(){
-  const el = currentTipEl(), r = el && tipAnchor(el);
+  const el = tipElOf(document.activeElement), r = el && tipAnchor(el);
   if (!r || r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(el);
 }
 // ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、要素が動いていたら消す。キーボードで出した吹き出しは、選んだ要素に付いていく
@@ -1163,14 +1211,14 @@ function refreshTip(){
   if (!tipFor || tipHideTimer || isTipHeld()) return;
   if (isTipByKey) { followTip(); return; }
   if (isCursorInTip()) { keepTip(); return; }
-  const el = underCursor()?.closest('[data-tip]');
+  const el = tipElOf(underCursor());
   if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
 }
 // マウスのボタンを離した後に呼ぶ。カーソルの下の要素に合わせ直す（ほかを押して吹き出しの文の選択が外れたときに、吹き出しを閉じるため）
 function recheckTip(){
   if (!tipFor || isTipHeld() || isTipByKey) return;
   if (isCursorInTip()) { keepTip(); return; }
-  const el = underCursor()?.closest('[data-tip]');
+  const el = tipElOf(underCursor());
   if (el) { cancelHideTip(); showTip(el); } else hideTip();
 }
 function startListPage(){
@@ -1188,7 +1236,7 @@ function startListPage(){
   const hoverTip = (target) => {
     isTipPaused = false;
     if (target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
-    const el = target.closest?.('[data-tip]') ?? null;
+    const el = tipElOf(target);
     if (el) { cancelHideTip(); isTipByKey = false; if (el !== tipFor) showTip(el); } else if (tipFor && !isTipByKey) hideTipSoon();
   };
   document.addEventListener('mouseover', (e) => {
@@ -1221,7 +1269,7 @@ function startListPage(){
   document.addEventListener('focusin', (e) => {
     if (!isTabbing) return;
     isTabbing = false;
-    const el = e.target.closest?.('[data-tip]');
+    const el = tipElOf(e.target);
     if (el) { cancelHideTip(); showTip(el); isTipByKey = tipFor === el; }
     // 吹き出しの無い所（リンク・絞り込みなど）へ移ったら、カーソルを置いて出した吹き出し・文を選んでいる吹き出しも閉じる。長い文の吹き出しは中にフォーカスが入るので、そのときは残す
     else if (tipFor && !e.target.closest?.('#tip')) hideTipByKey();
