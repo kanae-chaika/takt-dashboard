@@ -284,11 +284,11 @@
   /* 「完了したゴール N件」の帯。ゴールが多くても見えるよう、画面の下に固定する。sticky にするのは、左のタブの列に重ねず、最後の行も隠さないため。
      ゴールが少ないときも下に置くので、中身を縦に並べて、余った高さを帯の上に入れる */
   .tabc:has(> .mdock) { display:flex; flex-direction:column; }
-  .mdock { position:sticky; bottom:0; z-index:2; flex:none; display:flex; flex-direction:column; margin:auto -24px -20px; border-top:1px solid rgba(233,245,238,.4); background:var(--bg); }
-  /* 開いた高さは、中身の量によらず画面の半分にそろえる */
-  .mdock.open { height:50vh; height:50dvh; }
-  .mdone { flex:none; display:flex; align-items:center; gap:8px; margin:0; padding:12px 28px; border-radius:0; font-size:13px; font-weight:600; }
-  .mdone:hover { background:rgba(233,245,238,.06); }
+  .mdock { position:sticky; bottom:0; z-index:2; flex:none; display:flex; flex-direction:column; margin:auto -24px -20px; border-top:1px solid rgba(233,245,238,.4); background:#1c1d1f; }
+  /* 開いた高さは、中身の量によらず画面の半分にそろえる。上のゴールの続きに見えないよう、グレーのバー・一段明るい地・丸い角・上への影で、手前に重なって見せる */
+  .mdock.open { height:50vh; height:50dvh; border:1px solid rgba(233,245,238,.4); border-bottom:none; border-radius:14px 14px 0 0; box-shadow:0 -16px 40px 8px rgba(0,0,0,.85); overflow:hidden; }
+  .mdone { flex:none; display:flex; align-items:center; gap:8px; margin:0; padding:12px 28px; border-radius:0; background:#3a3c40; color:var(--fg); font-size:13px; font-weight:600; }
+  .mdone:hover { background:#484a4f; }
   .mdone .ic { transform:rotate(-90deg); }
   .mdone[aria-expanded="true"] .ic { transform:rotate(90deg); }
   .mdl { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px 24px 24px; border-top:1px solid var(--line); }
