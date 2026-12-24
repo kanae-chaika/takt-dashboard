@@ -56,6 +56,15 @@
   /* リポジトリ・Issue・PR のリンク。レポートのリンク（button.rep）と同じ見た目にする */
   .row a { color:var(--acc); text-decoration:none; }
   .row a:hover { text-decoration:underline; }
+  /* run の詳細の「マネージャー」の行のボタン（一覧のそのマネージャーのタブへのリンク）。ヘッダーの「直近の run」（button と #latest の指定）と同じ丸い枠にする。
+     長い名前は切らずに折り返す（「タスク」の枠からはみ出さないよう、縮めて単語の途中でも折り返す）。
+     角の丸みは 999px ではなく 14px にする。1行の高さ（約25px）の半分以上なので同じ丸い枠になり、折り返して数行になったときに楕円になって文字が枠の外に出ない。
+     枠が細いときは、見出しの横で 1文字ずつの縦長にならないよう、行を折り返して次の行に出す。
+     折り返すかは包み（.mgrv）の基準の幅 10em で決める（ボタン自身の幅で決めると、広い枠でも長い名前なら次の行に回るため） */
+  .row:has(> .mgrv) { flex-wrap:wrap; }
+  .row .mgrv { flex:1 1 10em; min-width:0; display:flex; justify-content:flex-end; }
+  .row a.mgr { display:inline-flex; align-items:center; gap:4px; min-width:0; padding:2px 10px; border:1px solid var(--line); border-radius:14px; font-size:12px; color:var(--fg); text-align:left; overflow-wrap:anywhere; }
+  .row a.mgr:hover { text-decoration:none; }
   /* rule 名が長いこともある（実装系は文章）。横幅を広げず … で切り、全文は hover と詳細モーダルで */
   button.judge { font:inherit; margin:0; background:none; text-align:left; display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:4px; font-size:11.5px; color:var(--fg); cursor:pointer; text-decoration:none; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   button.judge:hover { border-color:var(--acc); }
@@ -188,12 +197,17 @@
   #latest[hidden] { display:none; }
   body.list-page main { display:flex; flex:1; padding:0; gap:0; min-width:0; }
   .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
-  /* 左のタブ。button の既定の枠・背景・角丸・フォントを消す。選んでいるタブは左の線を緑にする。長い名前は切らずに折り返す */
+  /* 左のタブ。button の既定の枠・背景・角丸・フォントを消す。選んでいるタブは左の線を緑にする */
   .tabs { flex:none; width:216px; display:flex; flex-direction:column; align-items:stretch; padding:12px 0; border-right:1px solid var(--line); }
   .tab { font:inherit; display:flex; align-items:center; gap:8px; margin:0; padding:8px 14px 8px 13px; border:none; border-left:3px solid transparent; border-radius:0; background:none; color:var(--dim); text-align:left; }
   .tab:hover { color:var(--fg); }
   .tab[aria-selected="true"] { border-left-color:var(--ok); background:var(--panel); color:var(--fg); }
-  .tab .tn { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .tab .tn { flex:1; min-width:0; display:flex; }
+  /* 長い名前は折り返さず、真ん中を「…」で省略して 1行に収める。前半（.th）だけを切り、末尾の 8文字（.tt）は縮めない（app.js の tabNameHtml）。
+     前半は app.js の fitTabNames が入る文字数まで縮めて「…」を付ける（text-overflow は、その前の表示用）。
+     名前の中の空白は pre でそのまま残す（nowrap では、切っていない名前の前半と末尾の境目の空白が行の端として消え、2語がつながって見える） */
+  .tab .th { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+  .tab .tt { flex:none; white-space:pre; }
   .tab .tc { flex:none; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
   /* タブの数の色（実行中は黄、失敗は赤）。「全体」の表も同じ色にする */
   .tab .n-running { color:var(--run); }
@@ -243,6 +257,8 @@
      高さの上限の行数（--tip-lines）は showTip で決め、超えた分は内側の .tipt の中でスクロールする（外側の余白はスクロールさせず、文の上下に残す）。
      カーソルを入れて文字を選び、スクロールできる。端までスクロールしても後ろのページは動かさない */
   .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; box-shadow:0 4px 16px rgba(0,0,0,.6); }
+  /* 左のタブの名前の吹き出しはタブに重なるので、押したときにタブへ通す（showTip） */
+  .tip.is-through { pointer-events:none; }
   .tipt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:calc(var(--tip-lines, 16) * 1.5em); overflow-y:auto; overscroll-behavior:contain; }
   .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
   .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }
@@ -260,7 +276,7 @@
     .tabs { width:auto; flex-direction:row; flex-wrap:wrap; align-items:stretch; padding:4px 12px 0; border-right:none; border-bottom:1px solid var(--line); }
     .tab { max-width:100%; padding:8px 8px 5px; border-left:none; border-bottom:3px solid transparent; }
     .tab[aria-selected="true"] { border-bottom-color:var(--ok); }
-    .tab .tn { flex:0 1 auto; }
+    .tab .tn { flex:0 1 auto; max-width:110px; }
     .tabc { padding:16px 12px; }
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }

@@ -1039,6 +1039,12 @@ function state(sel, showAll = false) {
   const links = taskLinks(task, taskCache.get(active.root) ?? []);
   // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と order_file は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
   if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
+  // 「マネージャー」の行で開く一覧のタブ。一覧はリポジトリの候補の tasks.yaml だけを読むので、候補に無いリポジトリでは出さない（一覧にそのタブが無いため）
+  const repoDir = tasks.path ? realDir(path.dirname(path.dirname(tasks.path))) : null;
+  // worktree の無いタスク（ゴールのマージのタスクなど。リポジトリの直下で動く）の run は taskForRun では引けない。
+  // 一覧はリポジトリの直下の run を同じリポジトリのタスクと run_slug で結び付ける（currentRunOf）ので、同じ条件で引く
+  const managerTask = task ?? (repoDir && realDir(active.root) === repoDir ? (taskCache.get(active.root) ?? []).find((t) => isTaskRun(t, active.meta)) ?? null : null);
+  const manager = managerTask?.goal_id && repoDir && repoCandidates().some((d) => realDir(d) === repoDir) ? managerOf(repoDir, readWorkspaces()) : null;
   return {
     runs, runsTotal: runs.total,
     active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), stepCount: stepCountOf(events, active.meta), ...progress },
@@ -1049,6 +1055,7 @@ function state(sel, showAll = false) {
     repo: path.basename(tasks.path ? path.resolve(tasks.path, '..', '..') : active.root),
     repoUrl: links.repoUrl, // tasks.yaml の pr_url から分かったときだけ。無ければ null
     currentTask, // worktree が一致するエントリだけ。無ければ「キューなし」
+    manager, // { kind, key, name }（一覧のマネージャーと同じ形）。ゴールに含まれないタスクの run では null
   };
 }
 function reportText(rel, sel) {
@@ -1096,6 +1103,12 @@ function readWorkspaces() {
   }
   return out;
 }
+// リポジトリ（実パス）のマネージャー。ワークスペースに入っていればワークスペースごと、入っていなければリポジトリごと。
+// 一覧のタブ（taskList）と run の詳細の「マネージャー」の行（state）の両方がここで決める（2か所で別の決め方にしないため）
+function managerOf(repoDir, workspaces) {
+  const ws = workspaces.find((w) => w.repoDirs.has(repoDir));
+  return ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repoDir, name: path.basename(repoDir) };
+}
 // タイルの状態の分類。件数・並び順・画面の絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
 const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
 const GROUP_ORDER = ['pending', 'running', 'failed', 'completed'];
@@ -1119,10 +1132,13 @@ function taskTile(t, label, repo) {
   return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, createdAt: dateOrNull(t.created_at),
     startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
 }
-// タスクの新しい run。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無い
+// run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
+// 一覧（currentRunOf）と run の詳細の「マネージャー」の行（state）で、run をタスクに結び付ける条件を同じにする
+const isTaskRun = (t, meta) => t.status !== 'pending' && Boolean(t.run_slug) && t.run_slug === meta.runSlug;
+// タスクの新しい run
 function currentRunOf(t, worktreeRuns, repoRuns) {
   if (t.status === 'pending') return null;
-  if (t.run_slug) return [...worktreeRuns, ...repoRuns].find((r) => r.meta.runSlug === t.run_slug) ?? null;
+  if (t.run_slug) return [...worktreeRuns, ...repoRuns].find((r) => isTaskRun(t, r.meta)) ?? null;
   // 実行を始めた直後は run_slug がまだ無い（takt 0.79.0 の dist/infra/task/taskRecordMutations.js）。やり直しのときに前の run を新しい run と取り違えないよう、実行中の run だけを見る
   const newest = [...worktreeRuns].sort((a, b) => timeOf(b.meta.startTime) - timeOf(a.meta.startTime));
   return newest.find((r) => t.status !== 'running' || r.meta.status === 'running') ?? null;
@@ -1181,8 +1197,7 @@ function taskList() {
   const byRunningThenNew = (isRunning, createdMs) => (a, b) => byFlag(isRunning)(a, b) || createdMs(b) - createdMs(a);
   for (const repo of repos) {
     if (!repo.goals.size) continue;
-    const ws = workspaces.find((w) => w.repoDirs.has(repo.dir));
-    const base = ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repo.dir, name: repo.name };
+    const base = managerOf(repo.dir, workspaces);
     const id = base.kind + ':' + base.key;
     if (!managers.has(id)) managers.set(id, { ...base, goals: [] });
     for (const g of repo.goals.values()) {
