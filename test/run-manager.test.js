@@ -133,6 +133,19 @@ test('待機中に戻したゴールのタスク（run_slug が残る）のリ�
   assert.equal(await managerOf(w, runDir), null);
 });
 
+// 1つの worktree を、バラのタスクと、待機中に戻したゴールのタスク（run_slug が残る）が使うとき。一覧は、待機中のタスクに run を結び付けず、worktree の最初のタスクの前の run にする
+test('同じ worktree にバラのタスクが先にあると、待機中に戻したゴールのタスクの run は、一覧ではバラに入り、manager は null', async (t) => {
+  const w = createWorld(t), repo = w.repo('epsilon');
+  w.goal(repo, uuid('4'), { objective: 'epsilon のゴール' });
+  const { worktree, runDirs: [first] } = w.startedTask(repo, { name: 'loose', summary: 'バラ', runs: [{ slug: '20261218-000000-loose', startTime: day(18) }] });
+  const slug = '20261219-000000-goal', runDir = w.run(worktree, slug, { startTime: day(19) });
+  w.task(repo, { goal_id: uuid('4'), name: 'goal', status: 'pending', run_slug: slug, summary: 'ゴール', worktree_path: worktree, created_at: day(1), started_at: 'null', completed_at: 'null', owner_pid: 'null' });
+  await w.start();
+  const list = await getJson(w, '/api/tasks');
+  assert.deepEqual([first, runDir].filter((r) => !list.loose.some((x) => x.runDir === r)), [], '一覧のバラに run が無い: ' + JSON.stringify(list.loose));
+  assert.equal(await managerOf(w, runDir), null);
+});
+
 // ゴールのタスクの worktree_path がリポジトリそのものを指すとき。taskForRun は同じ worktree の別の run（やり直す前の run）にもタスクを返すが、
 // リポジトリの直下には関係の無い run もあるので、一覧はタスクの run_slug の run だけをゴールに入れる
 test('worktree_path がリポジトリの直下を指すゴールのタスクがあっても、関係の無い直下の run の manager は、一覧と同じく null', async (t) => {

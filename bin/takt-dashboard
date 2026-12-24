@@ -1041,12 +1041,13 @@ function state(sel, showAll = false) {
   if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   // 「マネージャー」の行で開く一覧のタブ。一覧はリポジトリの候補の tasks.yaml だけを読むので、候補に無いリポジトリでは出さない（一覧にそのタブが無いため）
   const repoDir = tasks.path ? realDir(path.dirname(path.dirname(tasks.path))) : null;
-  // worktree の無いタスク（ゴールのマージのタスクなど。リポジトリの直下で動く）の run は taskForRun では引けない。
-  // 一覧はリポジトリの直下の run を同じリポジトリのタスクと run_slug で結び付ける（currentRunOf）ので、同じ条件で引く
-  // taskForRun は、同じ worktree の別の run にもタスクを返す（やり直す前の run のため）。リポジトリの直下には関係の無い run もあるので、直下では run_slug の一致だけで決める（run_slug がまだ無い実行中のタスクは除く）
+  // run を入れるタスクは、一覧（taskList）と同じ順で決める。taskForRun の結果をそのまま使わないのは、待機中に戻したタスクの run_slug にも当たり、一覧と食い違うため
+  // 1. run_slug が一致するタスク（isTaskRun）  2. run_slug がまだ無い実行中のタスク  3. 同じ worktree の最初のタスク（やり直す前の run）
+  // リポジトリの直下には、worktree の無いタスク（ゴールのマージのタスクなど）の run も、関係の無い run もあるので、全部のタスクから探し、3 は使わない
   const isRepoRun = repoDir !== null && realDir(active.root) === repoDir;
+  const runTasks = (taskCache.get(active.root) ?? []).filter((t) => isRepoRun || (t.worktree_path && t.worktree_path === active.root));
   const startingTask = task && !task.run_slug && active.meta.status === 'running' ? task : null;
-  const managerTask = isRepoRun ? (taskCache.get(active.root) ?? []).find((t) => isTaskRun(t, active.meta)) ?? startingTask : task;
+  const managerTask = runTasks.find((t) => isTaskRun(t, active.meta)) ?? startingTask ?? (isRepoRun ? null : runTasks[0]);
   const manager = managerTask?.goal_id && repoDir && repoCandidates().some((d) => realDir(d) === repoDir) ? managerOf(repoDir, readWorkspaces()) : null;
   return {
     runs, runsTotal: runs.total,

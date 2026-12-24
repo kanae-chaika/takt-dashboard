@@ -1047,6 +1047,8 @@ function renderList(focusTo, winY = window.scrollY){
   const app = document.getElementById('app');
   const doneTop = app.querySelector('.mdl')?.scrollTop ?? 0;
   const fa = document.activeElement, focused = focusTo ?? (fa && app.contains(fa) ? listFocusKey(fa) : null);
+  // フォーカスしている行がたたまれて消えたとき（実行中のタスクが終わったなど）の移し先: 同じまとまり（ゴール・バラ）、無ければ選んでいるタブ
+  const frame = focused && fa && app.contains(fa) ? fa.closest('[data-frame]') : null, frameKey = frame && listFocusKey(frame);
   // URL のタブが見つからないとき・開いていたタブのマネージャーやバラのタスクが無くなったときは、全体を開く。
   // 絞り込みも「すべて」に戻し、URL を書き直す（タブの無い URL の絞り込みを無視するのと同じ。URL と表示を食い違わせない）
   if (resolveTab(listData, listTab) !== listTab) { listTab = 'all'; listFilter = 'all'; showListUrl(); }
@@ -1059,7 +1061,7 @@ function renderList(focusTo, winY = window.scrollY){
   if (doneList && doneListTab === listTab) doneList.scrollTop = doneTop;
   doneListTab = doneList ? listTab : null;
   window.scrollTo(0, winY);
-  if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
+  if (focused) (listElOf(focused) ?? (frameKey && listElOf(frameKey)) ?? listElOf(tabFocusKey(listTab)))?.focus({ preventScroll: true });
   refreshTip(); // フォーカスを戻した後に呼ぶ（キーボードで出した吹き出しは、フォーカスのある要素に出し直すため）
 }
 // 取得の順序の守り方・失敗の表示は tick() と同じ

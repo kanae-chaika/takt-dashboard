@@ -1933,6 +1933,32 @@ test('「すべて表示（ほか N件）」をフォーカスして押すと、
   assert.ok(activeOf(page).contains(rowOfRun(page.app, runs[24])) && activeOf(page).contains(rowOfRun(page.app, runs[0])));
 });
 
+test('フォーカスしている行が、描き直しでたたまれて消えたら、フォーカスは同じまとまり（ゴール・バラ）か、無ければ選んでいるタブに移る', async (t) => {
+  const w = createWorld(t), repo = w.repo('alpha');
+  w.goal(repo, uuid('1'), { objective: 'ゴール A' });
+  for (const d of [1, 2, 3]) w.startedTask(repo, { name: 'g-' + d, summary: '完了 ' + d, goal_id: uuid('1'), runs: [{ slug: `2026120${d}-000000-g-${d}`, startTime: day(d), updatedAt: day(d, '00:10:00') }] });
+  const slug = '20261204-000000-l-run', run = w.run(repo, slug, { status: 'running', startTime: day(4) });
+  await w.start();
+  const page = await openListAt(w, 'alpha');
+  rowTitled(page.app, '完了 1').focus();
+  assert.ok(activeOf(page) === rowTitled(page.app, '完了 1'), '行にフォーカスできていない（fixture の誤り）');
+  w.startedTask(repo, { name: 'g-4', summary: '完了 4', goal_id: uuid('1'), runs: [{ slug: '20261205-000000-g-4', startTime: day(5), updatedAt: day(5, '00:10:00') }] });
+  await redrawn(page, '.goal', 'タスクを足した後の描き直し');
+  assert.equal(rows(page.app).length, 3, '行がたたまれていない（fixture の誤り）');
+  assert.ok(activeOf(page) === goalFrame(page.app, 'ゴール A'), '同じゴールに移っていない');
+  // 「全体」の「いま実行中」にはまとまりが無いので、タブに移る
+  await openTab(page, ALL);
+  rowOfRun(page.app, run).focus();
+  w.run(repo, slug, { startTime: day(4), updatedAt: day(4, '00:10:00') });
+  await tick(page, () => !rowOfRun(page.app, run), '終わった run の行が消えること');
+  assert.equal(activeOf(page)?.dataset?.tip, '全体');
+});
+
+test('狭い幅で件数を縦に並べる指定は、「全体」のカードだけに効かせる（run の詳細の経路も .sv を使うため）', () => {
+  const leaked = cssRules().filter((x) => /(^|,)\s*\.sv\s*(,|$)/.test(x.sel)).map((x) => x.sel);
+  assert.deepEqual(leaked, []);
+});
+
 test('?demo=1（行がリンクにならない）でも、たたみの行を押した後のフォーカスは開いたまとまりに移る', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');

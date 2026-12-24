@@ -386,6 +386,11 @@ test('状態の分類（group）は、completed のゴールの中のタイル�
   await w.start();
   const body = await getTasks(w);
   assert.deepEqual(countsOf(body), { all: 11, pending: 1, running: 1, failed: 5, completed: 4 });
+  // 件数だけでは、1件ずつの待機中と実行中が入れ替わっても分からない
+  const statusesOf = (group) => allTiles(body).filter((x) => x.group === group).map((x) => x.status).sort();
+  assert.deepEqual(statusesOf('pending'), ['pending']);
+  assert.deepEqual(statusesOf('running'), ['running']);
+  assert.deepEqual(statusesOf('failed'), ['aborted', 'exceeded', 'failed', 'interrupted', 'pr_failed']);
   assert.equal(allTiles(body).length, 11);
 });
 

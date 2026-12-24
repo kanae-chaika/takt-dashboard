@@ -222,7 +222,7 @@
   .sumc:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
   .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
-  .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
+  .svs .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
   .sk { color:var(--dim); font-size:12px; white-space:nowrap; }
   .sv:has(.n-none) { opacity:.5; }
   .sv .n-none { color:var(--dim); }
@@ -233,7 +233,7 @@
   @media (max-width:900px) {
     .sumc { grid-template-columns:minmax(0,1fr); }
     .svs { grid-template-columns:repeat(4,minmax(0,1fr)); }
-    .sv { flex-direction:column; gap:0; }
+    .svs .sv { flex-direction:column; gap:0; }
   }
   /* 「いま実行中」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
   .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
