@@ -260,7 +260,6 @@
   .goal .trows, .goal .more { margin-left:24px; }
   .goal .more { width:auto; }
   .filters + .goal { margin-top:26px; }
-  .mdone + .goal { margin-top:28px; }
   .gh { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; padding:0 4px 12px; }
   .go { min-width:0; padding:0; border:none; background:none; color:inherit; font:inherit; font-weight:600; font-size:15px; line-height:1.45; text-align:left; }
   .go:disabled { cursor:auto; user-select:text; -webkit-user-select:text; }
@@ -282,10 +281,23 @@
   /* たたみを開く・閉じる行。scroll-margin は、閉じて位置を戻したときに、上に固定したヘッダー（狭い幅では折り返して高くなる）に隠れないため */
   .more { display:block; width:100%; margin-top:10px; padding:2px 4px; border:none; color:var(--dim); font-size:12px; text-align:left; scroll-margin:110px 0 20px; }
   .more:hover { color:var(--fg); }
-  /* 「完了したゴール N件」は、ゴールの中の「ほか N件を表示」と見分けられるよう、線で区切って間を空け、太字にする。ゴールの目的より目立たないよう、文字は小さく薄くする */
-  .mdone { display:flex; align-items:center; gap:8px; margin-top:72px; padding:16px 4px 4px; border-top:1px solid var(--line); border-radius:0; font-size:13px; font-weight:600; }
+  /* 「完了したゴール N件」の帯。ゴールが多くても見えるよう、画面の下に固定する。sticky にするのは、左のタブの列に重ねず、最後の行も隠さないため。
+     ゴールが少ないときも下に置くので、中身を縦に並べて、余った高さを帯の上に入れる */
+  .tabc:has(> .mdock) { display:flex; flex-direction:column; }
+  .mdock { position:sticky; bottom:0; z-index:2; flex:none; display:flex; flex-direction:column; margin:auto -24px -20px; border-top:1px solid rgba(233,245,238,.4); background:var(--bg); }
+  /* 開いた高さは、中身の量によらず画面の半分にそろえる */
+  .mdock.open { height:50vh; height:50dvh; }
+  .mdone { flex:none; display:flex; align-items:center; gap:8px; margin:0; padding:12px 28px; border-radius:0; font-size:13px; font-weight:600; }
   .mdone:hover { background:rgba(233,245,238,.06); }
+  .mdone .ic { transform:rotate(-90deg); }
   .mdone[aria-expanded="true"] .ic { transform:rotate(90deg); }
+  .mdl { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px 24px 24px; border-top:1px solid var(--line); }
+  .mdl .goal { margin-top:40px; }
+  .mdl .goal:first-child { margin-top:0; }
+  /* 帯の上に少し空ける。キーボードで移った先や、閉じて戻した位置が、帯の後ろに隠れないようにもする */
+  .tabc:has(> .mdock) > :nth-last-child(2) { margin-bottom:40px; }
+  .tabc:has(> .mdock) > .goal :is(a, button) { scroll-margin-bottom:64px; }
+  .tabc:has(> .mdock.open) > .goal :is(a, button) { scroll-margin-bottom:calc(50vh + 20px); }
   /* 幅が狭いとき: タブを上に移して横に並べ（入りきらない分は折り返す）、選んでいるタブは下の線を緑にする。補足はタイトルの下に出す */
   @media (max-width:720px) {
     body.list-page main { flex-direction:column; }
@@ -296,6 +308,9 @@
     /* 末尾の 8文字と「…」が 110px に入らないとき（末尾が全角のときなど）だけ、両方が見える幅まで広げる。data-wide は app.js の fitTabNames が付ける */
     .tab .tn[data-wide] { max-width:none; }
     .tabc { padding:16px 12px; }
+    .mdock { margin:auto -12px -16px; }
+    .mdone { padding:12px 16px; }
+    .mdl { padding:12px 12px 16px; }
     .goal .trows, .goal .more { margin-left:0; }
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }

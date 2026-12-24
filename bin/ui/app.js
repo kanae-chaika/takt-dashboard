@@ -793,7 +793,7 @@ const ICON_ALL = iconSvg('<rect x="2" y="2" width="5" height="7" rx="1"/><rect x
 const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>');
 // 点は、長さの無い線を丸い端で描く（.ic は塗らずに線で描くため）
 const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
-// 「完了したゴール」の開閉の矢印。閉じているときの向き（右）で描き、開いたら CSS で下に回す
+// 「完了したゴール」の開閉の矢印。右向きで描き、CSS で、閉じているときは上（開く向き）、開いているときは下に回す
 const ICON_CHEVRON = iconSvg('<path d="M6 3.5L10.5 8L6 12.5"/>');
 const isDone = (x) => x.group === 'failed' || x.group === 'completed';
 const countOf = (tasks, group) => tasks.filter((x) => x.group === group).length;
@@ -999,13 +999,15 @@ function allHtml(d, sums){
   // マネージャーが無く「バラ」だけのときは、見出しと中身が食い違うので出さない
   return '<div class="all">' + (d.managers.length ? '<h2 class="rh">マネージャー</h2>' : '') + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
 }
-// マネージャーのタブ。「完了したゴール N件」などを押すと、そのボタンの下に終わったゴールを出す。
-// ボタンは開いても同じ位置に残し、もう一度押すと閉じる（終わったゴールの並びは長く、下に「閉じる」を出すと、閉じるのに一番下まで動くことになるため）
+// マネージャーのタブ。「完了したゴール N件」などは、画面の下に固定した帯にする（ゴールが多いと、画面の外に出て気づけないため）。
+// 押すと、帯が画面の半分の高さまで上がり、その下に終わったゴールが出る。中はその中だけでスクロールする。もう一度押すと閉じる
 function mgrHtml(m){
   const { open, done } = mgrGoals(m, listFilter), isDoneShown = openMgrs.has(listTab) && done.length > 0;
   if (!open.length && !done.length) return NO_MATCH;
   const html = (goals) => goals.map((g) => goalHtml(g, m.kind === 'workspace')).join('');
-  return html(open) + (done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="' + isDoneShown + '">' + ICON_CHEVRON + doneGoalsLabel(done) + '</button>' : '') + (isDoneShown ? html(done) : '');
+  // 帯だけになると、上が空いて読み込めていないように見えるので、文を出す
+  const none = '<div class="muted">' + (listFilter === 'all' ? '進行中のゴールはありません' : 'この状態のタスクは、終わったゴールの中だけにあります') + '</div>';
+  return (open.length ? html(open) : none) + (done.length ? '<div class="mdock' + (isDoneShown ? ' open' : '') + '"><button type="button" class="more mdone" data-open="mgr" aria-expanded="' + isDoneShown + '">' + ICON_CHEVRON + doneGoalsLabel(done) + '</button>' + (isDoneShown ? '<div class="mdl">' + html(done) + '</div>' : '') + '</div>' : '');
 }
 function looseHtml(tasks){
   const { rows, hidden, isClosable } = looseRows(tasks, listFilter, isLooseOpen);
@@ -1036,8 +1038,10 @@ function listFocusKey(el){
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
 const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === key) ?? null;
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
+let doneListTab = null; // 描いてある「完了したゴール」の並び（.mdl）が、どのタブのものか
 function renderList(focusTo, winY = window.scrollY){
   const app = document.getElementById('app');
+  const doneTop = app.querySelector('.mdl')?.scrollTop ?? 0;
   const fa = document.activeElement, focused = focusTo ?? (fa && app.contains(fa) ? listFocusKey(fa) : null);
   // URL のタブが見つからないとき・開いていたタブのマネージャーやバラのタスクが無くなったときは、全体を開く。
   // 絞り込みも「すべて」に戻し、URL を書き直す（タブの無い URL の絞り込みを無視するのと同じ。URL と表示を食い違わせない）
@@ -1046,6 +1050,10 @@ function renderList(focusTo, winY = window.scrollY){
   app.innerHTML = listHtml(listData);
   fitTabNames(); // 吹き出しを出すかが、名前を切ったか（tipElOf）で決まるので、refreshTip より前に呼ぶ
   fitGoals(); // 押せないボタンにはフォーカスを戻せないので、フォーカスを戻す前に呼ぶ
+  // 「完了したゴール」の並びは中だけでスクロールするので、2秒ごとの描き直しで先頭に戻らないよう、位置を戻す（別のタブの位置は引き継がない）
+  const doneList = app.querySelector('.mdl');
+  if (doneList && doneListTab === listTab) doneList.scrollTop = doneTop;
+  doneListTab = doneList ? listTab : null;
   window.scrollTo(0, winY);
   if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
   refreshTip(); // フォーカスを戻した後に呼ぶ（キーボードで出した吹き出しは、フォーカスのある要素に出し直すため）

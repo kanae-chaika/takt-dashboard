@@ -1758,6 +1758,32 @@ test('「完了したゴール N件」を開いたマネージャーは、描き
   assert.deepEqual(doneObjectives(page), [DONE_OBJ.m1Open, DONE_OBJ.m1Done]);
 });
 
+test('開いた「完了したゴール」の並びは中だけでスクロールし、描き直しても位置を保つ。別のタブには位置を引き継がない', async (t) => {
+  const { w, m2 } = doneGoalWorld(t, { hasM2Open: false });
+  await w.start();
+  const page = await openListAt(w, 'm1');
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => page.app.querySelector('.mdl'), '終わったゴールの並び');
+  assert.equal(byText(page.app, '進行中のゴールはありません'), null);
+  page.app.querySelector('.mdl').scrollTop = 120;
+  w.goal(m2, uuid('4'), { objective: DONE_OBJ.m2Open, createdAt: day(9) });
+  await tick(page, () => tabNames(page, [ALL, 'm1', 'm2']).join() === [ALL, 'm2', 'm1'].join(), '描き直し');
+  assert.equal(page.app.querySelector('.mdl').scrollTop, 120);
+  await openTab(page, 'm2');
+  press(page.app, '完了したゴール 1件');
+  await waitFor(() => page.app.querySelector('.mdl'), 'm2 の終わったゴールの並び');
+  await openTab(page, 'm1');
+  assert.equal(page.app.querySelector('.mdl').scrollTop, 0);
+});
+
+test('終わったゴールしか無いマネージャーは、帯の上に「進行中のゴールはありません」を出す', async (t) => {
+  const { w } = doneGoalWorld(t, { hasM2Open: false });
+  await w.start();
+  const page = await openListAt(w, 'm2');
+  assert.ok(byText(page.app, '進行中のゴールはありません'));
+  assert.ok(byText(page.app, '完了したゴール 1件'));
+});
+
 test('「すべて表示（ほか N件）」を開いた後に応答が変わって描き直されても、バラのタスクはすべて出たまま', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
