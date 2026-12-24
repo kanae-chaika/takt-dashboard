@@ -246,20 +246,18 @@
   .goal { margin-top:24px; }
   .filters + .goal { margin-top:18px; }
   .gh { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding:0 4px 4px; }
-  .go { min-width:0; font-weight:600; font-size:15px; line-height:1.45; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden; }
+  .go { min-width:0; padding:0; border:none; background:none; color:inherit; font:inherit; font-weight:600; font-size:15px; line-height:1.45; text-align:left; }
+  .go:disabled { cursor:auto; user-select:text; -webkit-user-select:text; }
+  .go:not(:disabled):hover { text-decoration:underline; }
+  .got { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
   .gm { overflow-wrap:anywhere; }
   .gm .muted { display:inline-block; max-width:100%; }
   .gm .pr { white-space:nowrap; }
   .gm a { color:var(--acc); text-decoration:none; }
   .gm a:hover { text-decoration:underline; }
-  /* 一覧のゴールの目的の全文の吹き出し（標準の title より大きい文字で読めるように）。
-     暗い画面に紛れないよう明るい地にし、長い目的で縦に伸びすぎないよう幅を広げる。
-     高さの上限の行数（--tip-lines）は showTip で決め、超えた分は内側の .tipt の中でスクロールする（外側の余白はスクロールさせず、文の上下に残す）。
-     カーソルを入れて文字を選び、スクロールできる。端までスクロールしても後ろのページは動かさない */
-  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; box-shadow:0 4px 16px rgba(0,0,0,.6); }
-  /* 左のタブの名前の吹き出しはタブに重なるので、押したときにタブへ通す（showTip） */
-  .tip.is-through { pointer-events:none; }
-  .tipt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:calc(var(--tip-lines, 16) * 1.5em); overflow-y:auto; overscroll-behavior:contain; }
+  /* 左のタブの切れた名前の全文の吹き出し（標準の title より大きい文字で読めるように）。暗い画面に紛れないよう明るい地にする。
+     タブに重なるので、カーソルは受け止めずに下のタブへ通す（重なったままでもタブを押せるように） */
+  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 4px 16px rgba(0,0,0,.6); pointer-events:none; }
   .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
   .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }
   .g-created { background:rgba(124,196,232,.14); color:var(--acc); }

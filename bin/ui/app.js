@@ -531,6 +531,8 @@ document.getElementById('vsteps').addEventListener('click', (e) => {
   if (vi < 0) showJudge(viewerStep.judge); else openReport(viewerStep.reps[vi], viewerStep);
 });
 function noteOpener(el){ viewerOpener = locate(el); viewerGen++; }
+// 一覧の要素から開いたとき。描き直された後は、一覧のフォーカスのキーで探し直す
+function noteListOpener(el){ const key = listFocusKey(el); viewerOpener = { el, find: () => listElOf(key) }; viewerGen++; }
 // showModal で背景を操作できなくし（Tab・クリックとも）、フォーカスを中へ移す。開いたまま別の内容に切り替えるときは呼び直さない
 function showViewer(){
   const v = document.getElementById('viewer'), html = document.documentElement;
@@ -543,7 +545,7 @@ function closeViewer(){ const v = document.getElementById('viewer'); if (v.open)
 // Esc（dialog 標準）・×・背景のどれで閉じてもここを通る
 document.getElementById('viewer').addEventListener('close', () => {
   const o = viewerOpener; viewerOpener = null; if (!o) return;
-  const el = o.el.isConnected ? o.el : relocate(o);
+  const el = o.el.isConnected ? o.el : o.find ? o.find() : relocate(o);
   if (el) el.focus();
 });
 // 背景（モーダルの外側）クリックで閉じる。box 内で文字選択して外で離した場合は閉じない（mousedown も背景のときだけ）
@@ -920,6 +922,7 @@ function taskRowHtml(x, hasRepo){
   return x.runDir ? '<a class="trow" href="' + escA(runHref(x.runDir)) + '">' + body + '</a>' : '<div class="trow">' + body + '</div>';
 }
 const moreButton = (kind, attrs, text) => '<button type="button" class="more" data-open="' + kind + '"' + attrs + '>' + text + '</button>';
+// ゴールの目的は 2行で切り、切れたときだけ、押すと全文の表示窓を開くボタンにする（fitGoals）。
 // ゴールの小見出しと、その下の行。hasRepo は、小見出しにリポジトリ名を出すか（ワークスペースのマネージャーだけ。リポジトリごとのマネージャーはタブの名前と同じになるため）
 function goalHtml(g, hasRepo){
   const i = listKeys.goal.push(goalKey(g)) - 1, title = g.objective || g.goalId, at = ' data-i="' + i + '"';
@@ -928,14 +931,14 @@ function goalHtml(g, hasRepo){
   const marks = isGoalAborted(g) ? [[GOAL_EXEC.aborted, 'aborted']] : [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]];
   const badges = marks.filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
   const info = [hasRepo ? esc(g.repo) : '', g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
-  return '<div class="goal" tabindex="-1" data-frame="goal"' + at + '><div class="gh"><div class="go" tabindex="0" data-tip="' + escA(title) + '">' + esc(title) + '</div><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
+  return '<div class="goal" tabindex="-1" data-frame="goal"' + at + '><div class="gh"><button type="button" class="go" aria-haspopup="dialog" disabled><span class="got">' + esc(title) + '</span></button><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (rows.length ? '<div class="trows">' + rows.map((x) => taskRowHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? moreButton('goal', at, listFilter === 'all' ? 'ほか ' + hidden + '件を表示' : 'すべて表示（ほか ' + hidden + '件）') : '') + (isClosable ? moreButton('goal', at, '閉じる') : '') + '</div>';
 }
 // 左のタブの名前。長い名前は折り返さず、真ん中を「…」で省略して 1行に収める。末尾の TAB_TAIL 文字は必ず残す（先頭が同じで、末尾だけが違うリポジトリを見分けるため）。
 // CSS は途中を省略できないので、前半（.th）と末尾（.tt）に分け、末尾は縮めない。前半は描いた後に fitTabNames() が入る文字数まで縮めて「…」を付ける
 // （text-overflow の「…」は文字の切れ目で切るので、日本語の名前では「…」の後ろに 1文字分近いすき間が残るため。text-overflow は fitTabNames() の前の表示用）。
-// 全文は吹き出し（タブの data-tip。名前が切れているときだけ出す。isTipNeeded）で出す。読み上げる名前は、切った文字ではなく全文にする（aria-label）
+// 全文は吹き出し（タブの data-tip。名前が切れているときだけ出す。tipElOf）で出す。読み上げる名前は、切った文字ではなく全文にする（aria-label）
 const TAB_TAIL = 8;
 const tabNameParts = (name) => { const chars = Array.from(name); return [chars.slice(0, -TAB_TAIL), chars.slice(-TAB_TAIL).join('')]; }; // 絵文字などのサロゲートペアを途中で分けない
 function tabNameHtml(name){
@@ -962,7 +965,18 @@ function fitTabNames(){
   }
 }
 // 幅が変わると要素が動き、左のタブの名前を切るかも変わるので、吹き出しを出し直す（位置を合わせ、名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
-window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); refreshTip(); });
+window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); fitGoals(); refreshTip(); });
+// ゴールの目的が 2行（app.css の .got）に入りきらないときだけ、押せるようにする（全文が見えているときは、開いても同じ文しか無いため）。描き直し・幅が変わったときに呼ぶ
+function fitGoals(){
+  for (const go of document.querySelectorAll('#app .go')) { const t = go.querySelector('.got'); if (t.scrollHeight > t.clientHeight) go.removeAttribute('disabled'); else go.setAttribute('disabled', ''); }
+}
+function openGoalText(go){
+  noteListOpener(go);
+  setViewerTitle('ゴールの目的');
+  setViewerStep(null);
+  fillViewer(go.textContent, '13px');
+  showViewer();
+}
 // 左のタブ 1つ。counts は [class, 何の件数か, 数]。0件の数は出さない。数は色だけでは何の件数か分からないので、読み上げる名前（aria-label）に入れる。
 // 件数が無くても aria-label を付ける（名前を切ったとき、文字のままだと「…」で切った名前を読み上げるため）
 function tabHtml(tab, icon, name, counts){
@@ -983,13 +997,13 @@ function allHtml(d, sums){
   const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
   return table + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '');
 }
-// マネージャーのタブ。「完了したゴール N件」などを開いたら、終わったゴールを終わっていないゴールの後ろに続ける。
-// ほかのたたみ（「ほか N件を表示」など）と同じく、開くボタンを消して、並びの下に「閉じる」を出す
+// マネージャーのタブ。「完了したゴール N件」などを押すと、そのボタンの下に終わったゴールを出す。
+// ボタンは開いても同じ位置に残し、もう一度押すと閉じる（終わったゴールの並びは長く、下に「閉じる」を出すと、閉じるのに一番下まで動くことになるため）
 function mgrHtml(m){
   const { open, done } = mgrGoals(m, listFilter), isDoneShown = openMgrs.has(listTab) && done.length > 0;
   if (!open.length && !done.length) return NO_MATCH;
-  return (isDoneShown ? [...open, ...done] : open).map((g) => goalHtml(g, m.kind === 'workspace')).join('')
-    + (isDoneShown ? moreButton('mgr', '', '閉じる') : done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="false">' + doneGoalsLabel(done) + '</button>' : '');
+  const html = (goals) => goals.map((g) => goalHtml(g, m.kind === 'workspace')).join('');
+  return html(open) + (done.length ? '<button type="button" class="more mdone" data-open="mgr" aria-expanded="' + isDoneShown + '">' + doneGoalsLabel(done) + '</button>' : '') + (isDoneShown ? html(done) : '');
 }
 function looseHtml(tasks){
   const { rows, hidden, isClosable } = looseRows(tasks, listFilter, isLooseOpen);
@@ -1019,7 +1033,7 @@ function listFocusKey(el){
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）
-const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame], #app .go')].find((x) => listFocusKey(x) === key) ?? null;
+const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => listFocusKey(x) === key) ?? null;
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
 function renderList(focusTo, winY = window.scrollY){
   const app = document.getElementById('app');
@@ -1029,7 +1043,8 @@ function renderList(focusTo, winY = window.scrollY){
   if (resolveTab(listData, listTab) !== listTab) { listTab = 'all'; listFilter = 'all'; showListUrl(); }
   listKeys = { goal: [], tab: [] };
   app.innerHTML = listHtml(listData);
-  fitTabNames(); // 吹き出しを出すか（isTipNeeded）が切ったかで決まるので、refreshTip より前に呼ぶ
+  fitTabNames(); // 吹き出しを出すかが、名前を切ったか（tipElOf）で決まるので、refreshTip より前に呼ぶ
+  fitGoals(); // 押せないボタンにはフォーカスを戻せないので、フォーカスを戻す前に呼ぶ
   window.scrollTo(0, winY);
   if (focused) { const el = listElOf(focused); if (el) el.focus({ preventScroll: true }); }
   refreshTip(); // フォーカスを戻した後に呼ぶ（キーボードで出した吹き出しは、フォーカスのある要素に出し直すため）
@@ -1126,161 +1141,90 @@ async function openLatestRun(){
   if (isListPage) location.href = runHref(st.active.runDir) + (DEMO ? '&demo=1' : '');
   else selectRun(st.active.runDir);
 }
-// 一覧のゴールの目的と、左のタブの切れた名前の全文を出す吹き出し（data-tip。行のタイトルは切らずに出すので、吹き出しは無い）。標準の title は文字の大きさを変えられないので自作する。
+// 左のタブの切れた名前の全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
 // 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない。
-// 長い文は吹き出しの中でスクロールして読むので、カーソルを吹き出しの中へ入れても消さない
+// タブに重ねて出すが、カーソルは受け止めずに下のタブへ通す（app.css の pointer-events。重なったままでもタブを押せるように）
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
-let tipFor = null; // いま吹き出しを出している要素
-let tipKey = null, tipPos = null; // その要素の listFocusKey と、出したときのタイトルの位置（描き直し・スクロールの後に、同じ要素を探し直し、動いたかを見るため）
-// ページがスクロールした後、カーソルを動かすまでは吹き出しを出さない。スクロールで来たゴールに吹き出しを出すと、ホイールがその中のスクロールに取られて、ページが止まるため
-let isTipPaused = false;
-let isTipByKey = false; // キーボード（Tab）で選んだ要素に出している吹き出し。カーソルの位置に関係なく、フォーカスが移るまで出しておく
-const TIP_KEY_SCROLL = 42; // 上下の矢印キーで吹き出しの中を動かす幅（.tip の 2行ぶん）
-// 要素・吹き出しから出たときに消すまでの待ち（ms）。カーソルが少し外れただけで消さないため
+let tipFor = null; // いま吹き出しを出しているタブ
+let tipPos = null; // 出したときの名前の位置（スクロールの後に、動いたかを見るため）
+let isTipByKey = false; // キーボード（Tab）で選んだタブに出している吹き出し。カーソルの位置に関係なく、フォーカスが移るまで出しておく
+// タブから出たときに消すまでの待ち（ms）。カーソルが少し外れただけで消さないため
 const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
-// キー（Esc・Tab）で閉じたときのカーソルの位置。吹き出しは要素に重なっているので、閉じるとカーソルの下が要素に変わり、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
+// キー（Esc・Tab）で閉じたときのカーソルの位置。描き直しでタブが作り直されると、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
 let tipKeyClosedAt = null;
-let isTipDragging = false; // 吹き出しの中でボタンを押したまま（文を選んでいる途中）
-// 吹き出しの文を選んでいる途中か、選んだ文が残っているあいだは、カーソルが外にあっても、描き直し・スクロールでも消さない（消すと選んだ文が消えて、コピーできないため）。
-// 閉じるのは、ほかを押して選択を外したとき・Tab でほかへ移ったとき・Esc
-function isTipHeld(){
-  if (isTipDragging) return true;
-  const sel = window.getSelection?.();
-  return Boolean(tipFor && sel?.toString() && document.getElementById('tip').contains(sel.anchorNode));
-}
-// 吹き出しは、目的の文字（.go）に重ねて出す。下に出すと、目的から離れたり、下の行を覆ったりするため。吹き出しはカーソルを受け止め、文字を選べる
-// 左のタブは、名前の文字（.tn）に重ねて出す（アイコンを覆わないように）
-const tipAnchor = (el) => (el.matches('.tab') ? el.querySelector('.tn') ?? el : el).getBoundingClientRect();
-// 左のタブの名前は、切れているとき（fitTabNames() が前半を縮めたとき）だけ吹き出しを出す。全文が見えている名前に重ねて出しても読むものが無いため
-const isTipNeeded = (el) => !el.matches('.tab') || el.querySelector('.th[data-cut]') !== null;
-// node を含む、吹き出しを出す要素。無ければ null
-const tipElOf = (node) => { const el = node?.closest?.('[data-tip]') ?? null; return el && isTipNeeded(el) ? el : null; };
-// 吹き出しを出している要素。描き直しで作り直されていたら、同じものを探し直す（無くなっていれば null）
-function currentTipEl(){ return tipFor.isConnected ? tipFor : listElOf(tipKey); }
-const isTipMoved = (el) => { const r = tipAnchor(el); return r.left !== tipPos.left || r.top !== tipPos.top; };
-const isTipScrollable = () => { const t = document.querySelector('#tip .tipt'); return t.scrollHeight > t.clientHeight; };
+// 名前の文字（.tn）に重ねて出す（アイコンを覆わないように）
+const tipAnchor = (el) => (el.querySelector('.tn') ?? el).getBoundingClientRect();
+// node を含むタブ。名前が切れていないとき（fitTabNames() が前半を縮めていないとき）は、全文が見えていて吹き出しに読むものが無いので null
+const tipElOf = (node) => { const el = node?.closest?.('.tab[data-tip]') ?? null; return el?.querySelector('.th[data-cut]') ? el : null; };
+const isTipMoved = () => { const r = tipAnchor(tipFor); return !tipFor.isConnected || r.left !== tipPos.left || r.top !== tipPos.top; };
 function showTip(el){
-  const tip = document.getElementById('tip'), margin = 8, t = tip.querySelector('.tipt');
-  const r = tipAnchor(el), H = window.innerHeight || 0;
-  // 吹き出しの高さの上限の行数（超えた分は吹き出しの中でスクロールする）。画面の高さに入る行数までで、16行まで（長い目的で下の行を覆いすぎないように）
-  // 21 は app.css の .tip の 1行の高さ（14px × 1.5）、16 は上下の padding（8 × 2）
-  const fit = Math.floor((H - margin * 2 - 16) / 21);
-  // 1行も入らないときは出さない（1行に満たない高さでは読めないため）
-  if (fit < 1) { hideTip(); return; }
-  tipFor = el; tipKey = listFocusKey(el); tipPos = { left: r.left, top: r.top };
-  // 同じ文のまま出し直すとき（描き直し・スクロールの後）は、中でスクロールした位置を残す。別の文に替えるときは先頭に戻す
-  if (t.textContent !== el.dataset.tip) { t.textContent = el.dataset.tip; t.scrollTop = 0; }
+  const tip = document.getElementById('tip'), margin = 8, r = tipAnchor(el);
+  tipFor = el; tipPos = { left: r.left, top: r.top };
+  tip.textContent = el.dataset.tip;
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
-  tip.style.setProperty?.('--tip-lines', String(Math.min(16, fit)));
-  // 左のタブの吹き出しはタブに重なるので、カーソルを受け止めずに下のタブへ通す（重なったままでもタブを押せるように）。名前は 1行なので、中の文を選んだりスクロールしたりすることは無い
-  tip.classList.toggle('is-through', el.matches('.tab'));
   tip.hidden = false;
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 吹き出しの左上の角を、目的の文字の左上にそろえる。画面からはみ出すときはずらす
+  // 吹き出しの左上の角を、名前の左上にそろえる。画面からはみ出すときはずらす
   tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
-  tip.style.top = Math.max(margin, Math.min(r.top, H - h - margin)) + 'px';
+  tip.style.top = Math.max(margin, Math.min(r.top, (window.innerHeight || 0) - h - margin)) + 'px';
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
-function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; const tip = document.getElementById('tip'); if (tip) { tip.hidden = true; tip.querySelector('.tipt').textContent = ''; } } // 文を消すのは、次に同じ文を出したときに中のスクロールの位置を先頭に戻すため
+function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; document.getElementById('tip').hidden = true; }
 function hideTipByKey(){ tipKeyClosedAt = { ...tipAt }; hideTip(); }
 function hideTipSoon(){ if (!tipHideTimer) tipHideTimer = setTimeout(hideTip, TIP_HIDE_DELAY); }
-const underCursor = () => document.elementFromPoint?.(tipAt.x, tipAt.y) ?? null;
-const isCursorInTip = () => Boolean(underCursor()?.closest('#tip'));
-// カーソルが吹き出しの中にあるとき（読んでいる途中）に、要素が元の位置のままなら、吹き出しもそのままにする（中のスクロールの位置も変えない）。要素が動いたか無くなったら消す
-function keepTip(){
-  const el = currentTipEl();
-  if (el && !isTipMoved(el)) tipFor = el; else hideTip();
-}
-// キーボードで出した吹き出しを、選んだ要素（フォーカスのある要素）の今の位置に出し直す。要素が無くなったか、画面の外へ出たら消す（画面の端に残ると、何の吹き出しか分からないため）。
-// 出したときの要素ではなくフォーカスで決めるのは、矢印キーで隣のタブへ移ったときに、前のタブの名前を出したまま残さないため。
-// 左のタブは、名前を切っていないときは消す（tipElOf が isTipNeeded を通す。描き直し・幅の変更で名前が入るようになることがあるため）
+// キーボードで出した吹き出しを、フォーカスのあるタブの今の位置に出し直す。無くなったか、画面の外へ出たら消す（画面の端に残ると、何の吹き出しか分からないため）。
+// 出したときのタブではなくフォーカスで決めるのは、矢印キーで隣のタブへ移ったときに、前のタブの名前を出したまま残さないため
 function followTip(){
   const el = tipElOf(document.activeElement), r = el && tipAnchor(el);
   if (!r || r.bottom < 0 || r.top > (window.innerHeight || 0)) hideTip(); else showTip(el);
 }
-// ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、要素が動いていたら消す。キーボードで出した吹き出しは、選んだ要素に付いていく
+// ページがスクロールした後に呼ぶ。吹き出しは画面に固定なので、タブが動いていたら消す（描き直しの後にスクロールの位置を戻しただけなら残す）。キーボードで出した吹き出しは、選んだタブに付いていく
 function onPageScroll(){
-  if (isTipHeld()) return;
-  if (tipFor && isTipByKey) { followTip(); return; }
-  const el = tipFor && currentTipEl();
-  if (el && !isTipMoved(el)) return; // 描き直しの後にスクロールの位置を戻しただけ
-  hideTip(); isTipPaused = true;
+  if (!tipFor) return;
+  if (isTipByKey) followTip(); else if (isTipMoved()) hideTip();
 }
-// 描き直した後に呼ぶ。出していた要素は作り直されているので、カーソルの下に同じ文言の要素があれば、そこに出し直す。なければ消す。
+// 描き直した後・幅が変わった後に呼ぶ。出していたタブは作り直されているので、カーソルの下に同じ名前のタブがあれば、そこに出し直す。なければ消す。
 // 外へ出た直後（消すのを待っている）は、そのままにする
 function refreshTip(){
-  if (!tipFor || tipHideTimer || isTipHeld()) return;
+  if (!tipFor || tipHideTimer) return;
   if (isTipByKey) { followTip(); return; }
-  if (isCursorInTip()) { keepTip(); return; }
-  const el = tipElOf(underCursor());
+  const el = tipElOf(document.elementFromPoint?.(tipAt.x, tipAt.y));
   if (el && el.dataset.tip === tipFor.dataset.tip) showTip(el); else hideTip();
 }
-// マウスのボタンを離した後に呼ぶ。カーソルの下の要素に合わせ直す（ほかを押して吹き出しの文の選択が外れたときに、吹き出しを閉じるため）
-function recheckTip(){
-  if (!tipFor || isTipHeld() || isTipByKey) return;
-  if (isCursorInTip()) { keepTip(); return; }
-  const el = tipElOf(underCursor());
-  if (el) { cancelHideTip(); showTip(el); } else hideTip();
-}
 function startListPage(){
-  // Tab で選んだゴールの目的にも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
-  let isTabbing = false, isTouch = false;
-  document.addEventListener('pointerdown', (e) => { isTouch = e.pointerType === 'touch'; });
-  document.addEventListener('mousedown', (e) => {
-    isTabbing = false;
-    isTipDragging = Boolean(e.target.closest?.('#tip'));
-    if (isTipDragging) { isTipByKey = false; return; } // 中を押したら、マウスで出した吹き出しと同じ扱いにする（フォーカスが要素から外れるため）
-    // 吹き出しからはみ出した目的の文字を押したら、吹き出しを消す（重なったままだと、ドラッグで選んでいる文字が見えないため）。指で触れたときは、吹き出しを出す操作なので消さない
-    if (isTipByKey || (!isTouch && e.target.closest?.('.go'))) hideTip();
-  });
-  document.addEventListener('mouseup', () => { isTipDragging = false; recheckTip(); });
-  const hoverTip = (target) => {
-    isTipPaused = false;
-    if (target.closest?.('#tip')) { cancelHideTip(); return; } // 吹き出しの中へ入った
-    const el = tipElOf(target);
-    if (el) { cancelHideTip(); isTipByKey = false; if (el !== tipFor) showTip(el); } else if (tipFor && !isTipByKey) hideTipSoon();
-  };
+  // Tab で選んだタブにも吹き出しを出す。描き直した後にフォーカスを戻したとき・マウスで押したときの focusin では出さないよう、Tab を押した直後だけ拾う
+  let isTabbing = false;
+  document.addEventListener('mousedown', () => { isTabbing = false; if (isTipByKey) hideTip(); });
   document.addEventListener('mouseover', (e) => {
-    // カーソルを動かさなくても、ページがスクロールすると mouseover が起きる。それでは吹き出しを出さず、キーボードで出した吹き出しも替えない
+    // カーソルを動かさなくても、ページがスクロールすると mouseover が起きる。それではキーボードで出した吹き出しを替えない
     const isStill = tipAt.x === e.clientX && tipAt.y === e.clientY;
     tipAt.x = e.clientX; tipAt.y = e.clientY;
-    if (isTipHeld() || (isStill && (isTipByKey || isTipPaused))) return;
+    if (isStill && isTipByKey) return;
     if (tipKeyClosedAt && tipKeyClosedAt.x === e.clientX && tipKeyClosedAt.y === e.clientY) return;
     tipKeyClosedAt = null;
-    hoverTip(e.target);
+    const el = tipElOf(e.target);
+    if (el) { cancelHideTip(); isTipByKey = false; if (el !== tipFor) showTip(el); } else if (tipFor && !isTipByKey) hideTipSoon();
   });
-  // 同じ要素の中で動いても mouseover は起きないので、描き直しの後に探し直す位置は mousemove で取っておく。スクロールした後に初めて動いたときは、ここで吹き出しを出す
-  document.addEventListener('mousemove', (e) => {
-    const isStill = tipAt.x === e.clientX && tipAt.y === e.clientY;
-    tipAt.x = e.clientX; tipAt.y = e.clientY;
-    if (isTipPaused && !isStill && !isTipHeld() && !isTipByKey) hoverTip(e.target);
-  }, { passive: true });
-  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && !isTipHeld() && !isTipByKey) hideTip(); }); // ページの外へ出た（吹き出しの文を選んでいるあいだは、選択を残すために消さない）
+  // 同じタブの中で動いても mouseover は起きないので、描き直しの後に探し直す位置は mousemove で取っておく
+  document.addEventListener('mousemove', (e) => { tipAt.x = e.clientX; tipAt.y = e.clientY; }, { passive: true });
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget && !isTipByKey) hideTip(); }); // ページの外へ出た
   window.addEventListener('scroll', onPageScroll, { passive: true });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTipByKey(); }); // カーソルを動かさずに吹き出しを閉じる（中をスクロールできる吹き出しは、カーソルを外へ出すまで残るため）
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') { isTabbing = true; if (isTipByKey) hideTipByKey(); return; }
-    // 長い文は、上下の矢印キーで吹き出しの中をスクロールする（中に収まる文のときは、ページのスクロールのまま）
-    const step = { ArrowUp: -TIP_KEY_SCROLL, ArrowDown: TIP_KEY_SCROLL }[e.key];
-    if (step && isTipByKey && isTipScrollable()) { e.preventDefault(); document.querySelector('#tip .tipt').scrollTop += step; }
+    if (e.key === 'Escape' && tipFor) hideTipByKey();
+    if (e.key === 'Tab') { isTabbing = true; if (isTipByKey) hideTipByKey(); }
   });
   document.addEventListener('keyup', (e) => { if (e.key === 'Tab') isTabbing = false; });
-  // Tab でページの外（アドレスバーなど）へ抜けると、keyup が届かない。#tip はページの末尾にあるので、文を選んだ後の Tab はページの外へ抜ける。そのときも閉じる
+  // Tab でページの外（アドレスバーなど）へ抜けると、keyup が届かない。そのときも閉じる
   window.addEventListener('blur', () => { if (isTabbing && tipFor) hideTipByKey(); isTabbing = false; });
   document.addEventListener('focusin', (e) => {
     if (!isTabbing) return;
     isTabbing = false;
     const el = tipElOf(e.target);
-    if (el) { cancelHideTip(); showTip(el); isTipByKey = tipFor === el; }
-    // 吹き出しの無い所（リンク・絞り込みなど）へ移ったら、カーソルを置いて出した吹き出し・文を選んでいる吹き出しも閉じる。長い文の吹き出しは中にフォーカスが入るので、そのときは残す
-    else if (tipFor && !e.target.closest?.('#tip')) hideTipByKey();
+    if (el) { cancelHideTip(); showTip(el); isTipByKey = true; }
+    else if (tipFor) hideTipByKey(); // 吹き出しの無い所へ移ったら、カーソルを置いて出した吹き出しも閉じる
   });
-  // 吹き出しの余白（文の外）でホイールを回しても、後ろのページを動かさない（文の中は .tipt の overscroll-behavior で止める）。
-  // ページが動くと、カーソルが吹き出しの中にあるあいだは出し直さないので、吹き出しが別の要素の上に残るため
-  // スクロールする文の無い吹き出しは、消してからページを動かす（吹き出しの上でホイールを回しても、一覧をスクロールできるように）
-  document.getElementById('tip').addEventListener('wheel', (e) => { if (!isTipScrollable()) { if (!isTipHeld()) hideTip(); } else if (!e.target.closest?.('.tipt')) e.preventDefault(); }, { passive: false });
   document.body.classList.add('list-page');
   // 選んだタブと絞り込みを URL から読む。絞り込みはタブの中にしか無いので、タブの無い URL の絞り込み（/?filter=failed など）は読まずに全体を開き、URL も書き直す。
   // タブが実際にあるかは、最初の応答が届いてから renderList で確かめる
@@ -1301,9 +1245,10 @@ function startListPage(){
     // 左のタブと、「全体」の表の行。表の行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
     const t = e.target.closest('[data-tab]');
     if (t) { const tab = listKeys.tab[Number(t.dataset.tab)]; selectTab(tab, t.matches('.tab') ? undefined : tabFocusKey(tab)); return; }
+    const go = e.target.closest('button.go'); if (go) { openGoalText(go); return; }
     const b = e.target.closest('button[data-filter], button[data-open]'); if (!b) return;
     const { filter, open } = b.dataset, goal = listKeys.goal[Number(b.dataset.i)];
-    // 「ほか N件を表示」「すべて表示（ほか N件）」「完了したゴール N件」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いたまとまりへ移す
+    // 「ほか N件を表示」「すべて表示（ほか N件）」は開くと描かれなくなるので、フォーカスを body に落とさないよう、開いたまとまりへ移す
     // 閉じたときは、長い並びが消えて画面の外に出ることがあるので、開くボタンへフォーカスを移して、見える位置まで戻す
     let focusTo, isClosing = false;
     const close = () => { isClosing = true; focusTo = listFocusKey(b); };
@@ -1315,10 +1260,7 @@ function startListPage(){
       showListUrl();
     }
     else if (open === 'goal') { if (openGoals.delete(goal)) close(); else { openGoals.add(goal); focusTo = frameFocusKey('goal', goal); } }
-    else if (open === 'mgr') {
-      if (openMgrs.delete(listTab)) close();
-      else { openMgrs.add(listTab); const first = mgrGoals(mgrOf(listData, listTab), listFilter).done[0]; if (first) focusTo = frameFocusKey('goal', goalKey(first)); }
-    }
+    else if (open === 'mgr') { if (!openMgrs.delete(listTab)) openMgrs.add(listTab); } // ボタンは同じ位置に残るので、フォーカスも移さない
     else if (isLooseOpen) { isLooseOpen = false; close(); }
     else { isLooseOpen = true; focusTo = frameFocusKey('loose', ''); }
     renderList(focusTo);
