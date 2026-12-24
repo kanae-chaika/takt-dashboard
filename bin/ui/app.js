@@ -779,7 +779,7 @@ const mgrTab = (m) => m.kind + ':' + m.key;
 const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
 const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
-// 行の並び順と、「全体」の表の列の順（実行中 → 失敗 → 待機中 → 完了）
+// 行の並び順と、「全体」のカードの件数の順（実行中 → 失敗 → 待機中 → 完了）
 const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
@@ -871,7 +871,7 @@ function mgrGoals(m, filter){
   const isFolded = (g) => isGoalFinished(g) && !pick(g).some((x) => x.group === 'running' && !x.isOldRun);
   return { open: goals.filter((g) => !isFolded(g)), done: goals.filter(isFolded) };
 }
-// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」の表の両方に使う。
+// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」のカードの両方に使う。
 // failed は、絞り込みが「すべて」で、どのたたみも閉じているときに見える失敗だけ（たたんだ古い失敗で赤い数を出し続けないため。たたみを開いても、絞り込んでも変えない）。
 // ほかは、たたんだ分も数える。やり直したタスクの前の run は、ゴールの「完了した数 / タスクの数」と同じく、タスクの数に入れない
 function tabSummaries(d){
@@ -883,7 +883,7 @@ function tabSummaries(d){
   if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
   return out;
 }
-// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」の表（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
+// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」のカード（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
 function filterCounts(d, tab){
   const tasks = (tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks)).filter((x) => !x.isOldRun);
   return Object.fromEntries(FILTERS.map(([key]) => [key, key === 'all' ? tasks.length : countOf(tasks, key)]));
@@ -988,14 +988,13 @@ function tabHtml(tab, icon, name, counts){
 // タブの中の絞り込みのボタン。counts は filterCounts の件数
 const filtersHtml = (counts) => '<div class="filters" role="group" aria-label="状態で絞り込む">' + FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + counts[key] + '</button>').join('') + '</div>';
 const NO_MATCH = '<div class="muted">この状態のタスクはありません</div>';
-// 「全体」のタブ。上は、マネージャーとバラを 1行ずつ並べた件数の表（行を押すと、そのタブを開く。キーボードでは名前のボタンを押す）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数は表で分かるため）
+// 「全体」のタブ。上は、マネージャーとバラを 1つずつ枠で囲んだ件数のカード（押すと、そのタブを開く）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数はカードで分かるため）
 function allHtml(d, sums){
   if (!sums.length) return '<div class="muted">takt のタスクが見つかりません</div>';
-  const cell = (s, group) => s[group] ? '<td class="n-' + group + '">' + s[group] + '</td>' : '<td>–</td>';
-  const table = '<table class="sum"><thead><tr><td></td>' + GROUP_ORDER.map((group) => '<th scope="col">' + TASK_STATUS[group] + '</th>').join('') + '</tr></thead><tbody>'
-    + sums.map((s) => '<tr data-tab="' + listKeys.tab.indexOf(s.tab) + '"><th scope="row"><button type="button">' + esc(s.name) + '</button></th>' + GROUP_ORDER.map((group) => cell(s, group)).join('') + '</tr>').join('') + '</tbody></table>';
+  const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
+  const cards = '<div class="sum">' + sums.map((s) => '<button type="button" class="sumc" data-tab="' + listKeys.tab.indexOf(s.tab) + '"><span class="sumn">' + esc(s.name) + '</span> <span class="svs">' + GROUP_ORDER.map((group) => count(s, group)).join(' ') + '</span></button>').join('') + '</div>';
   const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
-  return table + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '');
+  return cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '');
 }
 // マネージャーのタブ。「完了したゴール N件」などを押すと、そのボタンの下に終わったゴールを出す。
 // ボタンは開いても同じ位置に残し、もう一度押すと閉じる（終わったゴールの並びは長く、下に「閉じる」を出すと、閉じるのに一番下まで動くことになるため）
@@ -1025,8 +1024,7 @@ const tabFocusKey = (tab) => 'tab ' + tab;
 function listFocusKey(el){
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
   if (el.matches('.tab')) return tabFocusKey(listKeys.tab[Number(el.dataset.tab)]);
-  const sumRow = el.closest('tr[data-tab]');
-  if (sumRow) return 'sum ' + listKeys.tab[Number(sumRow.dataset.tab)];
+  if (el.matches('.sumc')) return 'sum ' + listKeys.tab[Number(el.dataset.tab)];
   if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (el.dataset.open === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
@@ -1242,7 +1240,7 @@ function startListPage(){
   };
   document.addEventListener('click', (e) => {
     if (!listData || !e.target.closest) return;
-    // 左のタブと、「全体」の表の行。表の行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
+    // 左のタブと、「全体」のカード。カードは押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
     const t = e.target.closest('[data-tab]');
     if (t) { const tab = listKeys.tab[Number(t.dataset.tab)]; selectTab(tab, t.matches('.tab') ? undefined : tabFocusKey(tab)); return; }
     const go = e.target.closest('button.go'); if (go) { openGoalText(go); return; }
