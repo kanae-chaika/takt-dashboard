@@ -213,22 +213,30 @@
   .tab .n-running { color:var(--run); }
   .tab .n-failed { color:var(--err); }
   .tabc { flex:1; min-width:0; padding:20px 24px; }
-  /* 「全体」の件数のカード。マネージャーとバラを 1つずつ白い枠で囲む。名前と件数を近くに置き、カードの幅は中身によらずそろえる。0件（–）は薄くする */
-  .sum { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),220px)); gap:12px; }
-  /* 「全体」の中身は 916px（カード 4枚分）まで。広い画面で、行の左のタイトルと右の補足が離れすぎないように */
-  .all { max-width:916px; }
-  .sumc { display:flex; flex-direction:column; justify-content:space-between; gap:10px; margin:0; padding:12px 14px; border:1px solid var(--fg); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
+  /* 「全体」の件数のカード。マネージャーとバラを 1つずつ、横長の白い枠で囲んで縦に並べる。
+     件数の列の幅は中身によらずそろえる。0件（–）は、数のある所が目に入るよう薄くする */
+  /* 「全体」の中身は 900px まで。広い画面で、名前と件数・タイトルと補足が離れないように */
+  .all { max-width:900px; }
+  .sum { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+  .sumc { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 24px; margin:0; padding:14px 12px; border:1px solid var(--fg); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
   .sumc:hover { background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
-  .svs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
-  .sv { display:flex; flex-direction:column; font-size:16px; font-variant-numeric:tabular-nums; }
+  .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
+  .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
   .sk { color:var(--dim); font-size:12px; white-space:nowrap; }
+  .sv:has(.n-none) { opacity:.5; }
   .sv .n-none { color:var(--dim); }
   .sv .n-running { color:var(--run); }
   .sv .n-failed { color:var(--err); }
   .sv .n-completed { color:var(--ok); }
+  /* 左のタブの列と並ぶ幅でも、名前が途中で割れないよう、狭い画面では件数を名前の下に置く */
+  @media (max-width:900px) {
+    .sumc { grid-template-columns:minmax(0,1fr); }
+    .svs { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .sv { flex-direction:column; gap:0; }
+  }
   /* 「いま実行中」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
-  .rh { margin:28px 0 4px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
+  .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
   /* タスクの 1行（状態・タイトル・補足）。タイトルは切らずに折り返す。補足は右に寄せ、長いときは行の 4割までで折り返す */
   .trow { display:grid; grid-template-columns:5em minmax(0,1fr) fit-content(40%); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
   /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
@@ -256,7 +264,7 @@
   .go { min-width:0; padding:0; border:none; background:none; color:inherit; font:inherit; font-weight:600; font-size:15px; line-height:1.45; text-align:left; }
   .go:disabled { cursor:auto; user-select:text; -webkit-user-select:text; }
   /* 押せるときは、カーソルを置くと文字を薄くする */
-  .go:not(:disabled):hover { opacity:.65; }
+  .go:not(:disabled):hover { opacity:.85; }
   .got { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
   .gm { overflow-wrap:anywhere; }
   .gm .muted { display:inline-block; max-width:100%; }
@@ -288,7 +296,6 @@
     /* 末尾の 8文字と「…」が 110px に入らないとき（末尾が全角のときなど）だけ、両方が見える幅まで広げる。data-wide は app.js の fitTabNames が付ける */
     .tab .tn[data-wide] { max-width:none; }
     .tabc { padding:16px 12px; }
-    .sum { grid-template-columns:minmax(0,1fr); }
     .goal .trows, .goal .more { margin-left:0; }
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }
