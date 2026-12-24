@@ -16,7 +16,8 @@ test('デモは、仮の名前のマネージャー・タスクを一覧に出�
   const demo = await startDashboard({ cwd: tmp, home: tmp, bin: DEMO });
   t.after(async () => { await stopDashboard(demo); fs.rmSync(tmp, { recursive: true, force: true }); });
   const tasks = await (await fetch(demo.base + '/api/tasks')).json();
-  assert.deepEqual(tasks.counts, { all: 20, pending: 3, running: 1, failed: 3, completed: 13 });
+  const groups = [...tasks.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...tasks.loose].map((x) => x.group), count = (group) => groups.filter((x) => x === group).length;
+  assert.deepEqual([groups.length, count('pending'), count('running'), count('failed'), count('completed')], [20, 3, 1, 3, 13]);
   assert.deepEqual(tasks.managers.map((m) => m.name), ['ネットショップ', 'docs-site']);
   const tile = tasks.managers[0].goals.flatMap((g) => g.tasks).find((x) => x.label.startsWith('Issue #42'));
   const st = await (await fetch(demo.base + '/api/state?run=' + encodeURIComponent(tile.runDir))).json();

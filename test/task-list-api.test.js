@@ -20,6 +20,8 @@ async function getTasks(w) {
 }
 const goalsOf = (body) => body.managers.flatMap((m) => m.goals);
 const allTiles = (body) => [...goalsOf(body).flatMap((g) => g.tasks), ...body.loose];
+// 状態の分類（group）ごとの件数
+const countsOf = (body) => { const tiles = allTiles(body), n = (group) => tiles.filter((x) => x.group === group).length; return { all: tiles.length, pending: n('pending'), running: n('running'), failed: n('failed'), completed: n('completed') }; };
 const labels = (tiles) => tiles.map((x) => x.label);
 const findGoal = (body, goalId) => { const hits = goalsOf(body).filter((g) => g.goalId === goalId); assert.equal(hits.length, 1, 'goalId ' + goalId + ' のゴールが 1つでない'); return hits[0]; };
 
@@ -324,7 +326,7 @@ test('run が completed でタスクが failed のタイルは failed になり�
   }
   assert.equal(goal.taskCount, 3);
   assert.equal(goal.doneCount, 1);
-  assert.deepEqual(body.counts, { all: 6, pending: 0, running: 0, failed: 4, completed: 2 });
+  assert.deepEqual(countsOf(body), { all: 6, pending: 0, running: 0, failed: 4, completed: 2 });
 });
 
 test('タスクが failed でも、やり直す前の古い run のタイルは meta.json の completed のままで、完了に数える', async (t) => {
@@ -342,7 +344,7 @@ test('タスクが failed でも、やり直す前の古い run のタイルは 
   assert.deepEqual(goal.tasks.map((x) => [x.runDir, x.status, x.isOldRun]), [[newRun, 'failed', false], [oldRun, 'completed', true]]);
   assert.equal(goal.taskCount, 1);
   assert.equal(goal.doneCount, 0);
-  assert.deepEqual(body.counts, { all: 2, pending: 0, running: 0, failed: 1, completed: 1 });
+  assert.deepEqual(countsOf(body), { all: 2, pending: 0, running: 0, failed: 1, completed: 1 });
 });
 
 test('run が完了していなければ、タスクが failed でもタイルは run の状態（aborted・中断）のまま', async (t) => {
@@ -361,7 +363,7 @@ test('run が完了していなければ、タスクが failed でもタイル�
 
 // ---------- 件数 ----------
 
-test('counts は、すべてのタイルの状態ごとの数。completed のゴールの中のタイルと古い run を含み、失敗には中断・exceeded・pr_failed・aborted を含む', async (t) => {
+test('状態の分類（group）は、completed のゴールの中のタイルと古い run にも付き、中断・exceeded・pr_failed・aborted は失敗になる', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const dead = await deadPid();
@@ -383,21 +385,26 @@ test('counts は、すべてのタイルの状態ごとの数。completed のゴ
   w.startedTask(repo, { name: 'loose-done', runs: [{ slug: '20261207-000000-loose-done' }] });
   await w.start();
   const body = await getTasks(w);
-  assert.deepEqual(body.counts, { all: 11, pending: 1, running: 1, failed: 5, completed: 4 });
+  assert.deepEqual(countsOf(body), { all: 11, pending: 1, running: 1, failed: 5, completed: 4 });
+  // 件数だけでは、1件ずつの待機中と実行中が入れ替わっても分からない
+  const statusesOf = (group) => allTiles(body).filter((x) => x.group === group).map((x) => x.status).sort();
+  assert.deepEqual(statusesOf('pending'), ['pending']);
+  assert.deepEqual(statusesOf('running'), ['running']);
+  assert.deepEqual(statusesOf('failed'), ['aborted', 'exceeded', 'failed', 'interrupted', 'pr_failed']);
   assert.equal(allTiles(body).length, 11);
 });
 
 // ---------- 全件 ----------
 
-test('run が 21件以上あっても、新しい 20件に絞らず、見つかったすべての run を返し、counts も全件から数える', async (t) => {
+test('run が 21件以上あっても、新しい 20件に絞らず、見つかったすべての run を返す', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const runs = Array.from({ length: 25 }, (_, i) => w.run(repo, `202612${String(i + 1).padStart(2, '0')}-000000-run-${i + 1}`, { startTime: day(i + 1), updatedAt: day(i + 1, '00:10:00') }));
   await w.start();
   const body = await getTasks(w);
   assert.deepEqual(body.loose.map((x) => x.runDir).sort(), [...runs].sort());
-  assert.equal(body.counts.all, 25);
-  assert.equal(body.counts.completed, 25);
+  assert.equal(countsOf(body).all, 25);
+  assert.equal(countsOf(body).completed, 25);
 });
 
 // ---------- 読むだけ ----------
@@ -415,7 +422,7 @@ test('/api/tasks は読むだけ: takt の設定ディレクトリ・リポジ�
   const before = w.files();
   const body = await getTasks(w);
   await getTasks(w);
-  assert.equal(body.counts.all, 4); // run を読んだ応答であること（空の応答なら書き込まないのは当然なので）
+  assert.equal(countsOf(body).all, 4); // run を読んだ応答であること（空の応答なら書き込まないのは当然なので）
   assert.deepEqual(w.files(), before);
   assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
 });
@@ -439,7 +446,7 @@ test('リモートワーカーで実行中のタスク（owner_pid が null・ru
   await w.start();
   const body = await getTasks(w);
   assert.deepEqual(body.loose.map((x) => [x.label, x.status, x.runDir]), [['remote', 'running', null]]);
-  assert.equal(body.counts.running, 1);
+  assert.equal(countsOf(body).running, 1);
 });
 
 test('clone-meta の clonePath が文字列でなくても、一覧は出る', async (t) => {

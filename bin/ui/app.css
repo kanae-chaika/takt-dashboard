@@ -56,6 +56,15 @@
   /* リポジトリ・Issue・PR のリンク。レポートのリンク（button.rep）と同じ見た目にする */
   .row a { color:var(--acc); text-decoration:none; }
   .row a:hover { text-decoration:underline; }
+  /* run の詳細の「マネージャー」の行のボタン（一覧のそのマネージャーのタブへのリンク）。ヘッダーの「直近の run」（button と #latest の指定）と同じ丸い枠にする。
+     長い名前は切らずに折り返す（「タスク」の枠からはみ出さないよう、縮めて単語の途中でも折り返す）。
+     角の丸みは 999px ではなく 14px にする。1行の高さ（約25px）の半分以上なので同じ丸い枠になり、折り返して数行になったときに楕円になって文字が枠の外に出ない。
+     枠が細いときは、見出しの横で 1文字ずつの縦長にならないよう、行を折り返して次の行に出す。
+     折り返すかは包み（.mgrv）の基準の幅 10em で決める（ボタン自身の幅で決めると、広い枠でも長い名前なら次の行に回るため） */
+  .row:has(> .mgrv) { flex-wrap:wrap; }
+  .row .mgrv { flex:1 1 10em; min-width:0; display:flex; justify-content:flex-end; }
+  .row a.mgr { display:inline-flex; align-items:center; gap:4px; min-width:0; padding:2px 10px; border:1px solid var(--line); border-radius:14px; font-size:12px; color:var(--fg); text-align:left; overflow-wrap:anywhere; }
+  .row a.mgr:hover { text-decoration:none; }
   /* rule 名が長いこともある（実装系は文章）。横幅を広げず … で切り、全文は hover と詳細モーダルで */
   button.judge { font:inherit; margin:0; background:none; text-align:left; display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:4px; font-size:11.5px; color:var(--fg); cursor:pointer; text-decoration:none; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   button.judge:hover { border-color:var(--acc); }
@@ -176,10 +185,10 @@
   svg.edges { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
   svg.edges path { fill:none; stroke:var(--dim); stroke-width:1.2; }
   svg.edges path.e-done { stroke:rgba(115,205,162,.7); }
-  /* タスクの一覧（/ のページ）。タイル・枠の幅と余白・高さを変えたら、カラムの幅の見積もり（app.js の SZ）も合わせる */
-  /* 左右の間の線をページの下端まで伸ばすため、body を縦の flex にして main に残りの高さを渡す */
+  /* タスクの一覧（/ のページ）。左にタブ（全体・マネージャーごと・バラ）、右に選んだタブの中身（1行 1タスク） */
+  /* タブと中身の間の線をページの下端まで伸ばすため、body を縦の flex にして main に残りの高さを渡す */
   body.list-page { display:flex; flex-direction:column; min-height:100vh; }
-  /* 一覧と run の詳細で、ヘッダーを同じ並び（ロゴ・絞り込み・run のプルダウン・最終更新）にする。狭い幅では折り返す */
+  /* 一覧と run の詳細で、ヘッダーを同じ並び（ロゴ・直近の run・run のプルダウン・最終更新）にする。狭い幅では折り返す */
   header { flex-wrap:wrap; }
   /* run のプルダウンは残りの幅を埋める。幅の元を 0 にして、長い選択肢の幅で折り返さないようにし、広い画面では上限で止める */
   #runsel { flex:1 1 0; min-width:160px; max-width:480px; }
@@ -187,60 +196,122 @@
   #latest { display:inline-flex; align-items:center; gap:4px; flex:none; border-radius:999px; font-size:12px; white-space:nowrap; }
   #latest[hidden] { display:none; }
   body.list-page main { display:flex; flex:1; padding:0; gap:0; min-width:0; }
+  .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
+  /* 左のタブ。button の既定の枠・背景・角丸・フォントを消す。選んでいるタブは左の線を緑にする */
+  .tabs { flex:none; width:216px; display:flex; flex-direction:column; align-items:stretch; padding:12px 0; border-right:1px solid var(--line); }
+  .tab { font:inherit; display:flex; align-items:center; gap:8px; margin:0; padding:8px 14px 8px 13px; border:none; border-left:3px solid transparent; border-radius:0; background:none; color:var(--dim); text-align:left; }
+  .tab:hover { color:var(--fg); }
+  .tab[aria-selected="true"] { border-left-color:var(--ok); background:var(--panel); color:var(--fg); }
+  .tab .tn { flex:1; min-width:0; display:flex; }
+  /* 長い名前は折り返さず、真ん中を「…」で省略して 1行に収める。前半（.th）だけを切り、末尾の 8文字（.tt）は縮めない（app.js の tabNameHtml）。
+     前半は app.js の fitTabNames が入る文字数まで縮めて「…」を付ける（text-overflow は、その前の表示用）。
+     名前の中の空白は pre でそのまま残す（nowrap では、切っていない名前の前半と末尾の境目の空白が行の端として消え、2語がつながって見える） */
+  .tab .th { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+  .tab .tt { flex:none; white-space:pre; }
+  .tab .tc { flex:none; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
+  /* タブの数の色（実行中は黄、失敗は赤）。「全体」の表も同じ色にする */
+  .tab .n-running { color:var(--run); }
+  .tab .n-failed { color:var(--err); }
+  .tabc { flex:1; min-width:0; padding:20px 24px; }
+  /* 「全体」の件数のカード。マネージャーとバラを 1つずつ、横長の枠で囲んで縦に並べる。枠は薄めの白にし、カーソルを置いたときだけ白くする。
+     件数の列の幅は中身によらずそろえる。0件（–）は、数のある所が目に入るよう薄くする */
+  /* 「全体」の中身は 900px まで。広い画面で、名前と件数・タイトルと補足が離れないように */
+  .all { max-width:900px; }
+  .sum { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+  .sumc { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 24px; margin:0; padding:14px 12px; border:1px solid rgba(233,245,238,.4); border-radius:8px; background:none; color:var(--fg); font:inherit; font-size:14px; text-align:left; }
+  .sumc:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
+  .sumn { font-weight:600; overflow-wrap:anywhere; }
+  .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
+  .svs .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
+  .sk { color:var(--dim); font-size:12px; white-space:nowrap; }
+  .sv:has(.n-none) { opacity:.5; }
+  .sv .n-none { color:var(--dim); }
+  .sv .n-running { color:var(--run); }
+  .sv .n-failed { color:var(--err); }
+  .sv .n-completed { color:var(--ok); }
+  /* 左のタブの列と並ぶ幅でも、名前が途中で割れないよう、狭い画面では件数を名前の下に置く */
+  @media (max-width:900px) {
+    .sumc { grid-template-columns:minmax(0,1fr); }
+    .svs { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .svs .sv { flex-direction:column; gap:0; }
+  }
+  /* 「いま実行中」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
+  .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
+  .rh:first-child { margin-top:0; }
+  /* タスクの 1行（状態・タイトル・補足）。タイトルは切らずに折り返す。補足は右に寄せ、長いときは行の 4割までで折り返す */
+  .trow { display:grid; grid-template-columns:5em minmax(0,1fr) fit-content(40%); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
+  /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。枠の色は「全体」のカードと同じ。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
+  a.trow { border-color:rgba(233,245,238,.4); background:#0d110f; }
+  a.trow:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
+  .trows { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+  /* 行の状態は、色の付いた文字だけにする（.badge の丸い地と余白を外す） */
+  .trow .badge { padding:0; border-radius:0; background:none; overflow-wrap:anywhere; }
+  .trow .b-pending { color:var(--dim); }
+  .trow .b-exceeded { color:var(--err); }
+  .trow .tt { overflow-wrap:anywhere; }
+  .trow .ts { color:var(--dim); font-size:12.5px; text-align:right; overflow-wrap:anywhere; }
   .filters { display:flex; flex-wrap:wrap; gap:6px; }
-  .filters[hidden] { display:none; }
   .filters button { border-radius:999px; font-size:12px; color:var(--dim); white-space:nowrap; }
   .filters button[aria-pressed="true"] { color:var(--fg); background:rgba(115,205,162,.12); border-color:var(--ok); }
-  .list { flex:1; min-width:0; display:flex; flex-direction:column; }
-  .list.two { flex-direction:row; }
-  .lcol { padding:20px 24px; min-width:0; }
-  .list.two .lcol { flex:1; }
-  .list.two .lmgr { flex:none; border-right:1px solid var(--line); }
-  .lh { display:flex; align-items:center; gap:6px; text-transform:none; }
-  /* 節の見出しは、押すとその欄だけを出すボタン（キーボードでも押せるよう <button>）。button の既定の枠・背景・余白・フォントを消して、見出しの見た目のままにする */
-  .lh button { font:inherit; color:inherit; letter-spacing:inherit; margin:0; padding:0; border:none; border-radius:0; background:none; display:inline-flex; align-items:center; gap:6px; }
-  .lh button:hover { text-decoration:underline; }
-  /* 片方の欄だけを出しているときは、見出しをタブのように並べる。隠した欄の見出しは薄くする（h2 は元から --dim なので、さらに薄く） */
-  .lh button + button { margin-left:18px; }
-  .lh button.off { opacity:.5; }
-  .ic { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; }
-  .mgrs { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
-  .mgr { max-width:100%; background:rgba(233,245,238,.12); border:1px solid rgba(233,245,238,.22); border-radius:10px; padding:10px; }
-  .mh { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:6px; margin-bottom:10px; overflow-wrap:anywhere; }
-  .mh .ic { align-self:center; color:var(--dim); }
-  .goals { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(222px, 100%), 222px)); align-items:start; gap:12px; }
-  .goal { min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
-  .go { font-weight:600; font-size:13px; line-height:1.45; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden; }
-  .gm { margin-top:6px; overflow-wrap:anywhere; }
+  .filters + .trows, .filters + .muted { margin-top:10px; }
+  /* ゴールの小見出し（目的・状態の印・完了した数 / タスクの数・PR）と、その下の行。枠では囲まない */
+  /* ゴールごとのまとまりが分かるよう、ゴールの間はゴールの中より大きく空け、タスクの行は目的より字下げする */
+  .goal { margin-top:72px; }
+  .goal .trows, .goal .more { margin-left:24px; }
+  .goal .more { width:auto; }
+  .filters + .goal { margin-top:26px; }
+  .gh { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; padding:0 4px 12px; }
+  .go { min-width:0; padding:0; border:none; background:none; color:inherit; font:inherit; font-weight:600; font-size:15px; line-height:1.45; text-align:left; }
+  .go:disabled { cursor:auto; user-select:text; -webkit-user-select:text; }
+  /* 押せるときは、カーソルを置くと文字を薄くする */
+  .go:not(:disabled):hover { opacity:.85; }
+  .got { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+  .gm { overflow-wrap:anywhere; }
   .gm .muted { display:inline-block; max-width:100%; }
   .gm .pr { white-space:nowrap; }
   .gm a { color:var(--acc); text-decoration:none; }
   .gm a:hover { text-decoration:underline; }
-  .gt { display:flex; flex-direction:column; gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
-  .loose { display:grid; gap:12px; }
-  /* 一覧のゴールの目的・タイルのタイトルの全文の吹き出し（標準の title より大きい文字で読めるように）。
-     暗い画面のタイルに紛れないよう明るい地にし、長い目的で縦に伸びすぎないよう幅を広げる。
-     高さの上限の行数（--tip-lines）は showTip で決め、超えた分は内側の .tipt の中でスクロールする（外側の余白はスクロールさせず、文の上下に残す）。
-     ゴールの吹き出しと、中をスクロールできる吹き出し（data-hoverable。showTip で付ける）だけ、カーソルを入れて文字を選び、スクロールできるよう pointer-events を止めない。ほかの吹き出しはカーソルを下の要素へ通す。
-     端までスクロールしても後ろのページは動かさない */
-  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,.6); }
-  .tip[data-hoverable] { pointer-events:auto; }
-  .tipt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:calc(var(--tip-lines, 16) * 1.5em); overflow-y:auto; overscroll-behavior:contain; }
-  .tile { display:block; min-width:0; height:106px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--fg); text-decoration:none; overflow:hidden; }
-  .gt .tile { background:#0d110f; }
-  a.tile:hover { border-color:var(--dim); }
-  .tile.t-running { border:2px solid var(--run); padding:7px 9px; }
-  .tile.t-pending, .gt .tile.t-pending { border-style:dashed; background:none; }
-  .tile .badge { font-size:11px; padding:0 8px; }
-  .tile .tt { font-size:13px; line-height:1.45; height:2.9em; margin-top:4px; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
-  .tile .ts { display:block; margin-top:3px; font-size:11.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tile .b-pending, .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
-  .tile .b-exceeded, .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }
+  /* 左のタブの切れた名前の全文の吹き出し（標準の title より大きい文字で読めるように）。暗い画面に紛れないよう明るい地にする。
+     タブに重なるので、カーソルは受け止めずに下のタブへ通す（重なったままでもタブを押せるように） */
+  .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:8px 12px; border-radius:6px; background:var(--fg); color:var(--bg); font-size:14px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 4px 16px rgba(0,0,0,.6); pointer-events:none; }
+  .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
+  .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }
   .g-created { background:rgba(124,196,232,.14); color:var(--acc); }
   .g-awaiting_merge, .g-completed { background:rgba(115,205,162,.12); color:var(--ok); }
-  .more { display:block; width:100%; margin-top:10px; border:none; color:var(--dim); font-size:12px; text-align:center; scroll-margin:110px 0 20px; } /* scroll-margin は、閉じて位置を戻したときに、上に固定したヘッダー（狭い幅では折り返して高くなる）に隠れないため */
+  /* たたみを開く・閉じる行。scroll-margin は、閉じて位置を戻したときに、上に固定したヘッダー（狭い幅では折り返して高くなる）に隠れないため */
+  .more { display:block; width:100%; margin-top:10px; padding:2px 4px; border:none; color:var(--dim); font-size:12px; text-align:left; scroll-margin:110px 0 20px; }
   .more:hover { color:var(--fg); }
-  .mdone { text-align:left; padding-left:2px; }
-  .mdone::before { content:'› '; }
-  .mdone[aria-expanded="true"]::before { content:'⌄ '; }
-  .mdone + .goals { margin-top:10px; }
+  /* 「完了したゴール N件」の帯。ゴールが多くても見えるよう、画面の下に固定する。sticky にするのは、左のタブの列に重ねず、最後の行も隠さないため。
+     ゴールが少ないときも下に置くので、中身を縦に並べて、余った高さを帯の上に入れる */
+  .tabc:has(> .mdock) { display:flex; flex-direction:column; }
+  .mdock { position:sticky; bottom:0; z-index:2; flex:none; display:flex; flex-direction:column; margin:auto -24px -20px; border-top:1px solid rgba(233,245,238,.4); background:#1c1d1f; }
+  /* 開いた高さは、中身の量によらず画面の約3分の2にそろえる。上のゴールの続きに見えないよう、グレーのバー・一段明るい地・丸い角・上への影で、手前に重なって見せる */
+  .mdock.open { height:66vh; height:66dvh; border:1px solid rgba(233,245,238,.4); border-bottom:none; border-radius:14px 14px 0 0; box-shadow:0 -16px 40px 8px rgba(0,0,0,.85); overflow:hidden; }
+  .mdone { flex:none; display:flex; align-items:center; gap:8px; margin:0; padding:12px 28px; border-radius:0; background:#3a3c40; color:var(--fg); font-size:13px; font-weight:600; }
+  .mdone:hover { background:#484a4f; }
+  .mdone .ic { transform:rotate(-90deg); }
+  .mdone[aria-expanded="true"] .ic { transform:rotate(90deg); }
+  .mdl { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px 24px 24px; border-top:1px solid var(--line); }
+  .mdl .goal { margin-top:40px; }
+  .mdl .goal:first-child { margin-top:0; }
+  /* 帯の上に少し空ける。キーボードで移った先や、閉じて戻した位置が、帯の後ろに隠れないようにもする */
+  .tabc:has(> .mdock) > :nth-last-child(2) { margin-bottom:40px; }
+  .tabc:has(> .mdock) > .goal :is(a, button) { scroll-margin-bottom:64px; }
+  .tabc:has(> .mdock.open) > .goal :is(a, button) { scroll-margin-bottom:calc(66vh + 20px); }
+  /* 幅が狭いとき: タブを上に移して横に並べ（入りきらない分は折り返す）、選んでいるタブは下の線を緑にする。補足はタイトルの下に出す */
+  @media (max-width:720px) {
+    body.list-page main { flex-direction:column; }
+    .tabs { width:auto; flex-direction:row; flex-wrap:wrap; align-items:stretch; padding:4px 12px 0; border-right:none; border-bottom:1px solid var(--line); }
+    .tab { max-width:100%; padding:8px 8px 5px; border-left:none; border-bottom:3px solid transparent; }
+    .tab[aria-selected="true"] { border-bottom-color:var(--ok); }
+    .tab .tn { flex:0 1 auto; max-width:110px; }
+    /* 末尾の 8文字と「…」が 110px に入らないとき（末尾が全角のときなど）だけ、両方が見える幅まで広げる。data-wide は app.js の fitTabNames が付ける */
+    .tab .tn[data-wide] { max-width:none; }
+    .tabc { padding:16px 12px; }
+    .mdock { margin:auto -12px -16px; }
+    .mdone { padding:12px 16px; }
+    .mdl { padding:12px 12px 16px; }
+    .goal .trows, .goal .more { margin-left:0; }
+    .trow { grid-template-columns:5em minmax(0,1fr); }
+    .trow .ts { grid-column:2; margin-top:4px; text-align:left; }
+  }
