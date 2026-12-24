@@ -277,6 +277,8 @@
     .tab { max-width:100%; padding:8px 8px 5px; border-left:none; border-bottom:3px solid transparent; }
     .tab[aria-selected="true"] { border-bottom-color:var(--ok); }
     .tab .tn { flex:0 1 auto; max-width:110px; }
+    /* 末尾の 8文字と「…」が 110px に入らないとき（末尾が全角のときなど）だけ、両方が見える幅まで広げる。data-wide は app.js の fitTabNames が付ける */
+    .tab .tn[data-wide] { max-width:none; }
     .tabc { padding:16px 12px; }
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }

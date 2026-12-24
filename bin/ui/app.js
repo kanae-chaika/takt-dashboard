@@ -943,19 +943,22 @@ function tabNameHtml(name){
   return '<span class="tn"><span class="th">' + esc(head.join('')) + '</span><span class="tt">' + esc(tail) + '</span></span>';
 }
 // 左のタブの前半を、入る文字数まで縮めて「…」を付ける（切ったタブの .th には data-cut を付ける）。描き直し・幅が変わったときに呼ぶ。
-// 「…」の前後にすき間を空けないよう、「…」の前の空白と、切ったときの末尾の先頭の空白は出さない（white-space:pre で空白も幅を取るため）
+// 「…」の前後にすき間を空けないよう、「…」の前の空白と、切ったときの末尾の先頭の空白は出さない（white-space:pre で空白も幅を取るため）。
+// 前半を 0文字にしても「…」が入らないとき（末尾の 8文字が全角だと約 112px で、720px 以下の上限 110px を超える）は、名前（.tn）に data-wide を付け、
+// app.css の 720px 以下の指定で上限を外す（そのままでは前半が幅 0 になり、「…」が見えないため）。前の判定を残さないよう、測る前に外す
 function fitTabNames(){
   for (const tab of document.querySelectorAll('#app .tab[data-tip]')) {
-    const th = tab.querySelector('.th'), tt = tab.querySelector('.tt');
-    if (!th || !tt) continue;
+    const tn = tab.querySelector('.tn'), th = tab.querySelector('.th'), tt = tab.querySelector('.tt');
+    if (!tn || !th || !tt) continue;
     const [head, tail] = tabNameParts(tab.dataset.tip);
-    th.textContent = head.join(''); tt.textContent = tail; th.removeAttribute('data-cut');
+    th.textContent = head.join(''); tt.textContent = tail; th.removeAttribute('data-cut'); tn.removeAttribute('data-wide');
     const room = th.clientWidth;
     if (th.scrollWidth <= room) continue;
     const cut = (k) => head.slice(0, k).join('').trimEnd() + '…';
     let lo = 0, hi = head.length - 1; // 入る最大の文字数を二分探索で探す（0文字でも「…」は出す）
     while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); th.textContent = cut(mid); if (th.scrollWidth <= room) lo = mid; else hi = mid - 1; }
     th.textContent = cut(lo); tt.textContent = tail.trimStart(); th.setAttribute('data-cut', '');
+    if (th.scrollWidth > room) tn.setAttribute('data-wide', '');
   }
 }
 // 幅が変わると名前を切るかが変わるので、左のタブの吹き出しは出し直す（名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
