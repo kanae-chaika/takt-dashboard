@@ -2467,3 +2467,13 @@ test('取得に失敗すると最後の画面を残してエラーを出し、�
   page.ctx.fetch = realFetch;
   await tick(page, () => has(upd, '最終更新'), '復旧');
 });
+
+test('幅が 720px 以下の run の詳細は、枠を縦に1列で並べ、「タスク」の枠を中身の高さにする（app.css）', () => {
+  // レイアウトは計算しないので、指定の文字を見る。横に並べたままだと「タスク」の中身が枠からはみ出す（Issue #84）
+  const narrow = cssRules().filter((r) => /max-width:\s*720px/.test(r.media));
+  const bodyOf = (sel) => narrow.filter((r) => r.sel.split(',').some((s) => s.trim() === sel)).map((r) => r.body).join(' ');
+  assert.match(bodyOf('main'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  for (const sel of ['section.c2', 'section.c3', 'section.c4']) assert.match(bodyOf(sel), /grid-column:\s*1 \/ -1/, sel);
+  // 上段の高さは app.js が style 属性に書くので、!important が無いと効かない
+  assert.match(bodyOf('#tasksec'), /height:\s*auto\s*!important/);
+});

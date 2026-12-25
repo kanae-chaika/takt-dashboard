@@ -315,3 +315,10 @@
     .trow { grid-template-columns:5em minmax(0,1fr); }
     .trow .ts { grid-column:2; margin-top:4px; text-align:left; }
   }
+  /* run の詳細の幅が狭いとき: 横に並べると「タスク」の中身が枠からはみ出すので、枠を縦に1列で並べる。
+     「タスク」の高さは中身に合わせる（app.js が style 属性に書く上段の高さは、タイムラインにだけ使う。属性の指定に勝つため !important にする） */
+  @media (max-width:720px) {
+    main { grid-template-columns:minmax(0,1fr); }
+    section.c2, section.c3, section.c4 { grid-column:1 / -1; }
+    #tasksec { height:auto !important; }
+  }

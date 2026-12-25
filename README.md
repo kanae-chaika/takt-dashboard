@@ -87,6 +87,7 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
   - The "Issue" row shows the task's `issue:` number first, followed by numbers written as `Issue #50` in the task text (duplicates are removed). A bare number such as `#50` is not treated as an Issue.
   - The link targets come from the `pr_url` that takt writes to `tasks.yaml` (only on tasks where it created a PR). `.git/config` is not read.
   - Until the repository's `tasks.yaml` has at least one `pr_url`, numbers are shown as plain text. Links to Issues, reviewed PRs and the repository are built only when the PR is on `github.com`.
+- **Run details on a narrow window**: when the window is 720px wide or narrower, the panels ("タスク" (task), "タイムライン" (timeline), "実行経路" (execution path) and the rest) are stacked in one column.
 - Runs from several repositories and worktrees are listed together. The page refreshes every 2 seconds.
 
 ## Usage
