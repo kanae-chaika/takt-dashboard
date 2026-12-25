@@ -313,6 +313,11 @@ test('レート上限で止まった通常の step も、子と同じ黄色の�
   assert.equal(cardLabel(plan), 'rate_limited → リトライ');
   assert.ok(card(page, 'plan', 2).classList.contains('st-done'), 'やり直した 2つ目の箱は完了');
   assert.equal(cardLabel(fix), 'rate_limited', 'やり直していない step に「→ リトライ」を付けない');
+  // タイムラインの行も、カードと同じ条件で「→ リトライ」を付ける
+  const rows = page.document.querySelectorAll('#tl tr.warn').map((tr) => tr.textContent).filter((s) => s.includes('rate_limited'));
+  assert.equal(rows.length, 2, 'レート上限の行は 2つ: ' + rows.join(' | '));
+  assert.ok(rows[0].includes('rate_limited → リトライ'), rows[0]);
+  assert.ok(!rows[1].includes('リトライ'), rows[1]);
 });
 
 test('並列の子がレート上限で止まり、やり直さずに終わった run では、子のカードに「rate_limited」だけを出す', async () => {

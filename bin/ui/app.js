@@ -253,6 +253,9 @@ function retriedKeys(tl){
   }
   return out;
 }
+// i 番目の行の step が、その後にもう一度始まったか。takt はレート上限で止まった step を同じ iteration でやり直すので、同じ key の開始行が後ろに出る。
+// やり直しが始まる前や、やり直さずに終わった run で「→ リトライ」と出さないために使う。経路とタイムラインで食い違わないよう、ここだけで判定する
+const isStepRerun = (tl, i) => tl.some((r, k) => k > i && r.kind==='step' && r.key===tl[i].key);
 // タイムラインの行から経路のモデルを作る。通常ステップは箱、並列ステップは枠（中に子の箱）。レート上限のリトライは同じステップの箱がもう 1 つ並び、
 // 枠の中の子のやり直しは、枠の中で 1回目の右に並ぶ（chains: やり直しでつながる試行の並び。先頭の試行の開始順）。
 // 直前の試行が retried（エラーの後にやり直した）のときだけ同じ並びにつなぎ、done の後の走り直しは新しい並びの先頭にする
@@ -269,12 +272,11 @@ function pathModel(tl, meta, retried){
   // ri: 判定が無くレポートがあるノードの開始行の添字（判定の代わりにレポートを開く）。無ければ -1
   const ri = (x) => x.ji < 0 && x.si !== undefined && stepReports(tl, x.si).length ? x.si : -1;
   for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.isRetried = retried.has(c.key); c.cls = c.isRetried ? 'err' : st(c.status); c.ri = ri(c); } }
-  // isLimitRetried: レート上限で止まった後、takt が同じ step をやり直した箱。やり直しは同じ key の箱として後ろに並ぶ（子は、親の step ごとやり直される）。
-  // やり直しが始まる前や、やり直さずに終わった run で「→ リトライ」と出さないよう、後ろの箱の有無で決める
-  nodes.forEach((n, i) => {
-    const isRerun = n.kind!=='end' && nodes.slice(i + 1).some((x) => x.key===n.key);
+  // isLimitRetried: レート上限で止まった後、takt が同じ step をやり直した箱。子は、親の step ごとやり直されるので、親の行で決める
+  for (const n of nodes) {
+    const isRerun = n.kind!=='end' && isStepRerun(tl, n.si);
     for (const x of [n, ...n.children]) x.isLimitRetried = isRerun && x.status==='rate_limited';
-  });
+  }
   for (const n of nodes) {
     const lastChain = new Map(); n.chains = [];
     for (const c of n.children) {
@@ -406,7 +408,7 @@ function openError(r){
   fillViewer(lines.join('\n'), '13px');
   showViewer();
 }
-function rowHtml(r, i, retried){
+function rowHtml(r, i, retried, tl){
   if (r.kind==='step') return '<tr'+(i===LATEST?' class="latest"':'')+'><td class="ts">'+jst(r.ts)+'</td><td class="step">▶ '+esc(r.step)+(r.workflow&&r.workflow!=='default'?' <span class="muted">['+esc(r.workflow)+']</span>':'')+' <span class="muted">· '+esc(r.iteration)+'/'+(MAX ?? '?')+'</span></td><td class="pm">'+pm(r)+'</td><td class="reps" colspan="2">'+repLinks(r)+'</td></tr>';
   if (r.kind==='sub')  return '<tr'+(i===LATEST?' class="latest"':'')+'><td class="ts">'+jst(r.ts)+'</td><td class="sub">├▶ '+esc(r.step)+'</td><td class="pm">'+pm(r)+'</td><td class="reps" colspan="2">'+repLinks(r)+'</td></tr>';
   if (r.kind==='phase') {
@@ -425,7 +427,7 @@ function rowHtml(r, i, retried){
     const rl = r.status==='rate_limited';
     // レポートのリンクは完了の行に出す。判定を provider の列、リンクを開始行のリンクと同じ列に置く。リンクが無い行は今までどおり 1 つのセル
     const reps = repLinks(r);
-    const label = rl ? 'rate_limited'+(r.rateProvider?'（'+esc(r.rateProvider)+'）':'')+' → リトライ'
+    const label = rl ? 'rate_limited'+(r.rateProvider?'（'+esc(r.rateProvider)+'）':'')+(isStepRerun(tl, i) ? ' → リトライ' : '')
                      : '→ '+esc(r.status);
     return '<tr class="'+(rl?'warn':(r.status==='done'?'done':'alert'))+(i===LATEST?' latest':'')+'"><td class="ts">'+jst(r.ts)+'</td><td class="step">'+(rl?'⚠':'■')+' '+esc(r.step)+' <span style="font-weight:normal">'+label+'</span></td>'+(reps?'<td>'+judgeLink(r, i)+'</td><td class="reps" colspan="2">'+reps+'</td>':'<td colspan="3">'+judgeLink(r, i)+'</td>')+'</tr>';
   }
@@ -736,7 +738,7 @@ async function tick(){
     </section>
     <section class="c4 toprow" style="height:${TL_H}px">
       <h2>タイムライン</h2>
-      <div id="tl" class="scroll" style="overflow:auto;height:${TL_H - 62}px"><table>${tl.map((r, i) => rowHtml(r, i, retried)).join('')}</table></div>
+      <div id="tl" class="scroll" style="overflow:auto;height:${TL_H - 62}px"><table>${tl.map((r, i) => rowHtml(r, i, retried, tl)).join('')}</table></div>
     </section>
 
     <section class="wide pathsec">
