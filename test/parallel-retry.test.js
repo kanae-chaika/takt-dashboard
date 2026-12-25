@@ -256,13 +256,12 @@ test('やり直しの無い枠は、今までどおり子のカードが枠の�
 
 // ---------- 実行経路: カードの状態 ----------
 
-test('後にやり直しがあるカード（1回目・2回目）は黄色（st-warn）で「error → リトライ」、通った最後の試行は今までどおり判定のラベル', async () => {
+test('後にやり直しがあるカード（1回目・2回目）は赤（st-err）の点線（retried）で「error → リトライ」、通った最後の試行は今までどおり判定のラベル', async () => {
   const page = await renderedPage(RUN_RETRY);
   assert.equal(cardsNamed(page, 'arch-review').length, 3, '前提: arch-review のカードは 3枚');
   for (const nth of [1, 2]) {
     const el = card(page, 'arch-review', nth);
-    assert.ok(el.classList.contains('st-warn'), nth + '回目の class: ' + el.className);
-    assert.equal(el.classList.contains('st-err'), false, nth + '回目を赤にしない');
+    assert.ok(el.classList.contains('st-err') && el.classList.contains('retried'), nth + '回目の class: ' + el.className);
     assert.equal(cardLabel(el), 'error → リトライ', nth + '回目の状態の文言');
   }
   const last = card(page, 'arch-review', 3);
@@ -276,12 +275,14 @@ test('後にやり直しがあるカード（1回目・2回目）は黄色（st-
 test('最後の試行がエラーで終わったときは、最後のカードは今までどおり赤（st-err）の「error」で、前の試行だけが「error → リトライ」', async () => {
   const page = await renderedPage(RUN_LAST_ERROR);
   const first = card(page, 'arch-review', 1);
-  assert.ok(first.classList.contains('st-warn'), '1回目の class: ' + first.className);
+  assert.ok(first.classList.contains('st-err') && first.classList.contains('retried'), '1回目の class: ' + first.className);
   assert.equal(cardLabel(first), 'error → リトライ');
   const last = card(page, 'arch-review', 2);
   assert.ok(last.classList.contains('st-err'), '2回目の class: ' + last.className);
-  assert.equal(last.classList.contains('st-warn'), false);
+  assert.equal(last.classList.contains('retried'), false, '最後の試行は点線にしない');
   assert.equal(cardLabel(last), 'error');
+  assert.ok(last.querySelector('.sv .jl'), '文字も赤（.node.st-err .jl）で出す');
+  assert.ok(page.document.querySelector('#path .group').classList.contains('st-err'), '枠の見出しの error も赤（.group.st-err .gl .jl）で出す');
 });
 
 test('レート上限で親の step ごと中断したときは今までどおり枠が 2つ並び、どちらの枠もやり直しの横並びにせず、「error → リトライ」も出さない', async () => {
@@ -466,7 +467,7 @@ test('やり直しの無い枠の線は今までどおり（前の箱 → 各子
 // ---------- execute が done で終わった後の走り直し ----------
 
 // takt 0.79.0 の ParallelRunner は、子の execute が done でも出力が空なら同じ iteration で走り直す（ParallelRunner.js:719–726、:767）。
-// サーバーは走り直しにも @2 を付けるが、エラーの後のやり直しではないので、黄色の「error → リトライ」にも横並びにもしない
+// サーバーは走り直しにも @2 を付けるが、エラーの後のやり直しではないので、赤い点線の「error → リトライ」にも横並びにもしない
 const RUN_DONE_RERUN = path.join(RUNS, '20261105-160000-done-rerun');
 const RUN_MIXED = path.join(RUNS, '20261105-170000-mixed');
 const planEvents = RETRY_EVENTS.slice(0, 5);
@@ -517,7 +518,7 @@ test('execute が done で終わった後の走り直しだけの枠は、今ま
   assert.equal(group.getAttribute('style'), null, '枠に inline の style を付けない');
   assert.deepEqual(group.querySelectorAll('.group > .node').map(nameOf), ['arch-review', 'flow-review', 'arch-review'], '子のカード 3枚が枠の直下に開始順にある');
   const first = card(page, 'arch-review', 1);
-  assert.equal(first.classList.contains('st-warn'), false, '1回目の class: ' + first.className);
+  assert.equal(first.classList.contains('retried'), false, '1回目の class: ' + first.className);
   assert.ok(!cardLabel(first).includes('リトライ'), '1回目の状態の文言: ' + cardLabel(first));
   assert.equal(first.classList.contains('has-e'), false);
   for (const a of ['role', 'tabindex', 'data-ei']) assert.equal(first.hasAttribute(a), false, '1回目に ' + a + ' を付けない');
@@ -555,10 +556,10 @@ test('エラーの後のやり直しが done で終わってから走り直し�
   assert.deepEqual(group.querySelectorAll('.tries').map((row) => row.querySelectorAll('.node').map((n) => labelOf(page, n))),
     [['arch-review 1', 'arch-review 2'], ['arch-review 3'], ['flow-review 1']]);
   const first = card(page, 'arch-review', 1);
-  assert.ok(first.classList.contains('st-warn'), '1回目の class: ' + first.className);
+  assert.ok(first.classList.contains('st-err') && first.classList.contains('retried'), '1回目の class: ' + first.className);
   assert.equal(cardLabel(first), 'error → リトライ');
   const second = card(page, 'arch-review', 2);
-  assert.equal(second.classList.contains('st-warn'), false, '2回目の class: ' + second.className);
+  assert.equal(second.classList.contains('retried'), false, '2回目の class: ' + second.className);
   assert.equal(second.classList.contains('has-e'), false, '2回目の class: ' + second.className);
   assert.ok(!cardLabel(second).includes('リトライ'), '2回目の状態の文言: ' + cardLabel(second));
   assert.deepEqual(edgesOf(page), [
@@ -638,7 +639,7 @@ test('実行中に同じ子の次の試行が始まると、同じページの�
   tl = await timelineOf(runDir);
   assert.equal(cardsNamed(page, 'arch-review').length, 2, '2回目のカードが出た（前提）');
   const after = card(page, 'arch-review', 1);
-  assert.ok(after.classList.contains('st-warn'), after.className);
+  assert.ok(after.classList.contains('st-err') && after.classList.contains('retried'), after.className);
   assert.equal(cardLabel(after), 'error → リトライ');
   assert.ok(errorRow(page, errorRowIndex(tl, ARCH1)).classList.contains('warn'));
   assert.ok(page.document.querySelector('#path .group').classList.contains('has-retry'));

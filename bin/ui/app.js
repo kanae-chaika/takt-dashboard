@@ -268,7 +268,7 @@ function pathModel(tl, meta, retried){
   });
   // ri: 判定が無くレポートがあるノードの開始行の添字（判定の代わりにレポートを開く）。無ければ -1
   const ri = (x) => x.ji < 0 && x.si !== undefined && stepReports(tl, x.si).length ? x.si : -1;
-  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.isRetried = retried.has(c.key); c.cls = c.isRetried ? 'warn' : st(c.status); c.ri = ri(c); } }
+  for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.isRetried = retried.has(c.key); c.cls = c.isRetried ? 'err' : st(c.status); c.ri = ri(c); } }
   // isLimitRetried: レート上限で止まった後、takt が同じ step をやり直した箱。やり直しは同じ key の箱として後ろに並ぶ（子は、親の step ごとやり直される）。
   // やり直しが始まる前や、やり直さずに終わった run で「→ リトライ」と出さないよう、後ろの箱の有無で決める
   nodes.forEach((n, i) => {
@@ -299,7 +299,7 @@ function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' l
   const pos = (n.isRetried ? ' retried' : '') + (n.isRetry ? ' retry' : '');
   const t = ' title="'+escA((n.ts?jst(n.ts):'')+(n.tsEnd?' → '+jst(n.tsEnd):''))+'"';
   const jc = n.label && judgeClass(n.label) ? ' ' + judgeClass(n.label) : '';
-  const label = n.isRetried ? '<span class="jl">error → リトライ</span>' : n.status==='rate_limited' ? '<span class="jl">'+limitText(n)+'</span>' : n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
+  const label = n.isRetried ? '<span class="jl">error → リトライ</span>' : n.status==='rate_limited' ? '<span class="jl">'+limitText(n)+'</span>' : n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="'+(n.cls==='err'?'jl':'muted')+'">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
   return '<div class="node st-'+n.cls+edge+pos+j+'"'+t+'><span class="port prev"></span><span class="port next"></span>'
     + '<div class="nm">'+esc(n.name)+(big && n.workflow && n.workflow!=='default' ? ' <span class="wf">['+esc(n.workflow)+']</span>' : '')+(big && n.iter ? ' <span class="wf">· '+esc(n.iter)+'/'+(MAX ?? '?')+'</span>' : '')+'</div>'
     + '<div class="sv"><span class="dot"></span>'+label+'</div>'
