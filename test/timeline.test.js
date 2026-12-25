@@ -220,6 +220,42 @@ test('同じ iteration の並列の子を再実行すると、key が x#1 と x#
   assert.deepEqual(subKeys('flow-review'), ['flow-review#1']);
 });
 
+// ---------- 中断した run の最後の行 ----------
+
+// 並列のステップ review の子 x@2 が、1回目はエラー、2回目のやり直しで完了する（iteration はどちらも 1）。名前に @ を含めるのは、@ から後ろをすべて外すと別の子 x と混ざるため
+const REVIEW_RETRIED = [
+  { type: 'step_start', step: 'review', iteration: 1, provider: 'claude', model: 'sonnet', timestamp: at(1) },
+  { type: 'phase_start', step: 'x@2', iteration: 1, phaseName: 'execute', timestamp: at(2) },
+  { type: 'phase_complete', step: 'x@2', iteration: 1, phaseName: 'execute', status: 'error', error: 'failed', timestamp: at(3) },
+  { type: 'phase_start', step: 'x@2', iteration: 1, phaseName: 'execute', timestamp: at(4) },
+];
+const REVIEW_DONE = [
+  { type: 'phase_complete', step: 'x@2', iteration: 1, phaseName: 'execute', status: 'done', timestamp: at(5) },
+  { type: 'phase_complete', step: 'x@2', iteration: 1, phaseName: 'judge', status: 'done', content: 'approved', timestamp: at(6) },
+];
+const interruptedAt = async (slug, events) => (await getTimeline(writeRun(slug, events, {}, 'interrupted'))).at(-1);
+
+test('エラーの後のやり直しで完了した並列の子は、中断した run の最後の行で「実行中」に数えない', async () => {
+  const last = await interruptedAt('20261101-101000-int-next', [...REVIEW_RETRIED, ...REVIEW_DONE,
+    { type: 'step_complete', step: 'review', iteration: 1, status: 'done', timestamp: at(7) },
+    { type: 'step_start', step: 'fix', iteration: 2, provider: 'claude', model: 'sonnet', timestamp: at(8) },
+  ]);
+  assert.deepEqual([last.kind, last.status, last.step], ['end', 'interrupted', 'fix の実行中']);
+});
+
+test('やり直しの途中で中断したときは、その並列の子を 1件として「実行中」に数える', async () => {
+  const last = await interruptedAt('20261101-101100-int-retrying', REVIEW_RETRIED);
+  assert.equal(last.step, 'review（並列の子 1 件） の実行中');
+});
+
+test('名前が @ の前まで同じ別の並列の子が後に始まっても、終わっていない子は「実行中」に数える', async () => {
+  // x はまだ終わっていない。後から始まった x@2 は、x のやり直しではない
+  const last = await interruptedAt('20261101-101200-int-other', [REVIEW_RETRIED[0],
+    { type: 'phase_start', step: 'x', iteration: 1, phaseName: 'execute', timestamp: at(1) },
+    ...REVIEW_RETRIED.slice(1), ...REVIEW_DONE]);
+  assert.equal(last.step, 'review（並列の子 1 件） の実行中');
+});
+
 // ---------- レポートの紐づけ（mtime） ----------
 
 test('同じ step を 2 iteration 実行した run で、レポートは mtime が入る report フェーズの iteration の行に付く', async () => {
