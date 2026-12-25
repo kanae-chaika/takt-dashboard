@@ -615,10 +615,11 @@ function timeline(runDir, events, routing, meta, stepTagsOf) {
     const judged = new Set(rows.filter((r) => r.kind === 'phase' && r.phase === 'judge').map((r) => r.key));
     // リトライは同じ key で開始行が 2 つあるので、「その開始行より後に同じ key の done 行が無い」ことで実行中と判定する
     const steps = rows.filter((r, i) => r.kind === 'step' && !rows.slice(i + 1).some((x) => x.kind === 'done' && x.key === r.key)).map((r) => r.step);
-    // エラーで終わった並列の子の試行には judge の行が無いので、同じ子の後の試行（key の末尾が @n）があれば、その試行だけで判定する。
-    // 外すのは末尾の @n だけ（ステップ名にも @ を使えるため）
-    const childOf = (r) => r.key.replace(/@\d+$/, '');
-    const subs = rows.filter((r, i) => r.kind === 'sub' && !judged.has(r.key) && !rows.slice(i + 1).some((x) => x.kind === 'sub' && childOf(x) === childOf(r))).map((r) => r.step);
+    // judge の行だけでは決めない。エラーで終わった試行や、判定が要らず judge フェーズの無い子には、終わっていても judge の行が無いため。
+    // 同じ子の後の試行（key の末尾が @n）があればその試行だけで判定し、親のステップが終わっていれば（同じ iteration の done 行が後にある）子も終わったとみなす
+    const childOf = (r) => r.key.replace(/@\d+$/, ''); // 外すのは末尾の @n だけ（ステップ名にも @ を使えるため）
+    const isSubOver = (r, later) => judged.has(r.key) || later.some((x) => (x.kind === 'sub' && childOf(x) === childOf(r)) || (x.kind === 'done' && x.key.endsWith('#' + r.iteration)));
+    const subs = rows.filter((r, i) => r.kind === 'sub' && !isSubOver(r, rows.slice(i + 1))).map((r) => r.step);
     const uniq = (a) => a.filter((v, i) => a.indexOf(v) === i);
     const label = steps.length ? uniq(steps).join('・') + (subs.length ? '（並列の子 ' + uniq(subs).length + ' 件）' : '') : uniq(subs).join('・');
     rows.push({ ts: meta.updatedAt, kind: 'end', status: 'interrupted', step: label ? label + ' の実行中' : (meta.currentStep ?? '') });

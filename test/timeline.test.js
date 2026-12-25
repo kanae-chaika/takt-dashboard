@@ -243,6 +243,19 @@ test('エラーの後のやり直しで完了した並列の子は、中断し�
   assert.deepEqual([last.kind, last.status, last.step], ['end', 'interrupted', 'fix の実行中']);
 });
 
+test('judge の行が無いまま親のステップが終わった並列の子は、中断した run の最後の行で「実行中」に数えない', async () => {
+  // y はエラーのまま、z は judge フェーズの無い子（どちらもやり直し無し）。親 review は終わっている
+  const last = await interruptedAt('20261101-101050-int-no-judge', [REVIEW_RETRIED[0],
+    { type: 'phase_start', step: 'y', iteration: 1, phaseName: 'execute', timestamp: at(2) },
+    { type: 'phase_start', step: 'z', iteration: 1, phaseName: 'execute', timestamp: at(2) },
+    { type: 'phase_complete', step: 'y', iteration: 1, phaseName: 'execute', status: 'error', error: 'failed', timestamp: at(3) },
+    { type: 'phase_complete', step: 'z', iteration: 1, phaseName: 'execute', status: 'done', timestamp: at(3) },
+    { type: 'step_complete', step: 'review', iteration: 1, status: 'done', timestamp: at(4) },
+    { type: 'step_start', step: 'fix', iteration: 2, provider: 'claude', model: 'sonnet', timestamp: at(5) },
+  ]);
+  assert.equal(last.step, 'fix の実行中');
+});
+
 test('やり直しの途中で中断したときは、その並列の子を 1件として「実行中」に数える', async () => {
   const last = await interruptedAt('20261101-101100-int-retrying', REVIEW_RETRIED);
   assert.equal(last.step, 'review（並列の子 1 件） の実行中');
