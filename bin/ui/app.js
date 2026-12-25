@@ -269,6 +269,12 @@ function pathModel(tl, meta, retried){
   // ri: 判定が無くレポートがあるノードの開始行の添字（判定の代わりにレポートを開く）。無ければ -1
   const ri = (x) => x.ji < 0 && x.si !== undefined && stepReports(tl, x.si).length ? x.si : -1;
   for (const n of nodes) { n.cls = n.kind==='end' ? (n.status==='interrupted' ? 'intr' : 'err') : st(n.status); n.ri = ri(n); for (const c of n.children) { c.isRetried = retried.has(c.key); c.cls = c.isRetried ? 'warn' : st(c.status); c.ri = ri(c); } }
+  // isLimitRetried: レート上限で止まった後、takt が同じ step をやり直した箱。やり直しは同じ key の箱として後ろに並ぶ（子は、親の step ごとやり直される）。
+  // やり直しが始まる前や、やり直さずに終わった run で「→ リトライ」と出さないよう、後ろの箱の有無で決める
+  nodes.forEach((n, i) => {
+    const isRerun = n.kind!=='end' && nodes.slice(i + 1).some((x) => x.key===n.key);
+    for (const x of [n, ...n.children]) x.isLimitRetried = isRerun && x.status==='rate_limited';
+  });
   for (const n of nodes) {
     const lastChain = new Map(); n.chains = [];
     for (const c of n.children) {
@@ -280,6 +286,7 @@ function pathModel(tl, meta, retried){
   }
   return nodes;
 }
+const limitText = (n) => 'rate_limited' + (n.isLimitRetried ? ' → リトライ' : '');
 function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' last'）。端のポートを出さないために使う
   // 判定かレポート、やり直し前のエラーを開けるノードだけキーボードで操作できるようにする。data-si は開始行の添字（失敗のノードには開始行が無い）
   // やり直し前のエラー（has-e）は、タイムラインの「エラー」ボタンと同じくエラーの行（data-ei）を開く。同じ子の試行のカードは中身の文言が同じなので、
@@ -292,7 +299,7 @@ function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' l
   const pos = (n.isRetried ? ' retried' : '') + (n.isRetry ? ' retry' : '');
   const t = ' title="'+escA((n.ts?jst(n.ts):'')+(n.tsEnd?' → '+jst(n.tsEnd):''))+'"';
   const jc = n.label && judgeClass(n.label) ? ' ' + judgeClass(n.label) : '';
-  const label = n.isRetried ? '<span class="jl">error → リトライ</span>' : n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
+  const label = n.isRetried ? '<span class="jl">error → リトライ</span>' : n.status==='rate_limited' ? '<span class="jl">'+limitText(n)+'</span>' : n.label ? '<span class="jl'+jc+'" title="'+escA(n.label)+'">'+esc(n.label)+'</span>' : (n.reason ? '<span class="jl">'+esc(n.reason)+'</span>' : '<span class="muted">'+esc(n.status ?? (n.cls==='run'?'実行中':''))+'</span>');
   return '<div class="node st-'+n.cls+edge+pos+j+'"'+t+'><span class="port prev"></span><span class="port next"></span>'
     + '<div class="nm">'+esc(n.name)+(big && n.workflow && n.workflow!=='default' ? ' <span class="wf">['+esc(n.workflow)+']</span>' : '')+(big && n.iter ? ' <span class="wf">· '+esc(n.iter)+'/'+(MAX ?? '?')+'</span>' : '')+'</div>'
     + '<div class="sv"><span class="dot"></span>'+label+'</div>'
@@ -300,7 +307,9 @@ function cardHtml(n, big, edge=''){ // edge: 経路の端の印（' first' / ' l
 }
 function pathHtml(nodes){
   const edgeOf = (i) => (i===0 ? ' first' : '') + (i===nodes.length-1 ? ' last' : '');
-  const gl = (n) => '<span class="gl">parallel · '+esc(n.name)+(n.iter ? ' · '+esc(n.iter)+'/'+(MAX ?? '?') : '')+(n.status && n.status!=='done' ? ' · <span class="jl">'+esc(n.status==='rate_limited' ? 'rate_limited → リトライ' : n.status)+'</span>' : '')+'</span>';
+  // レート上限は、止まった子のカードに出すので見出しには出さない。どの子で止まったかがログに無いときだけ、理由が消えないよう見出しに出す
+  const glStatus = (n) => n.status==='rate_limited' ? (n.children.some((c) => c.status==='rate_limited') ? '' : limitText(n)) : n.status && n.status!=='done' ? n.status : '';
+  const gl = (n) => '<span class="gl">parallel · '+esc(n.name)+(n.iter ? ' · '+esc(n.iter)+'/'+(MAX ?? '?') : '')+(glStatus(n) ? ' · <span class="jl">'+esc(glStatus(n))+'</span>' : '')+'</span>';
   // やり直しのある枠だけ、子ごとの試行を 1行（.tries）にして横に並べる（列の数は一番多い試行の数）。やり直しの無い枠は今までどおり縦に並べる
   const groupHtml = (n, i) => n.hasRetry
     ? '<div class="group st-'+n.cls+edgeOf(i)+' has-retry" style="grid-template-columns:repeat('+Math.max(...n.chains.map((ch) => ch.length))+',auto)">'+gl(n)+n.chains.map((ch) => '<div class="tries">'+ch.map((c) => cardHtml(c, false)).join('')+'</div>').join('')+'</div>'

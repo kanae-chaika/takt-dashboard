@@ -155,7 +155,7 @@
   .node.has-j, .node.has-r { cursor:pointer; }
   .node.st-done { border-color:rgba(115,205,162,.45); }
   .node.st-run { border-color:var(--run); }
-  .node.st-warn { border-color:var(--warn); }
+  .node.st-warn { border:1px dashed rgba(233,187,58,.5); } /* 実行中（黄色の実線）と見分けられるよう、並列の枠（.group.st-warn）と同じ点線にする */
   .node.st-err { border-color:var(--err); }
   .node.st-intr { border-color:#f0883e; }
   .node .nm { font-weight:600; font-size:12.5px; white-space:nowrap; }

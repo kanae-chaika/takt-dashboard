@@ -100,11 +100,28 @@ const AT_NAME_EVENTS = [
   { type: 'step_complete', step: 'reviewers', iteration: 1, status: 'done', timestamp: at(10) },
 ];
 
+// レート上限で止まり、やり直さずに終わった run（RATE_LIMIT_EVENTS の 1つ目の枠まで）
+const LIMIT_ENDED_EVENTS = RATE_LIMIT_EVENTS.slice(0, 4);
+// レート上限で止まった子の phase_complete がログに無い run
+const LIMIT_NO_CHILD_EVENTS = RATE_LIMIT_EVENTS.filter((e) => !(e.type === 'phase_complete' && e.status === 'rate_limited'));
+// 通常の step がレート上限で止まり、同じ iteration でやり直した後、次の step がレート上限で止まったまま終わった run
+const STEP_LIMIT_EVENTS = [
+  { type: 'step_start', step: 'plan', iteration: 1, provider: 'codex', model: 'gpt-5', timestamp: at(1) },
+  { type: 'step_complete', step: 'plan', iteration: 1, status: 'rate_limited', timestamp: at(2) },
+  { type: 'step_start', step: 'plan', iteration: 1, provider: 'claude', model: 'sonnet', timestamp: at(3) },
+  { type: 'step_complete', step: 'plan', iteration: 1, status: 'done', timestamp: at(4) },
+  { type: 'step_start', step: 'fix', iteration: 2, provider: 'codex', model: 'gpt-5', timestamp: at(5) },
+  { type: 'step_complete', step: 'fix', iteration: 2, status: 'rate_limited', timestamp: at(6) },
+];
+
 const RUN_RETRY = path.join(RUNS, '20261105-100000-retry');
 const RUN_LAST_ERROR = path.join(RUNS, '20261105-110000-last-error');
 const RUN_RATE_LIMIT = path.join(RUNS, '20261105-120000-rate-limit');
 const RUN_PLAIN = path.join(RUNS, '20261105-130000-plain');
 const RUN_AT_NAME = path.join(RUNS, '20261105-140000-at-name');
+const RUN_LIMIT_ENDED = path.join(RUNS, '20261105-150000-limit-ended');
+const RUN_LIMIT_NO_CHILD = path.join(RUNS, '20261105-160000-limit-no-child');
+const RUN_STEP_LIMIT = path.join(RUNS, '20261105-170000-step-limit');
 const metaOf = (runDir, status, updatedAt = at(30)) => ({ status, runSlug: path.basename(runDir), workflow: 'default', currentIteration: 3, startTime: at(0), updatedAt });
 
 function makeRun(runDir, status, events) {
@@ -122,6 +139,9 @@ before(async () => {
   makeRun(RUN_RATE_LIMIT, 'completed', RATE_LIMIT_EVENTS);
   makeRun(RUN_PLAIN, 'completed', PLAIN_EVENTS);
   makeRun(RUN_AT_NAME, 'completed', AT_NAME_EVENTS);
+  makeRun(RUN_LIMIT_ENDED, 'failed', LIMIT_ENDED_EVENTS);
+  makeRun(RUN_LIMIT_NO_CHILD, 'completed', LIMIT_NO_CHILD_EVENTS);
+  makeRun(RUN_STEP_LIMIT, 'failed', STEP_LIMIT_EVENTS);
   // PATH を空にして、手元にインストールされた takt 本体を読ませない
   server = await startDashboard({ cwd: REPO, home: HOME, env: { PATH: '', TAKT_DASHBOARD_ROOTS: '' } });
   const html = await (await fetch(server.base + '/')).text();
@@ -277,10 +297,32 @@ test('レート上限で親の step ごと中断したときは今までどお�
   }
   const first = card(page, 'arch-review', 1);
   assert.ok(groups[0].contains(first), '1回目のカードは 1つ目の枠にある');
-  assert.equal(cardLabel(first), 'rate_limited', '1つ目の枠の子は今までどおり rate_limited');
+  assert.equal(cardLabel(first), 'rate_limited → リトライ', '1つ目の枠の子に、止まってやり直したことを出す');
+  assert.ok(first.querySelector('.sv .jl'), '黄色の文字（.jl）で出す');
+  assert.ok(!groups[0].querySelector('.gl').textContent.includes('rate_limited'), '枠の見出しには出さない: ' + groups[0].querySelector('.gl').textContent);
   assert.equal(first.hasAttribute('tabindex'), false, 'エラーを開くカードにしない');
-  for (const n of page.document.querySelectorAll('#path .node')) assert.ok(!cardLabel(n).includes('リトライ'), 'カードの文言: ' + cardLabel(n));
+  for (const n of page.document.querySelectorAll('#path .node')) assert.ok(!cardLabel(n).includes('error → リトライ'), 'カードの文言: ' + cardLabel(n));
   for (const tr of page.document.querySelectorAll('#tl tr')) assert.ok(!tr.textContent.includes('error → リトライ'), 'タイムラインの行: ' + tr.textContent);
+});
+
+test('レート上限で止まった通常の step も、子と同じ黄色の「rate_limited → リトライ」にし、やり直しが無ければ「rate_limited」だけにする', async () => {
+  const page = await renderedPage(RUN_STEP_LIMIT);
+  const plan = card(page, 'plan', 1), fix = card(page, 'fix', 1);
+  for (const el of [plan, fix]) { assert.ok(el.classList.contains('st-warn'), el.className); assert.ok(el.querySelector('.sv .jl'), '黄色の文字（.jl）で出す'); }
+  assert.equal(cardLabel(plan), 'rate_limited → リトライ');
+  assert.ok(card(page, 'plan', 2).classList.contains('st-done'), 'やり直した 2つ目の箱は完了');
+  assert.equal(cardLabel(fix), 'rate_limited', 'やり直していない step に「→ リトライ」を付けない');
+});
+
+test('並列の子がレート上限で止まり、やり直さずに終わった run では、子のカードに「rate_limited」だけを出す', async () => {
+  const page = await renderedPage(RUN_LIMIT_ENDED);
+  assert.equal(cardLabel(card(page, 'arch-review', 1)), 'rate_limited');
+  assert.ok(!page.document.querySelector('#path .gl').textContent.includes('rate_limited'));
+});
+
+test('どの子がレート上限で止まったかがログに無いときは、枠の見出しに出す', async () => {
+  const page = await renderedPage(RUN_LIMIT_NO_CHILD);
+  assert.ok(page.document.querySelector('#path .gl').textContent.includes('rate_limited → リトライ'), page.document.querySelector('#path .gl').textContent);
 });
 
 // ---------- 実行経路: カードからエラーを開く ----------
