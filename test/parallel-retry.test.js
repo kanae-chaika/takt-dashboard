@@ -100,11 +100,28 @@ const AT_NAME_EVENTS = [
   { type: 'step_complete', step: 'reviewers', iteration: 1, status: 'done', timestamp: at(10) },
 ];
 
+// レート上限で止まり、やり直さずに終わった run（RATE_LIMIT_EVENTS の 1つ目の枠まで）
+const LIMIT_ENDED_EVENTS = RATE_LIMIT_EVENTS.slice(0, 4);
+// レート上限で止まった子の phase_complete がログに無い run
+const LIMIT_NO_CHILD_EVENTS = RATE_LIMIT_EVENTS.filter((e) => !(e.type === 'phase_complete' && e.status === 'rate_limited'));
+// 通常の step がレート上限で止まり、同じ iteration でやり直した後、次の step がレート上限で止まったまま終わった run
+const STEP_LIMIT_EVENTS = [
+  { type: 'step_start', step: 'plan', iteration: 1, provider: 'codex', model: 'gpt-5', timestamp: at(1) },
+  { type: 'step_complete', step: 'plan', iteration: 1, status: 'rate_limited', timestamp: at(2) },
+  { type: 'step_start', step: 'plan', iteration: 1, provider: 'claude', model: 'sonnet', timestamp: at(3) },
+  { type: 'step_complete', step: 'plan', iteration: 1, status: 'done', timestamp: at(4) },
+  { type: 'step_start', step: 'fix', iteration: 2, provider: 'codex', model: 'gpt-5', timestamp: at(5) },
+  { type: 'step_complete', step: 'fix', iteration: 2, status: 'rate_limited', timestamp: at(6) },
+];
+
 const RUN_RETRY = path.join(RUNS, '20261105-100000-retry');
 const RUN_LAST_ERROR = path.join(RUNS, '20261105-110000-last-error');
 const RUN_RATE_LIMIT = path.join(RUNS, '20261105-120000-rate-limit');
 const RUN_PLAIN = path.join(RUNS, '20261105-130000-plain');
 const RUN_AT_NAME = path.join(RUNS, '20261105-140000-at-name');
+const RUN_LIMIT_ENDED = path.join(RUNS, '20261105-150000-limit-ended');
+const RUN_LIMIT_NO_CHILD = path.join(RUNS, '20261105-160000-limit-no-child');
+const RUN_STEP_LIMIT = path.join(RUNS, '20261105-170000-step-limit');
 const metaOf = (runDir, status, updatedAt = at(30)) => ({ status, runSlug: path.basename(runDir), workflow: 'default', currentIteration: 3, startTime: at(0), updatedAt });
 
 function makeRun(runDir, status, events) {
@@ -122,6 +139,9 @@ before(async () => {
   makeRun(RUN_RATE_LIMIT, 'completed', RATE_LIMIT_EVENTS);
   makeRun(RUN_PLAIN, 'completed', PLAIN_EVENTS);
   makeRun(RUN_AT_NAME, 'completed', AT_NAME_EVENTS);
+  makeRun(RUN_LIMIT_ENDED, 'failed', LIMIT_ENDED_EVENTS);
+  makeRun(RUN_LIMIT_NO_CHILD, 'completed', LIMIT_NO_CHILD_EVENTS);
+  makeRun(RUN_STEP_LIMIT, 'failed', STEP_LIMIT_EVENTS);
   // PATH を空にして、手元にインストールされた takt 本体を読ませない
   server = await startDashboard({ cwd: REPO, home: HOME, env: { PATH: '', TAKT_DASHBOARD_ROOTS: '' } });
   const html = await (await fetch(server.base + '/')).text();
@@ -236,13 +256,12 @@ test('やり直しの無い枠は、今までどおり子のカードが枠の�
 
 // ---------- 実行経路: カードの状態 ----------
 
-test('後にやり直しがあるカード（1回目・2回目）は黄色（st-warn）で「error → リトライ」、通った最後の試行は今までどおり判定のラベル', async () => {
+test('後にやり直しがあるカード（1回目・2回目）は赤（st-err）の点線（retried）で「error → リトライ」、通った最後の試行は今までどおり判定のラベル', async () => {
   const page = await renderedPage(RUN_RETRY);
   assert.equal(cardsNamed(page, 'arch-review').length, 3, '前提: arch-review のカードは 3枚');
   for (const nth of [1, 2]) {
     const el = card(page, 'arch-review', nth);
-    assert.ok(el.classList.contains('st-warn'), nth + '回目の class: ' + el.className);
-    assert.equal(el.classList.contains('st-err'), false, nth + '回目を赤にしない');
+    assert.ok(el.classList.contains('st-err') && el.classList.contains('retried'), nth + '回目の class: ' + el.className);
     assert.equal(cardLabel(el), 'error → リトライ', nth + '回目の状態の文言');
   }
   const last = card(page, 'arch-review', 3);
@@ -256,12 +275,14 @@ test('後にやり直しがあるカード（1回目・2回目）は黄色（st-
 test('最後の試行がエラーで終わったときは、最後のカードは今までどおり赤（st-err）の「error」で、前の試行だけが「error → リトライ」', async () => {
   const page = await renderedPage(RUN_LAST_ERROR);
   const first = card(page, 'arch-review', 1);
-  assert.ok(first.classList.contains('st-warn'), '1回目の class: ' + first.className);
+  assert.ok(first.classList.contains('st-err') && first.classList.contains('retried'), '1回目の class: ' + first.className);
   assert.equal(cardLabel(first), 'error → リトライ');
   const last = card(page, 'arch-review', 2);
   assert.ok(last.classList.contains('st-err'), '2回目の class: ' + last.className);
-  assert.equal(last.classList.contains('st-warn'), false);
+  assert.equal(last.classList.contains('retried'), false, '最後の試行は点線にしない');
   assert.equal(cardLabel(last), 'error');
+  assert.ok(last.querySelector('.sv .jl'), '文字も赤（.node.st-err .jl）で出す');
+  assert.ok(page.document.querySelector('#path .group').classList.contains('st-err'), '枠の見出しの error も赤（.group.st-err .gl .jl）で出す');
 });
 
 test('レート上限で親の step ごと中断したときは今までどおり枠が 2つ並び、どちらの枠もやり直しの横並びにせず、「error → リトライ」も出さない', async () => {
@@ -277,10 +298,37 @@ test('レート上限で親の step ごと中断したときは今までどお�
   }
   const first = card(page, 'arch-review', 1);
   assert.ok(groups[0].contains(first), '1回目のカードは 1つ目の枠にある');
-  assert.equal(cardLabel(first), 'rate_limited', '1つ目の枠の子は今までどおり rate_limited');
+  assert.equal(cardLabel(first), 'rate_limited → リトライ', '1つ目の枠の子に、止まってやり直したことを出す');
+  assert.ok(first.querySelector('.sv .jl'), '黄色の文字（.jl）で出す');
+  assert.ok(!groups[0].querySelector('.gl').textContent.includes('rate_limited'), '枠の見出しには出さない: ' + groups[0].querySelector('.gl').textContent);
   assert.equal(first.hasAttribute('tabindex'), false, 'エラーを開くカードにしない');
-  for (const n of page.document.querySelectorAll('#path .node')) assert.ok(!cardLabel(n).includes('リトライ'), 'カードの文言: ' + cardLabel(n));
+  for (const n of page.document.querySelectorAll('#path .node')) assert.ok(!cardLabel(n).includes('error → リトライ'), 'カードの文言: ' + cardLabel(n));
   for (const tr of page.document.querySelectorAll('#tl tr')) assert.ok(!tr.textContent.includes('error → リトライ'), 'タイムラインの行: ' + tr.textContent);
+});
+
+test('レート上限で止まった通常の step も、子と同じ黄色の「rate_limited → リトライ」にし、やり直しが無ければ「rate_limited」だけにする', async () => {
+  const page = await renderedPage(RUN_STEP_LIMIT);
+  const plan = card(page, 'plan', 1), fix = card(page, 'fix', 1);
+  for (const el of [plan, fix]) { assert.ok(el.classList.contains('st-warn'), el.className); assert.ok(el.querySelector('.sv .jl'), '黄色の文字（.jl）で出す'); }
+  assert.equal(cardLabel(plan), 'rate_limited → リトライ');
+  assert.ok(card(page, 'plan', 2).classList.contains('st-done'), 'やり直した 2つ目の箱は完了');
+  assert.equal(cardLabel(fix), 'rate_limited', 'やり直していない step に「→ リトライ」を付けない');
+  // タイムラインの行も、カードと同じ条件で「→ リトライ」を付ける
+  const rows = page.document.querySelectorAll('#tl tr.warn').map((tr) => tr.textContent).filter((s) => s.includes('rate_limited'));
+  assert.equal(rows.length, 2, 'レート上限の行は 2つ: ' + rows.join(' | '));
+  assert.ok(rows[0].includes('rate_limited → リトライ'), rows[0]);
+  assert.ok(!rows[1].includes('リトライ'), rows[1]);
+});
+
+test('並列の子がレート上限で止まり、やり直さずに終わった run では、子のカードに「rate_limited」だけを出す', async () => {
+  const page = await renderedPage(RUN_LIMIT_ENDED);
+  assert.equal(cardLabel(card(page, 'arch-review', 1)), 'rate_limited');
+  assert.ok(!page.document.querySelector('#path .gl').textContent.includes('rate_limited'));
+});
+
+test('どの子がレート上限で止まったかがログに無いときは、枠の見出しに出す', async () => {
+  const page = await renderedPage(RUN_LIMIT_NO_CHILD);
+  assert.ok(page.document.querySelector('#path .gl').textContent.includes('rate_limited → リトライ'), page.document.querySelector('#path .gl').textContent);
 });
 
 // ---------- 実行経路: カードからエラーを開く ----------
@@ -424,7 +472,7 @@ test('やり直しの無い枠の線は今までどおり（前の箱 → 各子
 // ---------- execute が done で終わった後の走り直し ----------
 
 // takt 0.79.0 の ParallelRunner は、子の execute が done でも出力が空なら同じ iteration で走り直す（ParallelRunner.js:719–726、:767）。
-// サーバーは走り直しにも @2 を付けるが、エラーの後のやり直しではないので、黄色の「error → リトライ」にも横並びにもしない
+// サーバーは走り直しにも @2 を付けるが、エラーの後のやり直しではないので、赤い点線の「error → リトライ」にも横並びにもしない
 const RUN_DONE_RERUN = path.join(RUNS, '20261105-160000-done-rerun');
 const RUN_MIXED = path.join(RUNS, '20261105-170000-mixed');
 const planEvents = RETRY_EVENTS.slice(0, 5);
@@ -475,7 +523,7 @@ test('execute が done で終わった後の走り直しだけの枠は、今ま
   assert.equal(group.getAttribute('style'), null, '枠に inline の style を付けない');
   assert.deepEqual(group.querySelectorAll('.group > .node').map(nameOf), ['arch-review', 'flow-review', 'arch-review'], '子のカード 3枚が枠の直下に開始順にある');
   const first = card(page, 'arch-review', 1);
-  assert.equal(first.classList.contains('st-warn'), false, '1回目の class: ' + first.className);
+  assert.equal(first.classList.contains('retried'), false, '1回目の class: ' + first.className);
   assert.ok(!cardLabel(first).includes('リトライ'), '1回目の状態の文言: ' + cardLabel(first));
   assert.equal(first.classList.contains('has-e'), false);
   for (const a of ['role', 'tabindex', 'data-ei']) assert.equal(first.hasAttribute(a), false, '1回目に ' + a + ' を付けない');
@@ -513,10 +561,10 @@ test('エラーの後のやり直しが done で終わってから走り直し�
   assert.deepEqual(group.querySelectorAll('.tries').map((row) => row.querySelectorAll('.node').map((n) => labelOf(page, n))),
     [['arch-review 1', 'arch-review 2'], ['arch-review 3'], ['flow-review 1']]);
   const first = card(page, 'arch-review', 1);
-  assert.ok(first.classList.contains('st-warn'), '1回目の class: ' + first.className);
+  assert.ok(first.classList.contains('st-err') && first.classList.contains('retried'), '1回目の class: ' + first.className);
   assert.equal(cardLabel(first), 'error → リトライ');
   const second = card(page, 'arch-review', 2);
-  assert.equal(second.classList.contains('st-warn'), false, '2回目の class: ' + second.className);
+  assert.equal(second.classList.contains('retried'), false, '2回目の class: ' + second.className);
   assert.equal(second.classList.contains('has-e'), false, '2回目の class: ' + second.className);
   assert.ok(!cardLabel(second).includes('リトライ'), '2回目の状態の文言: ' + cardLabel(second));
   assert.deepEqual(edgesOf(page), [
@@ -596,7 +644,7 @@ test('実行中に同じ子の次の試行が始まると、同じページの�
   tl = await timelineOf(runDir);
   assert.equal(cardsNamed(page, 'arch-review').length, 2, '2回目のカードが出た（前提）');
   const after = card(page, 'arch-review', 1);
-  assert.ok(after.classList.contains('st-warn'), after.className);
+  assert.ok(after.classList.contains('st-err') && after.classList.contains('retried'), after.className);
   assert.equal(cardLabel(after), 'error → リトライ');
   assert.ok(errorRow(page, errorRowIndex(tl, ARCH1)).classList.contains('warn'));
   assert.ok(page.document.querySelector('#path .group').classList.contains('has-retry'));

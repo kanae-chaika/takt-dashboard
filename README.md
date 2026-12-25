@@ -62,7 +62,8 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
 - **Judge results**: the judge result of each step and child (`approved` / `needs_fix` / the name of the matched rule) is shown on its row. Click it to open the judge's reason (the `reason` of the structured output).
 - **Execution path**: a diagram of cards, ports and curves, similar to the execution path in the official Web UI. A parallel step is a frame with its children stacked inside; a retry after a `rate_limited` interruption shows two frames side by side.
   - When a child is run again inside the same frame after an error, its later attempts are placed to the right of the first attempt's card and joined to it by lines. The line from the previous box goes to the first attempt, and the line to the next box comes from the last attempt.
-  - A card with a later attempt shows "error → リトライ" (error → retry) in yellow. Click it to open that attempt's error (the same as the "エラー" (error) button in the timeline). When the last attempt also ends in an error, it is shown in red as "error", as before.
+  - A card with a later attempt has a dashed red border and shows "error → リトライ" (error → retry). Click it to open that attempt's error (the same as the "エラー" (error) button in the timeline). When the last attempt also ends in an error, it has a solid red border and shows "error".
+  - A card stopped by a rate limit (a normal step or a child of a parallel step) has a dashed yellow border and shows "rate_limited → リトライ" (rate_limited → retry). If no retry has started, it shows only "rate_limited".
   - Click a card with a judge result to open the judge's reason. Below it, "判定" (judge) and the names of that step's reports are listed; click a name to switch to that report in the same view, and "判定" to go back. The same list appears when you open a judge result from the timeline.
   - Click a card with no judge result but with reports to open its first report, with the names of that step's reports listed below.
 - **Rate limits and retries**: when a step is interrupted by `rate_limited` and retried, the start row shows what happened, including the provider switch (`codex/gpt-5 → claude/sonnet`).
@@ -179,7 +180,7 @@ The dashboard is read-only. Creating tasks and actions such as PRs and merges ar
 
 ## Caveats
 
-- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0**, **0.78.0** and **0.79.0**. For the task list, the format of goals was checked against the code and real files of takt **0.79.0**. The format of workspaces was checked against the code of takt **0.79.0**, but not yet against real files. Keeping up with future takt versions is not promised.
+- TAKT's Web UI and run log format are experimental features and change without notice. The dashboard is verified against the logs of real runs made with takt **0.74.0**, **0.75.0**, **0.76.1**, **0.77.0**, **0.78.0**, **0.79.0** and **0.82.0**. For the task list, the format of goals was checked against the code of takt **0.79.0** and real files of takt **0.79.0** and **0.82.0**. The format of workspaces was checked against the code of takt **0.79.0**, but not yet against real files. Keeping up with future takt versions is not promised.
 - Run data lives in each worktree's `.takt/runs/`. Deleting a task in `takt list` removes its run from the dashboard too.
 - Local use only (it binds to `localhost` only). There is no authentication.
 - The UI is Japanese only. English is planned.

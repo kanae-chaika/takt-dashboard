@@ -64,7 +64,6 @@
   .row:has(> .mgrv) { flex-wrap:wrap; }
   .row .mgrv { flex:1 1 10em; min-width:0; display:flex; justify-content:flex-end; }
   .row a.mgr { display:inline-flex; align-items:center; gap:4px; min-width:0; padding:2px 10px; border:1px solid var(--line); border-radius:14px; font-size:12px; color:var(--fg); text-align:left; overflow-wrap:anywhere; }
-  .row a.mgr:hover { text-decoration:none; }
   /* rule 名が長いこともある（実装系は文章）。横幅を広げず … で切り、全文は hover と詳細モーダルで */
   button.judge { font:inherit; margin:0; background:none; text-align:left; display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:4px; font-size:11.5px; color:var(--fg); cursor:pointer; text-decoration:none; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   button.judge:hover { border-color:var(--acc); }
@@ -155,8 +154,9 @@
   .node.has-j, .node.has-r { cursor:pointer; }
   .node.st-done { border-color:rgba(115,205,162,.45); }
   .node.st-run { border-color:var(--run); }
-  .node.st-warn { border-color:var(--warn); }
+  .node.st-warn { border:1px dashed rgba(233,187,58,.5); } /* 実行中（黄色の実線）と見分けられるよう、並列の枠（.group.st-warn）と同じ点線にする */
   .node.st-err { border-color:var(--err); }
+  .node.st-err.retried { border:1px dashed rgba(229,124,117,.5); } /* エラーの後にやり直したカード。エラーで止まったまま（赤の実線）と見分けられるよう、レート上限のやり直しと同じ点線にする */
   .node.st-intr { border-color:#f0883e; }
   .node .nm { font-weight:600; font-size:12.5px; white-space:nowrap; }
   .node .nm .wf { color:var(--dim); font-weight:normal; font-size:11px; }
@@ -170,7 +170,7 @@
   .lane > .first .port.prev, .lane > .last .port.next { display:none; } /* 経路の両端は線がつながらないのでポートを出さない（最初の箱の左のポートが .path の overflow で切れて見える問題も無くなる） */
   .group { position:relative; border:1px dashed rgba(233,245,238,.25); border-radius:10px; padding:6px 12px 10px; display:flex; flex-direction:column; gap:6px; }
   .group .gl { font-size:10px; letter-spacing:.08em; color:var(--dim); text-transform:uppercase; white-space:nowrap; margin-bottom:2px; }
-  .group.st-warn { border-color:rgba(233,187,58,.5); } .group.st-warn .gl .jl { color:var(--warn); text-transform:none; }
+  .group.st-warn { border-color:rgba(233,187,58,.5); } .group.st-warn .gl .jl { color:var(--warn); text-transform:none; } .group.st-err .gl .jl { color:var(--err); text-transform:none; }
   .group .node { min-width:170px; }
   /* 枠の中で子がやり直されたとき: 子ごとの試行を 1行にして、2回目以降を 1回目の右に並べる。grid にするのは、やり直しの無い子のカードも 1列目の幅にそろえるため */
   .group.has-retry { display:grid; column-gap:32px; row-gap:6px; align-items:center; }
