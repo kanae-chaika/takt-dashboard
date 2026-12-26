@@ -953,15 +953,17 @@ function prLinkOf(prUrl) {
   return { url: u.origin + u.pathname, number: num ? Number(num[1]) : null, repoUrl: gh ? 'https://github.com/' + gh[1] + '/' + gh[2] : null };
 }
 // タスクの PR・Issue・リポジトリのリンク。リポジトリの URL は .git/config を読まず、takt が書いた PR の URL から取る
-// （そのタスク自身の pr_url。無ければ、同じ tasks.yaml のタスクの pr_url と、同じリポジトリのゴールの pullRequest のうち、作成が一番新しいタスク・ゴールのもの。リポジトリの改名・移管の後は新しい URL を使う）。
+// （そのタスク自身の pr_url。無ければ、そのタスクのゴールの pullRequest。それも無ければ、同じ tasks.yaml のタスクの pr_url と、同じリポジトリのゴールの pullRequest のうち、作成が一番新しいタスク・ゴールのもの。リポジトリの改名・移管の後は新しい URL を使う）。
 // ゴールも見るのは、マネージャーが作った PR はタスクの pr_url ではなく goal.json にだけ入り、ゴールだけで進めたリポジトリの tasks.yaml には pr_url が 1件も無いため。
 // どこにも PR の URL が無ければ null で、画面は番号を文字のまま出す。
 // Issue は issue: の番号を先頭に、summary の「Issue #N」の番号を重複を除いて後ろに並べる（1つのタスクで複数の Issue を実装することがあるため）
 function taskLinks(task, tasks, goals) {
   const own = task ? prLinkOf(task.pr_url) : null;
-  let repoUrl = own?.repoUrl ?? null;
-  // 自分の pr_url が github.com 以外のときは、他のタスクから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
-  if (!own) {
+  // マネージャーのタスクには pr_url が無いので、自分のゴールの PR も自分のものとして見る
+  const ownRepo = own ?? (task?.goal_id ? prLinkOf(goals.find((g) => g.goalId === task.goal_id)?.pullRequest?.url) : null);
+  let repoUrl = ownRepo?.repoUrl ?? null;
+  // 自分の PR が github.com 以外のときは、他のタスク・ゴールから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
+  if (!ownRepo) {
     let latest = 0;
     const candidates = [...tasks.map((t) => [t.pr_url, t.created_at]), ...goals.map((g) => [g.pullRequest?.url, g.createdAt])];
     for (const [prUrl, createdAt] of candidates) {

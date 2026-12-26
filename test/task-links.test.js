@@ -210,6 +210,15 @@ test('自分の pr_url が github.com 以外のタスクは、ゴールの PR �
   assert.deepEqual(links.issues, [{ number: 5, url: null }]);
 });
 
+test('pr_url の無いタスクは、自分のゴールの PR のリポジトリを、ほかのゴールより先に使う。それが github.com 以外なら、ほかのゴールの github.com のリポジトリも使わない', async (t) => {
+  const tasks = [{ name: 'a', goal_id: goalId('1'), summary: '"Issue #5 を実装"' }];
+  const other = { id: '2', createdAt: '2026-12-09T00:00:00.000Z', ...goalPr('other-repo', 3) };
+  assert.equal((await linksWithGoals(t, { tasks, goals: [{ id: '1', ...goalPr('own-repo', 2) }, other] })).repoUrl, 'https://github.com/example/own-repo');
+  const links = await linksWithGoals(t, { tasks, goals: [{ id: '1', pullRequest: { number: 2, url: 'https://gitlab.example.com/g/p/-/merge_requests/2' } }, other] });
+  assert.equal(links.repoUrl, null);
+  assert.deepEqual(links.issues, [{ number: 5, url: null }]);
+});
+
 test('ゴールの PR が github.com 以外・URL でない・ゴールが壊れているときは、リンクにせず番号を文字のまま返す', async (t) => {
   const w = createWorld(t), repo = w.repo('alpha');
   const { runDirs } = w.startedTask(repo, { name: 'a', summary: '"Issue #5 を実装"', runs: [{ slug: '20261210-000000-a' }] });
