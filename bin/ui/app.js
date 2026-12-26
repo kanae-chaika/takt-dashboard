@@ -700,7 +700,7 @@ async function tick(){
   const end = m.status==='running' ? Date.now() : new Date(m.updatedAt).getTime();
   // 「タスク」の欄は高さが決まっていて、下の行は隠れることがある（トラックパッドではスクロールバーも出ない）ので、時間は開始日時と1行にまとめて、step のバーより上（「ワークフロー」の下）に出す
   const isRunning = m.status === 'running', startedAt = startAt(m.startTime);
-  const timeRow = startedAt ? '<div class="row"><span class="k">' + (isRunning ? '経過時間' : '所要時間') + '</span><span><span id="elapsed">' + (isRunning ? fmt : fmtTotal)(end - startMs(m.startTime)) + '</span>（' + startedAt + ' 開始）</span></div>' : '';
+  const timeRow = startedAt ? '<div class="row"><span class="k">' + (isRunning ? '経過時間' : '所要時間') + '</span><span class="taskv"><span id="elapsed">' + (isRunning ? fmt : fmtTotal)(end - startMs(m.startTime)) + '</span><span class="startv">（' + startedAt + ' 開始）</span></span></div>' : '';
   const stack = (m.resume_point?.stack ?? []).map((s,i,arr) => (i===arr.length-1 ? '<b>'+esc(s.workflow)+' › '+esc(s.step)+'</b>' : esc(s.workflow)+' › '+esc(s.step))).join(' &nbsp;→&nbsp; ');
   const tl = st.timeline;
   TL = tl;

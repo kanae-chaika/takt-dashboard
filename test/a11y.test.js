@@ -748,7 +748,7 @@ test('実行中の run は「経過時間」を秒まで出し、同じ応答の
   await page.ctx.tick();
   assert.match(page.document.getElementById('elapsed').textContent, /^1時間2分\d\d秒$/);
   assert.equal(appHtml(page), html);
-  assert.match(html, /<span id="elapsed">[^<]*<\/span>（[^<]* 開始）<\/span>/, '「開始」は、書き直す要素の外にある');
+  assert.match(html, /<span id="elapsed">[^<]*<\/span><span class="startv">（[^<]* 開始）<\/span>/, '「開始」は、書き直す要素の外にある');
 });
 
 test('startTime が無い run は、開始の日時を出さずに描画できる（一覧のラベル・タスク欄とも）', async () => {
