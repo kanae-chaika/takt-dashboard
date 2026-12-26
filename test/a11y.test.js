@@ -742,8 +742,13 @@ test('実行中の run は「経過時間」を秒まで出し、同じ応答の
   const text = timeRowText(page);
   assert.match(text, /^経過時間 1時間2分\d\d秒（/);
   assert.ok(text.endsWith('（' + localStart(startTime) + ' 開始）'), text);
+  // 書き直されたことを見分けるため、時間を仮の文字にしておく。#app を作り直していなければ、行の HTML（「開始」を含む）は最初の描画のまま
+  page.document.getElementById('elapsed').textContent = '仮';
+  const html = appHtml(page);
   await page.ctx.tick();
   assert.match(page.document.getElementById('elapsed').textContent, /^1時間2分\d\d秒$/);
+  assert.equal(appHtml(page), html);
+  assert.match(html, /<span id="elapsed">[^<]*<\/span>（[^<]* 開始）<\/span>/, '「開始」は、書き直す要素の外にある');
 });
 
 test('startTime が無い run は、開始の日時を出さずに描画できる（一覧のラベル・タスク欄とも）', async () => {
