@@ -952,19 +952,23 @@ function prLinkOf(prUrl) {
   const num = u.pathname.match(/\/(\d+)\/?$/);
   return { url: u.origin + u.pathname, number: num ? Number(num[1]) : null, repoUrl: gh ? 'https://github.com/' + gh[1] + '/' + gh[2] : null };
 }
-// タスクの PR・Issue・リポジトリのリンク。リポジトリの URL は .git/config を読まず、同じ tasks.yaml のタスクの pr_url から取る
-// （そのタスク自身のもの。無ければ、作成が一番新しいタスクのもの。リポジトリの改名・移管の後は新しい URL を使う）。
-// tasks.yaml のどのタスクにも pr_url が無ければ URL は null で、画面は番号を文字のまま出す。
+// タスクの PR・Issue・リポジトリのリンク。リポジトリの URL は .git/config を読まず、takt が書いた PR の URL から取る
+// （そのタスク自身の pr_url。無ければ、そのタスクのゴールの pullRequest。それも無ければ、同じ tasks.yaml のタスクの pr_url と、同じリポジトリのゴールの pullRequest のうち、作成が一番新しいタスク・ゴールのもの。リポジトリの改名・移管の後は新しい URL を使う）。
+// ゴールも見るのは、マネージャーが作った PR はタスクの pr_url ではなく goal.json にだけ入り、ゴールだけで進めたリポジトリの tasks.yaml には pr_url が 1件も無いため。
+// どこにも PR の URL が無ければ null で、画面は番号を文字のまま出す。
 // Issue は issue: の番号を先頭に、summary の「Issue #N」の番号を重複を除いて後ろに並べる（1つのタスクで複数の Issue を実装することがあるため）
-function taskLinks(task, tasks) {
+function taskLinks(task, tasks, goals) {
   const own = task ? prLinkOf(task.pr_url) : null;
-  let repoUrl = own?.repoUrl ?? null;
-  // 自分の pr_url が github.com 以外のときは、他のタスクから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
-  if (!own) {
-    let latest = '';
-    for (const t of tasks) {
-      const url = prLinkOf(t.pr_url)?.repoUrl;
-      if (url && (!repoUrl || t.created_at >= latest)) { repoUrl = url; latest = t.created_at; }
+  // マネージャーのタスクには pr_url が無いので、自分のゴールの PR も自分のものとして見る
+  const ownRepo = own ?? (task?.goal_id ? prLinkOf(goals.find((g) => g.goalId === task.goal_id)?.pullRequest?.url) : null);
+  let repoUrl = ownRepo?.repoUrl ?? null;
+  // 自分の PR が github.com 以外のときは、他のタスク・ゴールから取らない（Issue の番号が、別のホストの無関係な Issue を指すリンクになるため）
+  if (!ownRepo) {
+    let latest = 0;
+    const candidates = [...tasks.map((t) => [t.pr_url, t.created_at]), ...goals.map((g) => [g.pullRequest?.url, g.createdAt])];
+    for (const [prUrl, createdAt] of candidates) {
+      const url = prLinkOf(prUrl)?.repoUrl;
+      if (url && (!repoUrl || timeOf(createdAt) >= latest)) { repoUrl = url; latest = timeOf(createdAt); }
     }
   }
   if (!task) return { repoUrl, pr: null, issues: [] };
@@ -1040,7 +1044,8 @@ function state(sel, showAll = false) {
   const runs = runList(active, limit, found, taskCache);
   const task = taskForRun(active.root, active.meta, taskCache);
   let currentTask = null;
-  const links = taskLinks(task, taskCache.get(active.root) ?? []);
+  const repoDir = tasks.path ? path.resolve(tasks.path, '..', '..') : active.root; // tasks.yaml の置き場（<repo>/.takt/tasks.yaml）から取る。取れなければ run のルート
+  const links = taskLinks(task, taskCache.get(active.root) ?? [], readGoals(repoDir));
   // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と order_file は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
   if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   // 「マネージャー」の行で開く一覧のタブ。一覧と同じ割り当て（assignRuns）で、この run の入るタスクから決める。別に決めると、一覧と所属が食い違う。
@@ -1054,9 +1059,8 @@ function state(sel, showAll = false) {
     timeline: tl.rows,
     lastOutput: tl.lastOutput,
     tasksPath: tasks.path ? tildify(tasks.path) : null, // 表示用（画面で HOME を決め打ちせずに済むよう、サーバーの HOME で縮める）
-    // リポジトリ名: tasks.yaml の置き場（<repo>/.takt/tasks.yaml）から取る。取れなければ run のルートのディレクトリ名
-    repo: path.basename(tasks.path ? path.resolve(tasks.path, '..', '..') : active.root),
-    repoUrl: links.repoUrl, // tasks.yaml の pr_url から分かったときだけ。無ければ null
+    repo: path.basename(repoDir),
+    repoUrl: links.repoUrl, // tasks.yaml の pr_url か goal.json の pullRequest から分かったときだけ。無ければ null
     currentTask, // worktree が一致するエントリだけ。無ければ「キューなし」
     manager, // { kind, key, name }（一覧のマネージャーと同じ形）。ゴールに含まれないタスクの run では null
   };
