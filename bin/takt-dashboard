@@ -1125,16 +1125,19 @@ function byTileOrder(a, b) {
 // 一覧の実行中の行に出す、いまの step の名前。run の詳細の「step」の行と同じ stepProgress で決める（meta.currentStep は最上位の step で、default・maintenance なら develop のままになるため）。
 // 一覧は 2秒ごとに取り直し、run のログは数十 MB になることがあるので、run ごとに読んだ所を覚え、次からは書き足された分だけを読む。
 // 一覧は読むだけ（控えを作らない）なので、区切りは stepSegmentsFor で保存せず、控えにあればそれを、無ければ yaml から作ったものをここで覚える
-const listSteps = new Map(); // runDir → { files: ログのファイル名 → { offset, last }, segs }
+const listSteps = new Map(); // runDir → { files: ログのファイル名 → { offset, last, size, ino, mtimeMs }, segs, isSaved（segs が控えのものか） }
 function lastStepStart(runDir, files) {
   const logsDir = path.join(runDir, 'logs');
   let names; try { names = readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).sort(); } catch { return null; }
   let last = null;
   for (const name of names) {
     try {
-      const file = path.join(logsDir, name), size = statSync(file).size;
+      const file = path.join(logsDir, name), { size, ino, mtimeMs } = statSync(file);
       let seen = files.get(name);
-      if (!seen || size < seen.offset) files.set(name, seen = { offset: 0, last: null }); // 短くなったファイルは書き直されたものとして、初めから読む
+      // 追記では、同じファイルのまま長くなるだけ。別のファイルに置き換わった・短くなった・同じ長さで更新されたものは、書き直されたものとして初めから読む
+      const isAppended = seen && ino === seen.ino && (size > seen.size || (size === seen.size && mtimeMs === seen.mtimeMs));
+      if (!isAppended) files.set(name, seen = { offset: 0, last: null });
+      Object.assign(seen, { size, ino, mtimeMs });
       if (size > seen.offset) {
         const buf = Buffer.alloc(size - seen.offset), fd = openSync(file, 'r');
         let n; try { n = readSync(fd, buf, 0, buf.length, seen.offset); } finally { closeSync(fd); }
@@ -1151,12 +1154,13 @@ function lastStepStart(runDir, files) {
   return last;
 }
 function listStepName(r) {
-  if (!listSteps.has(r.runDir)) listSteps.set(r.runDir, { files: new Map(), segs: null });
+  if (!listSteps.has(r.runDir)) listSteps.set(r.runDir, { files: new Map(), segs: null, isSaved: false });
   const memo = listSteps.get(r.runDir);
   const last = lastStepStart(r.runDir, memo.files);
   if (!last) return stringOrNull(r.meta.currentStep);
-  if (!memo.segs) {
-    try { const saved = JSON.parse(readFileSync(snapPath(r.runDir), 'utf8')).stepSegments; if (Array.isArray(saved)) memo.segs = saved; } catch {}
+  // 控えは run の詳細を初めて開いたときにできる。その前に yaml から作った区切りを使い続けると、yaml が変わったときに詳細と食い違うので、控えができたら置き換える
+  if (!memo.isSaved) {
+    try { const saved = JSON.parse(readFileSync(snapPath(r.runDir), 'utf8')).stepSegments; if (Array.isArray(saved)) Object.assign(memo, { segs: saved, isSaved: true }); } catch {}
     try { memo.segs ??= stepSegmentsIn(r.meta.workflow, r.root); } catch {}
   }
   return stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName) ?? stringOrNull(r.meta.currentStep);

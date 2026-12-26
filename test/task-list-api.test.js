@@ -454,14 +454,18 @@ test('実行中のタイルの step は、meta.currentStep（最上位の step �
   assert.equal(await stepOf(w), 'review', 'ログが複数あるときは、名前の順で最後のもの');
 });
 
-test('ログが短く書き直されたら、初めから読み直す', async (t) => {
+test('ログが短く・同じ長さで書き直されたら、初めから読み直す', async (t) => {
   const w = createWorld(t);
   const run = w.run(w.repo('alpha'), '20261210-000000-rewrite', { status: 'running', currentStep: 'develop' });
   logFile(run, nestedStart('develop', 'plan', 1) + nestedStart('develop', 'review', 2));
   await w.start();
   assert.equal(await stepOf(w), 'review');
-  fs.writeFileSync(path.join(run, 'logs', 'run.jsonl'), nestedStart('develop', 'plan', 1));
+  const file = path.join(run, 'logs', 'run.jsonl');
+  fs.writeFileSync(file, nestedStart('develop', 'plan', 1));
   assert.equal(await stepOf(w), 'plan');
+  fs.writeFileSync(file, nestedStart('develop', 'test', 1));
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)); // 時刻の粗いファイルシステムでも、更新の時刻が変わるように
+  assert.equal(await stepOf(w), 'test');
 });
 
 test('実行中のタイルの step は、run の詳細の stepName と同じになる（呼び出し先が引数の step は、詳細と同じく最上位の step の名前）。一覧だけでは控えを作らない', async (t) => {
@@ -479,6 +483,23 @@ test('実行中のタイルの step は、run の詳細の stepName と同じに
   assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
   const detail = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(run))).json();
   assert.equal(detail.active.stepName, 'fix');
+});
+
+test('一覧で読んだ後に workflow の yaml が変わり、run の詳細が控えを作ったら、一覧も控えの区切りに合わせる', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha'), dir = path.join(repo, '.takt', 'workflows');
+  fs.mkdirSync(dir, { recursive: true });
+  const writeWorkflow = (call) => fs.writeFileSync(path.join(dir, 'devwf.yaml'), 'name: devwf\nsteps:\n  - name: develop\n    kind: workflow_call\n    call: ' + call + '\n');
+  writeWorkflow('core');
+  fs.writeFileSync(path.join(dir, 'core.yaml'), 'name: core\nsteps:\n  - name: plan\n  - name: review\n');
+  const run = w.run(repo, '20261210-000000-late-snap', { status: 'running', workflow: 'devwf', currentStep: 'develop' });
+  logFile(run, nestedStart('develop', 'review', 1));
+  await w.start();
+  assert.equal(await stepOf(w), 'review');
+  writeWorkflow('{ $param: fixer }');
+  const detail = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(run))).json();
+  assert.equal(detail.active.stepName, 'develop');
+  assert.equal(await stepOf(w), 'develop');
 });
 
 test('worktree の無いタスクの run は、owner_pid が生きていれば実行中、終了していれば中断になる', async (t) => {
