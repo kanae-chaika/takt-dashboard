@@ -10,8 +10,10 @@ let LATEST = -1; // TL の中で一番新しい行の index
 const jst = (ts) => ts ? new Date(ts).toLocaleTimeString('ja-JP', { hour12:false }) : '';
 // 開始日時。分まで（一覧で run を見分けるのに秒は要らない）。jst と同じくブラウザのタイムゾーンで出す。meta.json に startTime が無い・日時として読めない run は空にする（文字列・数値以外は Date に渡さない。{"toString":null} のような値は new Date が例外を投げ、一覧の描画が止まるため）
 const startMs = (ts) => ts && (typeof ts === 'string' || typeof ts === 'number') ? new Date(ts).getTime() : NaN;
-const startAt = (ts, hasYear) => { const d = new Date(startMs(ts)); if (isNaN(d)) return ''; const p = (n) => String(n).padStart(2,'0'); return (hasYear ? d.getFullYear()+'/' : '') + p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()); };
-const fmt = (ms) => { const s=Math.max(0,Math.floor(ms/1000)); return Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒'; };
+const startAt = (ts) => { const d = new Date(startMs(ts)); if (isNaN(d)) return ''; const p = (n) => String(n).padStart(2,'0'); return p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()); };
+// 実行中の経過時間（秒まで。2秒ごとに進むのが見えるように）と、終わった run の所要時間（1分以上なら秒は要らない）。60分以上は「2時間9分」の形にする
+const fmt = (ms) => { const s=Math.max(0,Math.floor(ms/1000)), h=Math.floor(s/3600); return (h ? h+'時間' : '')+Math.floor(s%3600/60)+'分'+String(s%60).padStart(2,'0')+'秒'; };
+const fmtTotal = (ms) => ms < 60000 ? Math.max(0,Math.floor(ms/1000))+'秒' : fmt(ms).replace(/\d+秒$/, '');
 // ログに provider/model の記録が無い行（並列の子）は設定から引いた値。表示は同じにし、出どころは title（hover）だけで示す
 function pm(r){
   const cur = esc(r.provider ?? '?') + (r.model ? '/' + esc(r.model) : ''); // model 未指定（provider の既定）は provider 名だけ
@@ -696,6 +698,9 @@ async function tick(){
   MAX = a.maxSteps ?? null;
   showDetailUpd(notFoundMsg + esc('最終更新 ' + jst(m.updatedAt)));
   const end = m.status==='running' ? Date.now() : new Date(m.updatedAt).getTime();
+  // 「タスク」の欄は高さが決まっていて、下の行は隠れることがある（トラックパッドではスクロールバーも出ない）ので、時間は開始日時と1行にまとめて、step のバーより上（「ワークフロー」の下）に出す
+  const isRunning = m.status === 'running', startedAt = startAt(m.startTime);
+  const timeRow = startedAt ? '<div class="row"><span class="k">' + (isRunning ? '経過時間' : '所要時間') + '</span><span><span id="elapsed">' + (isRunning ? fmt : fmtTotal)(end - startMs(m.startTime)) + '</span>（' + startedAt + ' 開始）</span></div>' : '';
   const stack = (m.resume_point?.stack ?? []).map((s,i,arr) => (i===arr.length-1 ? '<b>'+esc(s.workflow)+' › '+esc(s.step)+'</b>' : esc(s.workflow)+' › '+esc(s.step))).join(' &nbsp;→&nbsp; ');
   const tl = st.timeline;
   TL = tl;
@@ -730,9 +735,9 @@ async function tick(){
       <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
       ${isTaskOfThisRun(st.currentTask, m) && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
+      ${timeRow}
       <div class="row${segs.length ? ' has-bar' : ''}"><span class="k">step</span><span>${stepVal}</span></div>
       ${stepBar}
-      ${startAt(m.startTime, true) ? '<div class="row" style="margin-top:8px"><span class="k">開始</span><span>'+startAt(m.startTime, true)+'</span></div><div class="row"><span class="k">経過時間</span><span id="elapsed">'+fmt(end - startMs(m.startTime))+'</span></div>' : ''}
       ${(m.resume_point?.stack ?? []).length > 1 ? '<div class="stack">'+stack+'</div>' : ''}
       ${a.reports.length ? '<h2 style="margin-top:14px">未分類のレポート</h2><div id="reps" class="scroll" style="overflow:auto;max-height:160px">'+a.reports.slice().reverse().map(r => '<div class="row"><button type="button" class="rep" data-rel="'+escA(r.rel)+'">'+esc(r.rel)+'</button><span class="k">'+r.size+' B</span></div>').join('')+'</div>' : ''}
     </section>

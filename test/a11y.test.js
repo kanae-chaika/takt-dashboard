@@ -701,19 +701,49 @@ test('run の一覧のラベルから slug の日時プレフィックス（YYYY
 });
 
 // 表示はブラウザのタイムゾーンなので、期待値もテストを動かす環境のタイムゾーンで作る
-const localStart = (ts, hasYear) => { const d = new Date(ts), p = (n) => String(n).padStart(2, '0'); return (hasYear ? d.getFullYear() + '/' : '') + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+const localStart = (ts) => { const d = new Date(ts), p = (n) => String(n).padStart(2, '0'); return p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
 
 test('run の一覧のラベルに、開始の日付と時刻（分まで・年なし）が出る', async () => {
   const page = await renderedPage();
   const label = page.document.getElementById('runsel').innerHTML.match(/>([^<]*)<\/option>/)[1];
-  assert.ok(label.includes('(' + localStart(META.startTime, false)), label);
+  assert.ok(label.includes('(' + localStart(META.startTime)), label);
   assert.ok(!/\d{2}:\d{2}:\d{2}/.test(label), '秒は出さない: ' + label);
 });
 
-test('タスク欄に「開始」の行があり、年付きの日付と時刻（分まで）が出る', async () => {
-  const page = await renderedPage();
+// タスク欄の時間の行（見出しと値）。「ワークフロー」の行のすぐ下にあること（欄の下のほうは隠れることがあるため）も確かめる
+function timeRowText(page) {
   const html = page.document.getElementById('app').innerHTML;
-  assert.ok(html.includes('<span class="k">開始</span><span>' + localStart(META.startTime, true) + '</span>'), html.match(/<span class="k">開始<\/span>[^/]*\/span>/)?.[0]);
+  const m = html.match(/<span class="k">ワークフロー<\/span><span>[^<]*<\/span><\/div>\s*<div class="row"><span class="k">((?:所要|経過)時間)<\/span>([\s\S]*?)<\/div>/);
+  return m && m[1] + ' ' + m[2].replace(/<[^>]*>/g, '');
+}
+for (const [seconds, status, expected] of [
+  [10, 'completed', '所要時間 10秒'],
+  [59 * 60 + 59, 'completed', '所要時間 59分'],
+  [7772, 'completed', '所要時間 2時間9分'],
+  [7772, 'failed', '所要時間 2時間9分'],
+]) {
+  test(`終わった run（${status}・${seconds}秒）は、「ワークフロー」の行の下に「${expected}」と開始日時を1行で出す`, async () => {
+    const page = await renderedPage();
+    const st = JSON.parse(await (await fetch(server.base + '/api/state')).text());
+    Object.assign(st.active.meta, { status, updatedAt: new Date(Date.parse(META.startTime) + seconds * 1000).toISOString() });
+    stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(st)) }));
+    await page.ctx.tick();
+    assert.equal(timeRowText(page), expected + '（' + localStart(META.startTime) + ' 開始）');
+  });
+}
+
+test('実行中の run は「経過時間」を秒まで出し、同じ応答の後も「開始」を残したまま時間だけを書き直す', async () => {
+  const page = await renderedPage();
+  const st = JSON.parse(await (await fetch(server.base + '/api/state')).text());
+  const startTime = new Date(Date.now() - 3725 * 1000).toISOString();
+  Object.assign(st.active.meta, { status: 'running', startTime });
+  stubState(page, () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(st)) }));
+  await page.ctx.tick();
+  const text = timeRowText(page);
+  assert.match(text, /^経過時間 1時間2分\d\d秒（/);
+  assert.ok(text.endsWith('（' + localStart(startTime) + ' 開始）'), text);
+  await page.ctx.tick();
+  assert.match(page.document.getElementById('elapsed').textContent, /^1時間2分\d\d秒$/);
 });
 
 test('startTime が無い run は、開始の日時を出さずに描画できる（一覧のラベル・タスク欄とも）', async () => {
@@ -725,12 +755,11 @@ test('startTime が無い run は、開始の日時を出さずに描画でき�
   const label = page.document.getElementById('runsel').innerHTML.match(/>([^<]*)<\/option>/)[1];
   assert.ok(label.includes('a11y') && !label.includes('Invalid') && !label.includes('NaN'), label);
   const html = page.document.getElementById('app').innerHTML;
-  assert.ok(!html.includes('<span class="k">開始</span>'));
-  // 開始が分からないと経過時間も出せないので、行ごと出さない（NaN分NaN秒 と出さない）
-  assert.ok(!html.includes('経過時間') && !html.includes('NaN'), html.match(/[^>]*NaN[^<]*/)?.[0]);
+  // 開始が分からないと時間も出せないので、行ごと出さない（NaN分 と出さない）
+  assert.ok(!html.includes('所要時間') && !html.includes('経過時間') && !html.includes('NaN'), html.match(/[^>]*NaN[^<]*/)?.[0]);
 });
 
-test('選択中の run の startTime が日時に変換できない値でも、タスク欄を描画できる（開始・経過時間の行は出さない）', async () => {
+test('選択中の run の startTime が日時に変換できない値でも、タスク欄を描画できる（時間の行は出さない）', async () => {
   // routing の控えが既にある run では、サーバーは startTime を変換せずに返すので、この値がそのまま画面に届く
   const page = await renderedPage();
   const st = JSON.parse(await (await fetch(server.base + '/api/state')).text());
@@ -740,7 +769,7 @@ test('選択中の run の startTime が日時に変換できない値でも、�
   await page.ctx.tick();
   const html = page.document.getElementById('app').innerHTML;
   assert.ok(html.includes('redrawn'), '#app が描き直されている');
-  assert.ok(!html.includes('<span class="k">開始</span>') && !html.includes('経過時間'));
+  assert.ok(!html.includes('所要時間') && !html.includes('経過時間'));
   await page.ctx.tick(); // 同じ応答の 2 回目（経過時間だけを更新する経路）でも例外にならない
 });
 
