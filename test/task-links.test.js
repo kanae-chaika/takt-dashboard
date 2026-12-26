@@ -1,7 +1,7 @@
 // 実行: node --test test/task-links.test.js
 // リポジトリ・Issue・PR のリンク（/api/state の repoUrl・currentTask.pr・currentTask.issues）。
 // Issue は tasks.yaml の issue: の番号を先頭に、summary の「Issue #N」の番号を重複を除いて後ろに並べる。
-// リポジトリの URL は .git/config を読まず、takt が tasks.yaml に書く pr_url（PR を作ったタスクにだけある）から取る。
+// リポジトリの URL は .git/config を読まず、takt が書く PR の URL（tasks.yaml の pr_url と、ゴールの goal.json の pullRequest）から取る。
 // bin/takt-dashboard を子プロセスで起動して確認する。HOME と cwd は一時ディレクトリにして、実環境の ~/.takt や ~/.config/takt-dashboard を読ませない
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startDashboard, stopDashboard } from './helpers.js';
+import { createWorld } from './task-list-world.js';
 
 // tasks.yaml の worktree_path と root を文字列で比べるので、実パスにそろえる
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'takt-dashboard-test-')));
@@ -172,4 +173,51 @@ test('summary の「Issue #N」のうち、正の安全な整数でない番号�
 test('リポジトリの URL が分からないときは、summary の「Issue #N」の番号もリンクにしない', async () => {
   assert.deepEqual(await linksOf('bareIssues'), { repoUrl: null, pr: null, issues: [{ number: 5, url: null }, { number: 6, url: null }] });
   assert.deepEqual(await linksOf('otherIssues'), { repoUrl: null, pr: null, issues: [{ number: 9, url: null }, { number: 10, url: null }] });
+});
+
+// ---------- ゴールの PR（マネージャーが作った PR は、goal.json の pullRequest にだけ入る） ----------
+
+const goalId = (c) => `${c.repeat(8)}-${c.repeat(4)}-4${c.repeat(3)}-8${c.repeat(3)}-${c.repeat(12)}`;
+const goalPr = (repoName, number) => ({ pullRequest: { number, url: 'https://github.com/example/' + repoName + '/pull/' + number } });
+// リポジトリ 1つに tasks（{ name, …startedTask の値 }）と goals（{ id の文字, …goal.json の値 }）を置いて起動し、最初のタスクの run のリンクを返す
+async function linksWithGoals(t, { tasks, goals }) {
+  const w = createWorld(t), repo = w.repo('alpha');
+  const runs = tasks.map((task) => w.startedTask(repo, { runs: [{ slug: '20261210-000000-' + task.name }], ...task }).runDirs[0]);
+  for (const { id, ...patch } of goals) w.goal(repo, goalId(id), patch);
+  await w.start();
+  const body = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(runs[0]))).json();
+  assert.equal(body.active?.runDir, runs[0]);
+  return { repo: body.repo, repoUrl: body.repoUrl, pr: body.currentTask?.pr, issues: body.currentTask?.issues };
+}
+
+test('どのタスクにも pr_url が無くても、ゴールに PR があれば、そこからリポジトリの URL を取って Issue もリンクにする', async (t) => {
+  const url = 'https://github.com/example/goal-repo';
+  assert.deepEqual(await linksWithGoals(t, { tasks: [{ name: 'a', goal_id: goalId('1'), summary: '"Issue #5 を実装"' }], goals: [{ id: '1', ...goalPr('goal-repo', 2) }, { id: '2' }] }),
+    { repo: 'alpha', repoUrl: url, pr: null, issues: [{ number: 5, url: url + '/issues/5' }] });
+});
+
+test('タスクの pr_url とゴールの PR の両方があるときは、作成が一番新しいもののリポジトリを使う', async (t) => {
+  const tasks = [{ name: 'a', summary: 'タスク', created_at: '2026-12-01T00:00:00.000Z' }, { name: 'b', summary: 'PR のあるタスク', created_at: '2026-12-05T00:00:00.000Z', pr_url: 'https://github.com/example/from-task/pull/1' }];
+  for (const [createdAt, expected] of [['2026-12-04T00:00:00.000Z', 'from-task'], ['2026-12-06T00:00:00.000Z', 'from-goal']]) {
+    const links = await linksWithGoals(t, { tasks, goals: [{ id: '1', createdAt, ...goalPr('from-goal', 2) }] });
+    assert.equal(links.repoUrl, 'https://github.com/example/' + expected);
+  }
+});
+
+test('自分の pr_url が github.com 以外のタスクは、ゴールの PR のリポジトリも使わない', async (t) => {
+  const links = await linksWithGoals(t, { tasks: [{ name: 'a', summary: '"Issue #5 を実装"', pr_url: 'https://gitlab.example.com/group/proj/-/merge_requests/12' }], goals: [{ id: '1', ...goalPr('goal-repo', 2) }] });
+  assert.equal(links.repoUrl, null);
+  assert.deepEqual(links.issues, [{ number: 5, url: null }]);
+});
+
+test('ゴールの PR が github.com 以外・URL でない・ゴールが壊れているときは、リンクにせず番号を文字のまま返す', async (t) => {
+  const w = createWorld(t), repo = w.repo('alpha');
+  const { runDirs } = w.startedTask(repo, { name: 'a', summary: '"Issue #5 を実装"', runs: [{ slug: '20261210-000000-a' }] });
+  w.goal(repo, goalId('1'), { pullRequest: { number: 1, url: 'https://gitlab.example.com/g/p/-/merge_requests/1' } });
+  w.goal(repo, goalId('2'), { pullRequest: { number: 2, url: 'javascript:alert(1)//github.com/a/b/pull/2' } });
+  w.goalFile(repo, goalId('3'), '{ broken');
+  await w.start();
+  const body = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(runDirs[0]))).json();
+  assert.equal(body.repoUrl, null);
+  assert.deepEqual(body.currentTask.issues, [{ number: 5, url: null }]);
 });

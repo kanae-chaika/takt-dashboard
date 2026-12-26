@@ -86,8 +86,8 @@ The UI text is Japanese only for now. This README quotes on-screen text as it ap
   - It is not shown for a run of a task that does not belong to a goal ("バラ"), for a run with no task in `tasks.yaml`, for a run that is not in the list (one kept where the dashboard does not look and opened with `?run=`), or when started with `<run_dir>`.
 - **Links to the repository, Issue and PR**: "リポジトリ" (repository), "Issue" and "PR" in the "タスク" (task) panel are links. The "PR" row appears for a run where takt created a PR, and for a run that reviewed a PR (the task has `pr_number`, or the task text contains a number such as `PR #19`).
   - The "Issue" row shows the task's `issue:` number first, followed by numbers written as `Issue #50` in the task text (duplicates are removed). A bare number such as `#50` is not treated as an Issue.
-  - The link targets come from the `pr_url` that takt writes to `tasks.yaml` (only on tasks where it created a PR). `.git/config` is not read.
-  - Until the repository's `tasks.yaml` has at least one `pr_url`, numbers are shown as plain text. Links to Issues, reviewed PRs and the repository are built only when the PR is on `github.com`.
+  - The link targets come from the PR URLs that takt writes: `pr_url` in `tasks.yaml` (only on tasks where it created a PR) and `pullRequest` in a goal's `goal.json` (PRs created by the manager). `.git/config` is not read.
+  - Until the repository has at least one such PR URL, numbers are shown as plain text. Links to Issues, reviewed PRs and the repository are built only when the PR is on `github.com`.
 - **Run details on a narrow window**: when the window is 720px wide or narrower, the panels ("タスク" (task), "タイムライン" (timeline), "実行経路" (execution path) and the rest) are stacked in one column.
 - Runs from several repositories and worktrees are listed together. The page refreshes every 2 seconds.
 
