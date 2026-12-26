@@ -1163,7 +1163,9 @@ function listStepName(r) {
     try { const saved = JSON.parse(readFileSync(snapPath(r.runDir), 'utf8')).stepSegments; if (Array.isArray(saved)) Object.assign(memo, { segs: saved, isSaved: true }); } catch {}
     try { memo.segs ??= stepSegmentsIn(r.meta.workflow, r.root); } catch {}
   }
-  return stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName) ?? stringOrNull(r.meta.currentStep);
+  // 控えの中身が壊れていても、一覧全体を 500 にせず、その run だけ currentStep に戻す
+  let name = null; try { name = stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName); } catch {}
+  return name ?? stringOrNull(r.meta.currentStep);
 }
 function runTile(r, { status, label, repo, isOldRun }) {
   const isRunning = tileGroup(status) === 'running';

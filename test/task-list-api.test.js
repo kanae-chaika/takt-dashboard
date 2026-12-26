@@ -502,6 +502,17 @@ test('一覧で読んだ後に workflow の yaml が変わり、run の詳細が
   assert.equal(await stepOf(w), 'develop');
 });
 
+test('控えの stepSegments が壊れていても一覧は出て、その run の step は meta.currentStep になる', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261210-000000-broken-snap', { status: 'running', currentStep: 'develop' });
+  logFile(run, nestedStart('develop', 'review', 1));
+  const dir = path.join(w.home, '.config', 'takt-dashboard', 'routing');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, path.basename(run) + '.json'), JSON.stringify({ stepSegments: [null] }));
+  await w.start();
+  assert.equal(await stepOf(w), 'develop');
+});
+
 test('worktree の無いタスクの run は、owner_pid が生きていれば実行中、終了していれば中断になる', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
