@@ -7,7 +7,7 @@
 // データ元は run ディレクトリの logs/*.jsonl・meta.json・reports/。provider/model が無い並列サブステップは
 // takt の設定ディレクトリ（~/.takt。環境変数 TAKT_CONFIG_DIR があればそこ）の runtime.yaml（無ければ config.yaml）から引く。
 import { createServer } from 'node:http';
-import { readFileSync, readdirSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, writeSync, renameSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, writeSync, renameSync, openSync, readSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -1121,9 +1121,50 @@ function byTileOrder(a, b) {
   if (a.group === 'pending') return timeOf(b.createdAt) - timeOf(a.createdAt);
   return (tileRank(a) === 2 ? timeOf(b.endTime) - timeOf(a.endTime) : 0) || timeOf(b.startTime) - timeOf(a.startTime);
 }
+// 一覧の実行中の行に出す、いまの step の名前。run の詳細の「step」の行と同じ stepProgress で決める（meta.currentStep は最上位の step で、default・maintenance なら develop のままになるため）。
+// 一覧は 2秒ごとに取り直し、run のログは数十 MB になることがあるので、run ごとに読んだ所を覚え、次からは書き足された分だけを読む。
+// 一覧は読むだけ（控えを作らない）なので、区切りは stepSegmentsFor で保存せず、控えにあればそれを、無ければ yaml から作ったものをここで覚える
+const listSteps = new Map(); // runDir → { files: ログのファイル名 → { offset, last }, segs }
+function lastStepStart(runDir, files) {
+  const logsDir = path.join(runDir, 'logs');
+  let names; try { names = readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).sort(); } catch { return null; }
+  let last = null;
+  for (const name of names) {
+    try {
+      const file = path.join(logsDir, name), size = statSync(file).size;
+      let seen = files.get(name);
+      if (!seen || size < seen.offset) files.set(name, seen = { offset: 0, last: null }); // 短くなったファイルは書き直されたものとして、初めから読む
+      if (size > seen.offset) {
+        const buf = Buffer.alloc(size - seen.offset), fd = openSync(file, 'r');
+        let n; try { n = readSync(fd, buf, 0, buf.length, seen.offset); } finally { closeSync(fd); }
+        const text = buf.subarray(0, n);
+        for (const line of text.toString('utf8').split('\n')) {
+          if (!line.includes('step_start')) continue;
+          try { const e = JSON.parse(line); if (e?.type === 'step_start') seen.last = e; } catch {}
+        }
+        seen.offset += text.lastIndexOf(10) + 1; // 書きかけの最後の行は、次にもう一度読む
+      }
+      last = seen.last ?? last;
+    } catch {}
+  }
+  return last;
+}
+function listStepName(r) {
+  if (!listSteps.has(r.runDir)) listSteps.set(r.runDir, { files: new Map(), segs: null });
+  const memo = listSteps.get(r.runDir);
+  const last = lastStepStart(r.runDir, memo.files);
+  if (!last) return stringOrNull(r.meta.currentStep);
+  if (!memo.segs) {
+    try { const saved = JSON.parse(readFileSync(snapPath(r.runDir), 'utf8')).stepSegments; if (Array.isArray(saved)) memo.segs = saved; } catch {}
+    try { memo.segs ??= stepSegmentsIn(r.meta.workflow, r.root); } catch {}
+  }
+  return stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName) ?? stringOrNull(r.meta.currentStep);
+}
 function runTile(r, { status, label, repo, isOldRun }) {
+  const isRunning = tileGroup(status) === 'running';
+  if (!isRunning) listSteps.delete(r.runDir); // 画面が step を出すのは実行中の行だけ
   return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, createdAt: null,
-    startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: stringOrNull(r.meta.currentStep),
+    startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: isRunning ? listStepName(r) : stringOrNull(r.meta.currentStep),
     // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
     endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt) };
 }

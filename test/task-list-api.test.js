@@ -427,6 +427,60 @@ test('/api/tasks は読むだけ: takt の設定ディレクトリ・リポジ�
   assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
 });
 
+// ---------- 実行中の行のいまの step ----------
+
+// takt 0.79.0 の step_start。入れ子のワークフローでは、stack の 1つ目が最上位の step、2つ目が呼ばれた側の step になる
+const nestedStart = (top, sub, iteration) => JSON.stringify({ type: 'step_start', step: sub, workflow: 'core', iteration, timestamp: day(10),
+  stack: [{ workflow: 'devwf', step: top, kind: 'workflow_call' }, { workflow: 'core', step: sub, kind: 'agent' }] }) + '\n';
+const logFile = (runDir, text, name = 'run.jsonl') => { fs.mkdirSync(path.join(runDir, 'logs'), { recursive: true }); fs.appendFileSync(path.join(runDir, 'logs', name), text); };
+const stepOf = async (w) => (await getTasks(w)).loose[0].step;
+
+test('実行中のタイルの step は、meta.currentStep（最上位の step の develop）ではなく、ログの最後の step_start の呼ばれた側の step になり、ログが書き足されると進む', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261210-000000-nested', { status: 'running', currentStep: 'develop' });
+  await w.start();
+  assert.equal(await stepOf(w), 'develop', 'ログがまだ無い run は meta.currentStep');
+  logFile(run, nestedStart('develop', 'plan', 1));
+  assert.equal(await stepOf(w), 'plan');
+  // 書きかけの行（日本語の途中のバイトで切れることもある）は読まず、書き終わったら読む
+  const line = Buffer.from(nestedStart('develop', '実装', 2)), cut = line.indexOf(Buffer.from('実')) + 1;
+  logFile(run, line.subarray(0, cut));
+  assert.equal(await stepOf(w), 'plan');
+  logFile(run, line.subarray(cut));
+  assert.equal(await stepOf(w), '実装');
+  logFile(run, JSON.stringify({ type: 'phase_start', step: '実装', iteration: 2 }) + '\n壊れた step_start の行\n');
+  assert.equal(await stepOf(w), '実装', 'step_start の無い書き足しでは変わらない');
+  logFile(run, nestedStart('develop', 'review', 3), 'z-next.jsonl');
+  assert.equal(await stepOf(w), 'review', 'ログが複数あるときは、名前の順で最後のもの');
+});
+
+test('ログが短く書き直されたら、初めから読み直す', async (t) => {
+  const w = createWorld(t);
+  const run = w.run(w.repo('alpha'), '20261210-000000-rewrite', { status: 'running', currentStep: 'develop' });
+  logFile(run, nestedStart('develop', 'plan', 1) + nestedStart('develop', 'review', 2));
+  await w.start();
+  assert.equal(await stepOf(w), 'review');
+  fs.writeFileSync(path.join(run, 'logs', 'run.jsonl'), nestedStart('develop', 'plan', 1));
+  assert.equal(await stepOf(w), 'plan');
+});
+
+test('実行中のタイルの step は、run の詳細の stepName と同じになる（呼び出し先が引数の step は、詳細と同じく最上位の step の名前）。一覧だけでは控えを作らない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  fs.mkdirSync(path.join(repo, '.takt', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.takt', 'workflows', 'devwf.yaml'), 'name: devwf\nsteps:\n  - name: develop\n    kind: workflow_call\n    call: core\n  - name: fix\n    kind: workflow_call\n    call: { $param: fixer }\n');
+  fs.writeFileSync(path.join(repo, '.takt', 'workflows', 'core.yaml'), 'name: core\nsteps:\n  - name: plan\n  - name: review\n');
+  const run = w.run(repo, '20261210-000000-param', { status: 'running', workflow: 'devwf', currentStep: 'develop' });
+  await w.start();
+  for (const [top, sub, expected] of [['develop', 'review', 'review'], ['fix', 'x', 'fix']]) {
+    logFile(run, nestedStart(top, sub, 1));
+    assert.equal(await stepOf(w), expected);
+  }
+  assert.equal(fs.existsSync(path.join(w.home, '.config', 'takt-dashboard')), false);
+  const detail = await (await fetch(w.server.base + '/api/state?run=' + encodeURIComponent(run))).json();
+  assert.equal(detail.active.stepName, 'fix');
+});
+
 test('worktree の無いタスクの run は、owner_pid が生きていれば実行中、終了していれば中断になる', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
