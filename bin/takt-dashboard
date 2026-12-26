@@ -1072,7 +1072,8 @@ function reportText(rel, sel) {
 }
 
 // ---------- タスクの一覧 ----------
-// ログ（timeline）と routing は読まない。2秒ごとに全 run を対象にするので、meta.json・tasks.yaml・goal.json と、タイトルに要るタスクの指示書（orderTitle）だけで組み立てる
+// ログ（timeline）と routing は読まない。2秒ごとに全 run を対象にするので、meta.json・tasks.yaml・goal.json と、タイトルに要るタスクの指示書（orderTitle）だけで組み立てる。
+// 例外は実行中の run の step の名前（listStepName）で、ログの書き足された分と、バーの区切り（控えか workflow yaml）を読む
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const stringOrNull = (v) => typeof v === 'string' && v.trim() ? v : null;
 const timeOf = (v) => { const ms = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isNaN(ms) ? 0 : ms; };
