@@ -174,10 +174,11 @@ function isPidAlive(pid) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
+const isRemoteRun = (slug) => typeof slug === 'string' && slug.startsWith('remote-');
 // parseTasks が返したタスク（tasks.yaml の生の値）の status。running で owner_pid が死んでいれば 'interrupted'
 // リモートワーカーで実行中のタスクは、手元にプロセスが無いので owner_pid が null で書かれる（takt 0.79.0 の dist/infra/task/remoteTaskLifecycle.js。run_slug が remote-…）。死んだとは判定できないので running のままにする
 function taskStatus(t) {
-  if (t.run_slug.startsWith('remote-')) return t.status;
+  if (isRemoteRun(t.run_slug)) return t.status;
   return t.status === 'running' && !isPidAlive(Number(t.owner_pid)) ? 'interrupted' : t.status;
 }
 // run の meta.json が running のとき、対応するタスク（taskForRun）が実行中でなければ中断扱い。
@@ -1009,13 +1010,18 @@ function currentRun(sel, runs, taskCache) {
   if (FIXED_RUN) return runRecord(FIXED_RUN, taskCache);
   return runs[0] ?? null;
 }
-// run のタスク（worktree_path が run の root と一致するもの）。複数のタスクが同じ worktree を使うことがあるので、run_slug が run と一致するものを優先する。
-// 実行を始めた直後のタスクは run_slug がまだ無いので、一致が無く run が実行中なら、run_slug の無い実行中のタスクを選ぶ（先頭を選ぶと、終わったタスクの状態で中断と読んでしまう）
+// 同じ worktree を複数のタスクが使うことがあるので、run_slug の一致を優先する。
+// リモートのタスクには worktree_path が無い。別の run のキューを出さないよう、パスが無い場合は run_slug が一致するものだけを候補にする。
 function taskForRun(root, meta, cache) {
   if (!cache.has(root)) { const { path: p, text } = tasksYamlFor(root); cache.set(root, parseTasks(text, p && path.dirname(path.dirname(p)))); }
-  const tasks = cache.get(root).filter((t) => t.worktree_path && t.worktree_path === root);
-  return tasks.find((t) => t.run_slug && t.run_slug === meta.runSlug)
-    ?? (meta.status === 'running' ? tasks.find((t) => !t.run_slug && taskStatus(t) === 'running') : undefined)
+  const matchesSlug = (t) => t.run_slug && t.run_slug === meta.runSlug;
+  const tasks = cache.get(root).filter((t) => t.worktree_path ? t.worktree_path === root : matchesSlug(t));
+  const match = tasks.find(matchesSlug);
+  if (match) return match;
+  // リポジトリ本体は別のローカルタスクも使うため、リモート run はパスだけでは特定できない。
+  if (isRemoteRun(meta.runSlug)) return null;
+  // ローカルの実行開始直後は run_slug がまだ無い。先頭の完了済みタスクを選ぶと中断と誤判定してしまう。
+  return (meta.status === 'running' ? tasks.find((t) => !t.run_slug && taskStatus(t) === 'running') : undefined)
     ?? tasks[0] ?? null;
 }
 // 一覧は新しい 20 件。表示中の run がそれより古いときは末尾に足す（ドロップダウンに無いと別の run が選ばれて見える。
@@ -1061,7 +1067,7 @@ function state(sel, showAll = false) {
     tasksPath: tasks.path ? tildify(tasks.path) : null, // 表示用（画面で HOME を決め打ちせずに済むよう、サーバーの HOME で縮める）
     repo: path.basename(repoDir),
     repoUrl: links.repoUrl, // tasks.yaml の pr_url か goal.json の pullRequest から分かったときだけ。無ければ null
-    currentTask, // worktree が一致するエントリだけ。無ければ「キューなし」
+    currentTask,
     manager, // { kind, key, name }（一覧のマネージャーと同じ形）。ゴールに含まれないタスクの run では null
   };
 }
@@ -1236,7 +1242,7 @@ function taskList() {
     // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
     // run が完了していてもタスクは failed のことがあり、完了と見せると失敗を見落とす。完了していない run は、run の状態のほうが詳しい（中断・aborted など）のでそのまま出す
     const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
-    // worktree の無いタスクの run は runRecord では中断と判定できない（run からタスクを引けない）が、ここではタスクが分かっているので、タスクが実行中でなければ中断と読む
+    // runRecord で対応するタスクが見つからなかった場合も、一覧では割り当てたタスクから中断を判定できる
     const isDead = run?.meta.status === 'running' && taskStatus(t) !== 'running';
     const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
     const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true }))];
