@@ -105,6 +105,21 @@ for (const [status, long, short] of [['failed', '失敗した run', '失敗か�
   });
 }
 
+test('描き直しても、フォーカスは前の run の行と、前の run へのリンクのどちらにあったかを保つ（リンク先が同じなので）', async (t) => {
+  const w = createWorld(t), repo = w.repo('project');
+  const [oldRun] = [1, 2].map((hour, i) => w.run(repo, REMOTE[i], { status: 'failed', ...at(hour), task: taskText('a') }));
+  await w.start();
+  const page = await openList(w, '?tab=loose&filter=failed');
+  for (const sel of ['a.trow', 'a.from']) {
+    const el = page.app.querySelector(sel);
+    assert.equal(runOfHref(el.getAttribute('href')), oldRun);
+    el.focus();
+    page.document.ctx.renderList();
+    assert.notEqual(page.document.activeElement, el, '描き直されていない');
+    assert.ok(page.document.activeElement.matches(sel), sel + ' からフォーカスが移った');
+  }
+});
+
 test('前の run の記録が無いときは、リンクにせず文字で出す。一覧の行は、行全体のリンクのままにする', async (t) => {
   const w = createWorld(t), [oldRun, newRun] = resumedTask(w, w.repo('project'));
   fs.rmSync(oldRun, { recursive: true });

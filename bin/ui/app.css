@@ -67,6 +67,7 @@
   .chip > span { min-width:0; }
   /* 再開した run の、前の run へのリンク。下の丸い枠と 1つのまとまりに見せるため、線を引かない */
   .row.from { border-bottom:none; padding-bottom:0; }
+  .row.from .k { white-space:normal; } /* 前の run の記録が無いときの文。長いので、狭い画面では折り返す */
   /* 薄い縦線で区切って並べる項目。線は各項目の左に引き、行の先頭（折り返した先頭も）の線は、左にはみ出させて切り取る。切り取る範囲は、中のリンクのフォーカスの枠が欠けないよう、左以外を広げる */
   .seps { display:inline-flex; flex-wrap:wrap; margin-left:-10px; clip-path:inset(-4px -4px -4px 2px); }
   .seps > .sp { min-width:0; margin:1px 0; padding:0 9px; border-left:1px solid rgba(233,245,238,.25); line-height:1.35; overflow-wrap:anywhere; }
@@ -268,6 +269,9 @@
   .trow a.tt::after { content:''; position:absolute; inset:0; border-radius:8px; }
   .trow a.from { position:relative; z-index:1; color:var(--acc); text-decoration:none; }
   .trow a.from:hover { text-decoration:underline; }
+  /* 補足（.seps）は clip-path があるので、広げた範囲より手前に重なる。補足の文字の上でもタイトルのリンクが開くよう、前の run へのリンクのほかは押す操作を下に通す */
+  .trow.open .ts { pointer-events:none; }
+  .trow.open .ts a.from { pointer-events:auto; }
   .filters { display:flex; flex-wrap:wrap; gap:6px; }
   .filters button { border-radius:999px; font-size:12px; color:var(--dim); white-space:nowrap; }
   .filters button[aria-pressed="true"] { color:var(--fg); background:rgba(115,205,162,.12); border-color:var(--ok); }

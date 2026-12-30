@@ -54,7 +54,7 @@ function subOf(page, title) {
   return subParts(hits[0]);
 }
 // 実行した場所を表す項目
-const placeParts = (sub) => sub.filter((x) => /ワーカー|手元|builtin|cloud|null/i.test(x));
+const placeParts = (sub) => sub.filter((x) => /ワーカー|ローカル|手元|builtin|cloud|null/i.test(x));
 
 // 「バラ」のタブは完了したタスクをたたむので、完了したタスクの行は、絞り込みを付けて開く
 const LOOSE_DONE = '?tab=loose&filter=completed';

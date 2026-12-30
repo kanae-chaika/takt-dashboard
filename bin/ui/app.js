@@ -1091,6 +1091,8 @@ function listFocusKey(el){
   if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (el.dataset.open === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
+  // 前の run へのリンクは、前の run の行と href が同じなので、リンクのある行の run で見分ける
+  if (el.matches('.from')) return 'from ' + el.closest('.trow').querySelector('.tt').getAttribute('href');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）。押せないボタン（2行に収まった目的）はフォーカスを受け取れないので除く

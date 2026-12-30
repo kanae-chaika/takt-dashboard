@@ -1051,20 +1051,36 @@ const taskDirOf = (meta) => typeof meta.task === 'string' ? meta.task.match(/^Ta
 //   - meta.json の source_run_slug があれば、同じ runs/ の中のその run だけを見る。無いときに別の run で代えると、違う run を「前の run」に見せてしまう
 //   - リモートの run には、やり直しでも source_run_slug の無いものがある（retriedTaskOf のコメントの restartReason）。指示書のディレクトリが同じ run のうち、直前に始まったものにする
 function resumedFromOf(run, runs, taskCache) {
-  const runsDir = path.dirname(run.runDir), isSibling = (r) => r.runDir !== run.runDir && path.dirname(r.runDir) === runsDir;
+  if (!runIndexes.has(runs)) runIndexes.set(runs, runIndexOf(runs));
+  const runsDir = path.dirname(run.runDir), { byRunDir, byTaskDir } = runIndexes.get(runs);
   const item = (r) => ({ runDir: r?.runDir ?? null, status: stringOrNull(r?.meta.status), startTime: dateOrNull(r?.meta.startTime) });
   const slug = stringOrNull(run.meta.source_run_slug);
   if (slug) {
     // パスに使うので、runs の直下の名前だけを見る（書き換えられた値で、別の場所を読まない）
     if (/[\\/:]/.test(slug) || /^\.+$/.test(slug)) return item(null);
-    const dir = path.join(runsDir, slug), listed = runs.find((r) => isSibling(r) && r.runDir === dir);
-    if (listed || dir === run.runDir) return item(listed);
+    const dir = path.join(runsDir, slug), listed = byRunDir.get(dir);
+    if (dir === run.runDir) return item(null);
+    if (listed) return item(listed);
     try { return item(runRecord(dir, taskCache)); } catch { return item(null); } // 一覧で探さない場所に置いて ?run= で開いた run では、前の run も一覧に無い
   }
   const taskDir = isRemoteRun(run.meta.runSlug) && taskDirOf(run.meta), startMs = timeOf(run.meta.startTime);
   if (!taskDir || !startMs) return null;
-  const prevs = runs.filter((r) => isSibling(r) && isRemoteRun(r.meta.runSlug) && taskDirOf(r.meta) === taskDir && timeOf(r.meta.startTime) && timeOf(r.meta.startTime) < startMs);
-  return prevs.length ? item(prevs.reduce((a, b) => timeOf(b.meta.startTime) > timeOf(a.meta.startTime) ? b : a)) : null;
+  const prev = byTaskDir.get(runsDir + '\n' + taskDir)?.find((r) => timeOf(r.meta.startTime) < startMs);
+  return prev ? item(prev) : null;
+}
+const runIndexes = new WeakMap(); // findRuns() の結果 → runIndexOf の結果。一覧は全部の run の前の run を探すので、run ごとに全部の run を見ない（run が数千件あると、一覧の応答が数秒になる）
+// byTaskDir は、リモートの run を、runs/ と指示書のディレクトリの組ごとに、始まった時刻の新しい順に並べたもの
+function runIndexOf(runs) {
+  const byTaskDir = new Map();
+  for (const r of runs) {
+    const taskDir = isRemoteRun(r.meta.runSlug) && timeOf(r.meta.startTime) && taskDirOf(r.meta);
+    if (!taskDir) continue;
+    const key = path.dirname(r.runDir) + '\n' + taskDir;
+    if (!byTaskDir.has(key)) byTaskDir.set(key, []);
+    byTaskDir.get(key).push(r);
+  }
+  for (const list of byTaskDir.values()) list.sort((a, b) => timeOf(b.meta.startTime) - timeOf(a.meta.startTime));
+  return { byRunDir: new Map(runs.map((r) => [r.runDir, r])), byTaskDir };
 }
 const retriedTasks = new WeakMap(); // タスクの配列（1回の要求で読んだ tasks.yaml）→ retriedTasksIn の結果。run ごとに鎖の meta.json を読み直さない
 function retriedTasksIn(root, tasks) {
