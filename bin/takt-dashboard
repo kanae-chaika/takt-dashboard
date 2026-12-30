@@ -187,7 +187,8 @@ function isRunInterrupted(root, meta, cache) {
   const t = taskForRun(root, meta, cache);
   if (!t) return false;
   if (taskStatus(t) !== 'running') return true;
-  return Boolean(t.run_slug) && t.run_slug !== meta.runSlug; // 同じ worktree で再実行中の場合、古い run は中断
+  // 同じ worktree で再実行中の場合、古い run は中断。リモートの run の slug は、割り当てと同時にタスクに書かれる（takt 0.83.0 の dist/infra/task/remoteTaskLifecycle.js）ので、run_slug が無いタスクの run も前の run と分かる
+  return (Boolean(t.run_slug) || isRemoteRun(meta.runSlug)) && t.run_slug !== meta.runSlug;
 }
 
 // ---------- routing ----------
@@ -882,6 +883,7 @@ function parseTasks(text, repo) {
     created_at: field(b, 'created_at'), completed_at: field(b, 'completed_at'), owner_pid: field(b, 'owner_pid'),
     pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'), failure_error: failureErrorOf(b),
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
+    source_run_slug: field(b, 'source_run_slug'), task_dir: field(b, 'task_dir'),
   }));
 }
 // タスクの指示書の場所。takt が task_dir を作るのは <repo>/.takt/tasks/ の下だけなので、それ以外を指す値は使わない
@@ -1011,7 +1013,7 @@ function currentRun(sel, runs, taskCache) {
   return runs[0] ?? null;
 }
 // 同じ worktree を複数のタスクが使うことがあるので、run_slug の一致を優先する。
-// リモートのタスクには worktree_path が無い。別の run のキューを出さないよう、パスが無い場合は run_slug が一致するものだけを候補にする。
+// リモートのタスクには worktree_path が無い。別の run のキューを出さないよう、パスが無い場合は run_slug が一致するもの（リモートの run では、やり直す前の run のタスクも）だけを候補にする。
 function taskForRun(root, meta, cache) {
   if (!cache.has(root)) { const { path: p, text } = tasksYamlFor(root); cache.set(root, parseTasks(text, p && path.dirname(path.dirname(p)))); }
   const matchesSlug = (t) => t.run_slug && t.run_slug === meta.runSlug;
@@ -1019,10 +1021,37 @@ function taskForRun(root, meta, cache) {
   const match = tasks.find(matchesSlug);
   if (match) return match;
   // リポジトリ本体は別のローカルタスクも使うため、リモート run はパスだけでは特定できない。
-  if (isRemoteRun(meta.runSlug)) return null;
+  if (isRemoteRun(meta.runSlug)) return retriedTaskOf(root, meta, cache.get(root));
   // ローカルの実行開始直後は run_slug がまだ無い。先頭の完了済みタスクを選ぶと中断と誤判定してしまう。
   return (meta.status === 'running' ? tasks.find((t) => !t.run_slug && taskStatus(t) === 'running') : undefined)
     ?? tasks[0] ?? null;
+}
+// やり直す前のリモートの run（meta）のタスク。無ければ null。takt はやり直すとタスクの run_slug を新しい run に書き換えるので、takt がやり直しの元を探すとき（takt 0.83.0 の
+// dist/features/tasks/taskRetryRunSelection.js）と同じく、source_run_slug（やり直しの元の run）の鎖と、run の指示書のディレクトリで探す。
+// 鎖だけでは足りないのは、ワーカーの作業場所が失われたときなどに、takt が source_run_slug を消して最初からやり直すため（dist/infra/task/remoteTaskLifecycle.js の restartReason）。
+// tasks は root の tasks.yaml の全タスク
+function retriedTaskOf(root, meta, tasks) {
+  if (!retriedTasks.has(tasks)) retriedTasks.set(tasks, retriedTasksIn(root, tasks));
+  const { bySlug, byDir } = retriedTasks.get(tasks);
+  const dir = typeof meta.task === 'string' ? meta.task.match(/^Task: [^\r\n]*\r?\nTask directory: ([^\r\n]+)\r?\n\r?\n/)?.[1] : undefined;
+  return bySlug.get(meta.runSlug) ?? byDir.get(dir) ?? null;
+}
+const retriedTasks = new WeakMap(); // タスクの配列（1回の要求で読んだ tasks.yaml）→ retriedTasksIn の結果。run ごとに鎖の meta.json を読み直さない
+function retriedTasksIn(root, tasks) {
+  const bySlug = new Map(), byDir = new Map();
+  for (const t of tasks) {
+    // やり直しを待っているタスクには run_slug が無いので、タスクの source_run_slug からもたどる。1度見た run は進まない（鎖が循環していても終わるように）
+    const slugs = [t.run_slug, t.source_run_slug];
+    for (const slug of slugs) {
+      // パスに使うので、runs の直下の名前だけを見る（書き換えられた値で、別の場所を読まない）
+      if (!isRemoteRun(slug) || !/^[\w.-]+$/.test(slug) || bySlug.has(slug)) continue;
+      bySlug.set(slug, t);
+      try { slugs.push(JSON.parse(readFileSync(path.join(root, '.takt', 'runs', slug, 'meta.json'), 'utf8')).source_run_slug); } catch {}
+    }
+    const dir = t.task_dir.split(/[\\/]/).pop();
+    if (dir && !byDir.has(dir)) byDir.set(dir, t);
+  }
+  return { bySlug, byDir };
 }
 // 一覧は新しい 20 件。表示中の run がそれより古いときは末尾に足す（ドロップダウンに無いと別の run が選ばれて見える。
 // 先頭に足すと、最新の run が 2 番目になり、一覧が新しい順に見えなくなる）
@@ -1052,8 +1081,8 @@ function state(sel, showAll = false) {
   let currentTask = null;
   const repoDir = tasks.path ? path.resolve(tasks.path, '..', '..') : active.root; // tasks.yaml の置き場（<repo>/.takt/tasks.yaml）から取る。取れなければ run のルート
   const links = taskLinks(task, taskCache.get(active.root) ?? [], readGoals(repoDir));
-  // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と order_file は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
-  if (task) { const { owner_pid, goal_id, started_at, order_file, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
+  // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と、order_file・source_run_slug・task_dir は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
+  if (task) { const { owner_pid, goal_id, started_at, order_file, source_run_slug, task_dir, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
   // 「マネージャー」の行で開く一覧のタブ。一覧と同じ割り当て（assignRuns）で、この run の入るタスクから決める。別に決めると、一覧と所属が食い違う。
   // 一覧に出ない run（一覧で探さない場所に置いた run・候補に無いリポジトリの run）は割り当てに出てこないので、出さない（タブを開いても、この run が無いため）
   const realRunDir = realDir(active.runDir);
@@ -1216,7 +1245,7 @@ function assignRuns(runs) {
   const runsIn = (dir) => runsByRoot.get(dir) ?? [];
   const repos = [...new Set(repoCandidates().map(realDir))].map((dir) => {
     let tasks = []; try { tasks = parseTasks(readFileSync(path.join(dir, '.takt', 'tasks.yaml'), 'utf8'), dir); } catch {}
-    return { dir, name: path.basename(dir),
+    return { dir, name: path.basename(dir), tasks,
       entries: tasks.map((t) => ({ t, worktree: t.worktree_path ? realDir(t.worktree_path) : null, run: null, oldRuns: [] })) };
   });
   // 1つの run を 2枚のタイルにしない。複数のタスクが同じ worktree を使うことがあるので、全タスクの新しい run を決めてから、残りを古い run にする
@@ -1230,6 +1259,16 @@ function assignRuns(runs) {
     if (!e.worktree || e.worktree === repo.dir) continue;
     e.oldRuns = runsIn(e.worktree).filter((r) => !usedRuns.has(r));
     for (const r of e.oldRuns) usedRuns.add(r);
+  }
+  // リモートの run はリポジトリの直下に入り、worktree では探せない。run の詳細（taskForRun）と同じ決め方で、やり直す前の run をタスクに入れる
+  for (const repo of repos) {
+    for (const r of runsIn(repo.dir)) {
+      if (usedRuns.has(r) || !isRemoteRun(r.meta.runSlug)) continue;
+      const t = retriedTaskOf(repo.dir, r.meta, repo.tasks);
+      if (!t) continue;
+      repo.entries.find((e) => e.t === t).oldRuns.push(r);
+      usedRuns.add(r);
+    }
   }
   return { repos, entries, runsByRoot, usedRuns };
 }

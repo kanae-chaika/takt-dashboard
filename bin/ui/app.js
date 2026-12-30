@@ -575,7 +575,7 @@ let isRunMissing = false;
 // ?demo=1: スクリーンショット用。タスク名・リポジトリ名・ブランチ・Issue と PR の番号・リンク先を仮の値にし、エージェント出力とキューは出さない
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 const DEMO_REPO_URL = 'https://github.com/example/my-repo';
-// tasks.yaml のタスクが、表示中の run のものか。タスクは worktree（worktree の無いリモートのタスクは run_slug）で引くので、同じ worktree で再実行した後に古い run を開くと、新しい run のタスクが返る
+// tasks.yaml のタスクが、表示中の run のものか。タスクは worktree（worktree の無いリモートのタスクは run_slug と、やり直しの元の run）で引くので、再実行した後に古い run を開くと、新しい run のタスクが返る
 // （takt は再実行でタスクの run_slug を新しい run に書き換える）。run_slug の無いタスクは比べられないので、この run のものとして扱う
 function isTaskOfThisRun(task, meta){ return Boolean(task) && (!task.run_slug || task.run_slug === meta.runSlug); }
 function demoize(st){
