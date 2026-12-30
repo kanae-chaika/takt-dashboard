@@ -875,6 +875,14 @@ function parseTasks(text, repo) {
     const line = field(block, 'summary').split('\n')[0], dir = field(block, 'task_dir');
     return isSectionHeading(line) ? { summary: '', order_file: dir && repo ? orderFileOf(repo, dir) : null } : { summary: stripHeadingMark(line), order_file: null };
   };
+  // ワーカーの名前。空白を含む長い名前は、takt の yaml の書き出し（takt 0.83.0 の dist/infra/task/store.js）が、引用符なしのまま 6スペース字下げの行に折り返す。
+  // field は引用符なしの継続行を読まないので、ここでつなぐ（YAML では改行は空白 1つになる）。引用符付きなどのほかの書き方は field で読む。null は記録なし（空）にし、「null」という名前に見せない
+  const workerNameIn = (block) => {
+    const m = block.match(/^(?: {4}|  - )worker_name:[ \t]*((?!["'|>])\S.*(?:\r?\n {6,}\S.*)*)/m);
+    if (!m) return field(block, 'worker_name');
+    const name = m[1].split('\n').map((l) => l.trim()).join(' ');
+    return name === 'null' || name === '~' ? '' : name;
+  };
   // status は tasks.yaml の値のまま返す（中断の読み替えは taskStatus でする）。owner_pid は taskStatus 用で、/api/state の currentTask には出さない
   return items.map((b) => ({
     raw: b, worktree_path: field(b, 'worktree_path'), branch: field(b, 'branch'), run_slug: field(b, 'run_slug'),
@@ -884,6 +892,7 @@ function parseTasks(text, repo) {
     pr_url: field(b, 'pr_url'), pr_number: field(b, 'pr_number'), failure_error: failureErrorOf(b),
     goal_id: field(b, 'goal_id'), started_at: field(b, 'started_at'),
     source_run_slug: field(b, 'source_run_slug'), task_dir: field(b, 'task_dir'),
+    worker_name: workerNameIn(b),
   }));
 }
 // タスクの指示書の場所。takt が task_dir を作るのは <repo>/.takt/tasks/ の下だけなので、それ以外を指す値は使わない
@@ -1085,6 +1094,7 @@ function state(sel, showAll = false) {
   if (task) { const { owner_pid, goal_id, started_at, order_file, source_run_slug, task_dir, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues };
     // リモートのタスクのブランチは、やり直しのたびに新しい run のものに変わる（takt 0.83.0 の dist/infra/task/remoteTaskLifecycle.js の claim）。前の run に、別の run のブランチを出さない
     if (isRemoteRun(active.meta.runSlug) && task.run_slug !== active.meta.runSlug) currentTask.branch = '';
+    currentTask.worker_name = workerNameOf(task, active.meta) ?? '';
   }
   // 「マネージャー」の行で開く一覧のタブ。一覧と同じ割り当て（assignRuns）で、この run の入るタスクから決める。別に決めると、一覧と所属が食い違う。
   // 一覧に出ない run（一覧で探さない場所に置いた run・候補に無いリポジトリの run）は割り当てに出てこないので、出さない（タブを開いても、この run が無いため）
@@ -1209,10 +1219,10 @@ function listStepName(r) {
   let name = null; try { name = stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName); } catch {}
   return name ?? stringOrNull(r.meta.currentStep);
 }
-function runTile(r, { status, label, repo, isOldRun }) {
+function runTile(r, { status, label, repo, isOldRun, workerName }) {
   const isRunning = tileGroup(status) === 'running';
   if (!isRunning) listSteps.delete(r.runDir); // 画面が step を出すのは実行中の行だけ
-  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, createdAt: null,
+  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, workerName, createdAt: null,
     startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: isRunning ? listStepName(r) : stringOrNull(r.meta.currentStep),
     // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
     endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt) };
@@ -1221,11 +1231,25 @@ const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
 // run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
 function taskTile(t, label, repo) {
   const status = taskStatus(t);
-  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, createdAt: dateOrNull(t.created_at),
+  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), createdAt: dateOrNull(t.created_at),
     startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
 }
 // run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
 const isTaskRun = (t, meta) => t.status !== 'pending' && Boolean(t.run_slug) && t.run_slug === meta.runSlug;
+// タスクを実行したワーカーの名前（tasks.yaml の worker_name）。分からなければ null。meta は表示する run で、run が見つからないタスクの行では null。
+// takt はタスクを割り当てるたびに worker_name を書き換えるので、前の run に、新しい run のワーカーを出さない。待機中に戻したリモートのタスクには前回の名前が残ることがあるが
+// （takt 0.83.0 の dist/infra/task/taskRecordMutations.js の buildRetryTaskRecord）、まだ動いていないので出さない。
+// 一覧（taskList）と run の詳細（state）の両方がここで決める（2か所で別の決め方にしないため）
+function workerNameOf(t, meta) {
+  if (!t.worker_name || t.status === 'pending') return null;
+  if (!meta || isTaskRun(t, meta)) return t.worker_name;
+  // 手元で実行を始めた直後は run_slug がまだ無いので、実行中の run をこのタスクのものとして扱う（currentRunOf と同じ）。リモートの run_slug は割り当てと同時に書かれる
+  if (t.run_slug || isRemoteRun(meta.runSlug) || t.status !== 'running' || meta.status !== 'running') return null;
+  // プロセスが落ちた前の run は running のまま残る。takt は割り当てのときに started_at を worker_name と一緒に書き（takt 0.83.0 の dist/infra/task/taskRecordMutations.js の buildClaimedTaskRecord）、
+  // run はその後に始まるので、started_at より前に始まった run は前の run と分かる。時刻が読めなければ区別できないので、実行中の run として扱う
+  const runStart = timeOf(meta.startTime);
+  return runStart && runStart < timeOf(t.started_at) ? null : t.worker_name;
+}
 // タスクの新しい run
 function currentRunOf(t, worktreeRuns, repoRuns) {
   if (t.status === 'pending') return null;
@@ -1286,8 +1310,8 @@ function taskList() {
     const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
     // runRecord で対応するタスクが見つからなかった場合も、一覧では割り当てたタスクから中断を判定できる
     const isDead = run?.meta.status === 'running' && taskStatus(t) !== 'running';
-    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false }) : taskTile(t, label, repo.name);
-    const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true }))];
+    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false, workerName: workerNameOf(t, run.meta) }) : taskTile(t, label, repo.name);
+    const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true, workerName: null }))];
     if (!t.goal_id) { loose.push(...tiles); continue; }
     if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });
     repo.goals.get(t.goal_id).tasks.push(...tiles);
@@ -1295,7 +1319,7 @@ function taskList() {
   const worktreeOwner = new Map(repos.flatMap((repo) => worktreePathsOf(repo.dir).map((wt) => [realDir(wt), repo.name])));
   for (const [root, runs] of runsByRoot) {
     const repo = worktreeOwner.get(root) ?? path.basename(root);
-    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false }));
+    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false, workerName: null }));
   }
   loose.sort(byTileOrder);
 

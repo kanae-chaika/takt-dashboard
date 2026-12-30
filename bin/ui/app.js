@@ -589,6 +589,7 @@ function demoize(st){
     if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: st.currentTask.branch ? 'takt/123-sample-task' : '', issue: 123, raw: '',
       issues: (st.currentTask.issues || []).map((it, i) => { const n = i ? 124 + i : 123; return { number: n, url: it.url ? DEMO_REPO_URL + '/issues/' + n : null }; }),
       pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null,
+      worker_name: demoWorkerName(st.currentTask.worker_name),
       // 失敗の理由は gh pr create --title <タスク名> などの実名を含むので、理由の有無だけを保つ
       failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '',
       run_slug: !isTaskOfRun ? 'other-task' : st.currentTask.run_slug ? 'sample-task' : st.currentTask.run_slug });
@@ -733,6 +734,7 @@ async function tick(){
       ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
       ${st.currentTask && st.currentTask.branch ? '<div class="row"><span class="k">ブランチ</span><span>'+esc(st.currentTask.branch)+'</span></div>' : ''}
+      ${st.currentTask && st.currentTask.worker_name ? '<div class="row"><span class="k">ワーカー</span><span class="taskv">'+(isRemoteWorker(st.currentTask.worker_name) ? esc(st.currentTask.worker_name) : '手元のマシン')+'</span></div>' : ''}
       <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
       ${isTaskOfThisRun(st.currentTask, m) && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
@@ -832,12 +834,16 @@ function demoManager(m){
   else m.name = 'サンプルのワークスペース ' + hashHex(m.key).slice(0, 4);
   return m;
 }
+// タスクを実行したワーカー（tasks.yaml の worker_name）が、登録したリモートワーカーか。builtin は手元のマシンの組み込みワーカーで、takt が登録を認めない名前（takt 0.83.0 の dist/infra/worker-pool/workerRegistry.js）
+const isRemoteWorker = (name) => Boolean(name) && name !== 'builtin';
+// ?demo=1 のワーカーの名前。リポジトリ名と同じく、一覧と run の詳細で同じ値になるよう実名から決める
+const demoWorkerName = (name) => isRemoteWorker(name) ? 'worker-' + hashHex(name).slice(0, 4) : name;
 // ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、行を run へのリンクにしない。
 // リポジトリごとのマネージャーの key は、タブの値として URL の ?tab= に書かれるので、絶対パスのハッシュにする（ワークスペースの key は takt が振る UUID で、名前もパスも含まないのでそのまま）。
 // 見た順の番号にしないのは、URL で開き直したときに同じリポジトリを指すため（サーバーはマネージャーを状態で並べ替え、ワークスペースに入ったリポジトリのマネージャーは無くなるので、番号は別のマネージャーを指しうる）
 function demoizeList(d){
   let taskNo = 0, goalNo = 0;
-  const demoTask = (x) => Object.assign(x, { repo: demoRepoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
+  const demoTask = (x) => Object.assign(x, { repo: demoRepoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null, workerName: demoWorkerName(x.workerName) });
   d.managers.forEach((m) => {
     demoManager(m);
     for (const g of m.goals) {
@@ -932,6 +938,7 @@ const elapsedText = (x) => minutes(Date.now() - startMs(x.startTime)) + '経過'
 // 行の補足。hasRepo は、先頭にリポジトリ名を付けるか（全体とバラ。マネージャーのタブでは、タブかゴールの小見出しで分かるので付けない）
 function taskSub(x, hasRepo){
   const parts = hasRepo ? [esc(x.repo)] : [];
+  if (isRemoteWorker(x.workerName)) parts.push('ワーカー ' + esc(x.workerName));
   if (x.group === 'pending') parts.push(startAt(x.createdAt) ? startAt(x.createdAt) + ' に追加' : '');
   else if (x.group === 'running') parts.push(esc(x.step), startAt(x.startTime) ? '<span class="lelapsed" data-start="' + escA(x.startTime) + '">' + elapsedText(x) + '</span>' : '');
   else parts.push(startAt(x.startTime), minutes(startMs(x.updatedAt) - startMs(x.startTime)));
