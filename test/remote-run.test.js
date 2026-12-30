@@ -153,7 +153,7 @@ test('やり直したリモートのタスクの前の run は、source_run_slug
   const oldest = world.run(repo, REMOTE_A, { status: 'running', ...at(1) });
   const middle = world.run(repo, REMOTE_B, { status: 'running', ...at(2), source_run_slug: REMOTE_A, resume_mode: 'requeue' });
   const latest = world.run(repo, REMOTE_C, { ...at(3), source_run_slug: REMOTE_B, resume_mode: 'requeue' });
-  world.task(repo, { goal_id: goalId, ...retriedTask({ status: 'completed', run_slug: REMOTE_C, source_run_slug: REMOTE_B }) });
+  world.task(repo, { goal_id: goalId, ...retriedTask({ status: 'completed', run_slug: REMOTE_C, source_run_slug: REMOTE_B, branch: 'takt/' + REMOTE_C }) });
   await world.start();
 
   const list = await getJson(world, '/api/tasks');
@@ -164,11 +164,13 @@ test('やり直したリモートのタスクの前の run は、source_run_slug
     [REMOTE_C, 'completed', false, 'やり直したタスク'],
   ]);
   assert.equal((await getJson(world, '/api/state')).active.runDir, latest);
+  assert.equal((await getRunState(world, latest)).currentTask.branch, 'takt/' + REMOTE_C);
   for (const runDir of [oldest, middle]) {
     const state = await getRunState(world, runDir);
     const run = state.runs.find((r) => r.runDir === runDir);
     assert.deepEqual([state.active.meta.status, run.status, run.label, state.currentTask?.name], ['interrupted', 'interrupted', 'やり直したタスク', 'retried']);
     assert.ok(state.manager, '一覧でゴールに入る run なのに、マネージャーが無い');
+    assert.equal(state.currentTask.branch, '', '前の run に、新しい run のブランチを出さない');
     // 照合にだけ使う項目は応答に出さない
     assert.ok(!('source_run_slug' in state.currentTask) && !('task_dir' in state.currentTask));
   }

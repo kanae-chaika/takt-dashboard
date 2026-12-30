@@ -1082,7 +1082,10 @@ function state(sel, showAll = false) {
   const repoDir = tasks.path ? path.resolve(tasks.path, '..', '..') : active.root; // tasks.yaml の置き場（<repo>/.takt/tasks.yaml）から取る。取れなければ run のルート
   const links = taskLinks(task, taskCache.get(active.root) ?? [], readGoals(repoDir));
   // owner_pid・goal_id・started_at（後の 2つはタスクの一覧用）と、order_file・source_run_slug・task_dir は応答に出さない。summary は画面のタイトルに使うので、一覧と同じ文にする。pr_url・pr_number は、リンクにできる形に直した pr（{ number, url }）で返す
-  if (task) { const { owner_pid, goal_id, started_at, order_file, source_run_slug, task_dir, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues }; }
+  if (task) { const { owner_pid, goal_id, started_at, order_file, source_run_slug, task_dir, pr_url, pr_number, ...rest } = task; currentTask = { ...rest, summary: task.summary || orderTitle(task), status: taskStatus(task), pr: links.pr, issues: links.issues };
+    // リモートのタスクのブランチは、やり直しのたびに新しい run のものに変わる（takt 0.83.0 の dist/infra/task/remoteTaskLifecycle.js の claim）。前の run に、別の run のブランチを出さない
+    if (isRemoteRun(active.meta.runSlug) && task.run_slug !== active.meta.runSlug) currentTask.branch = '';
+  }
   // 「マネージャー」の行で開く一覧のタブ。一覧と同じ割り当て（assignRuns）で、この run の入るタスクから決める。別に決めると、一覧と所属が食い違う。
   // 一覧に出ない run（一覧で探さない場所に置いた run・候補に無いリポジトリの run）は割り当てに出てこないので、出さない（タブを開いても、この run が無いため）
   const realRunDir = realDir(active.runDir);

@@ -626,6 +626,15 @@ for (const search of ['', '?demo=1']) {
   });
 }
 
+// リモートの run は、slug が割り当てと同時にタスクに書かれるので、run_slug の無いタスク（やり直し待ち）はその run のものではない
+for (const search of ['', '?demo=1']) {
+  test(`やり直し待ちのリモートのタスク（run_slug が無い）では、前の run に「タスク」の行も「ブランチ」の行も出さない${search ? '（?demo=1）' : ''}`, async () => {
+    const page = await pageWithTask({ status: 'pending', run_slug: '', branch: '' }, { meta: { runSlug: 'remote-a' }, search });
+    oneRow(page, 'run');
+    assert.deepEqual([rowsOf(page, 'タスク'), rowsOf(page, 'ブランチ')], [[], []]);
+  });
+}
+
 // / の HTML に埋め込まれた CSS の規則（セレクタ → 宣言の空白を除いた文字列）
 function cssRules() {
   const css = HTML.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
