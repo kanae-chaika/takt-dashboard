@@ -575,9 +575,10 @@ let isRunMissing = false;
 // ?demo=1: スクリーンショット用。タスク名・リポジトリ名・ブランチ・Issue と PR の番号・リンク先を仮の値にし、エージェント出力とキューは出さない
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 const DEMO_REPO_URL = 'https://github.com/example/my-repo';
-// tasks.yaml のタスクが、表示中の run のものか。タスクは worktree（worktree の無いリモートのタスクは run_slug）で引くので、同じ worktree で再実行した後に古い run を開くと、新しい run のタスクが返る
-// （takt は再実行でタスクの run_slug を新しい run に書き換える）。run_slug の無いタスクは比べられないので、この run のものとして扱う
-function isTaskOfThisRun(task, meta){ return Boolean(task) && (!task.run_slug || task.run_slug === meta.runSlug); }
+// tasks.yaml のタスクが、表示中の run のものか。タスクは worktree（worktree の無いリモートのタスクは run_slug と、やり直しの元の run）で引くので、再実行した後に古い run を開くと、新しい run のタスクが返る
+// （takt は再実行でタスクの run_slug を新しい run に書き換える）。run_slug の無いタスクは比べられないので、この run のものとして扱う。
+// リモートの run（remote-…）の slug は割り当てと同時に書かれるので、run_slug の無いタスクはやり直し待ちで、この run のものではない
+function isTaskOfThisRun(task, meta){ return Boolean(task) && (task.run_slug ? task.run_slug === meta.runSlug : !String(meta.runSlug).startsWith('remote-')); }
 function demoize(st){
   if (st.active) {
     // タスクがこの run のものかは、run の名前を仮の値にする前に比べておく（「タスク」の行を出す条件。仮の値にした後は比べられない）
@@ -585,12 +586,12 @@ function demoize(st){
     st.repo = 'my-repo'; st.active.meta.runSlug = 'sample-task';
     st.repoUrl = st.repoUrl ? DEMO_REPO_URL : null;
     // Issue は件数とリンクの有無を保つ。番号は 123（summary の仮の値と同じ）、2本目から 125, 126, …（PR の仮の番号 124 と重ねない）
-    if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: 'takt/123-sample-task', issue: 123, raw: '',
+    if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: st.currentTask.branch ? 'takt/123-sample-task' : '', issue: 123, raw: '',
       issues: (st.currentTask.issues || []).map((it, i) => { const n = i ? 124 + i : 123; return { number: n, url: it.url ? DEMO_REPO_URL + '/issues/' + n : null }; }),
       pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null,
       // 失敗の理由は gh pr create --title <タスク名> などの実名を含むので、理由の有無だけを保つ
       failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '',
-      run_slug: st.currentTask.run_slug ? (isTaskOfRun ? 'sample-task' : 'other-task') : st.currentTask.run_slug });
+      run_slug: !isTaskOfRun ? 'other-task' : st.currentTask.run_slug ? 'sample-task' : st.currentTask.run_slug });
   }
   if (st.manager) demoManager(st.manager); // 「マネージャー」の行の名前とタブの値。一覧（demoizeList）と同じマネージャーには同じ値にする
 
