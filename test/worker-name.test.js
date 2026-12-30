@@ -1,13 +1,12 @@
 // 実行: node --test test/worker-name.test.js
 // タスクを実行したワーカーの表示（Issue #95）: tasks.yaml の worker_name を、run の詳細の「タスク」の枠と、一覧のタスクの行に出す。
 // 応答（/api/state の currentTask.worker_name・/api/tasks の行の workerName）と、描いた画面の両方で見る。
-// 画面は、起動中のサーバーの / の <script> を node:vm で動かし、FakeDocument に描く。レイアウトは計算しないので、幅ごとの折り返しは確かめない
+// 画面は open-page.js で FakeDocument に描く。レイアウトは計算しないので、幅ごとの折り返しは確かめない
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import vm from 'node:vm';
-import { FakeDocument, cssEscape } from './fake-dom.js';
 import { waitFor } from './helpers.js';
+import { openDetail, openList, subParts } from './open-page.js';
 import { createWorld } from './task-list-world.js';
 
 const REMOTE_A = 'remote-00000000-0000-4000-8000-000000000001';
@@ -45,27 +44,6 @@ async function stateWorker(w, runDir, name) {
 const looseTiles = async (w) => (await getJson(w, '/api/tasks')).loose;
 
 // ----- 画面 -----
-async function openPage(w, search, sel) {
-  const html = await (await fetch(w.server.base + '/')).text();
-  const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
-  const ctx = {
-    document, console, URLSearchParams, CSS: { escape: cssEscape },
-    location: { search, pathname: '/' }, history: { replaceState() {} },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    fetch: (u) => fetch(w.server.base + u),
-    setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
-    innerWidth: 1400, innerHeight: 900, scrollY: 0, scrollTo() {}, addEventListener() {}, removeEventListener() {},
-  };
-  ctx.window = ctx; ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  document.ctx = ctx;
-  new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1], { filename: 'takt-dashboard-browser.js' }).runInContext(ctx);
-  const app = document.getElementById('app');
-  await waitFor(() => app.querySelector(sel), search + ' の最初の描画');
-  return { app, document };
-}
-const openDetail = (w, runDir, extra = '') => openPage(w, '?run=' + encodeURIComponent(runDir) + extra, '#tasksec');
-const openList = (w, search = '') => openPage(w, search, '.trow');
 // 「タスク」の枠の「ワーカー」の行の値の要素（行の数だけ）
 const workerValues = (page) => page.app.querySelectorAll('#tasksec .row').filter((r) => r.querySelector('.k')?.textContent === 'ワーカー').map((r) => r.children[1]);
 const workerTexts = (page) => workerValues(page).map((v) => v.textContent);
@@ -73,7 +51,7 @@ const workerTexts = (page) => workerValues(page).map((v) => v.textContent);
 function subOf(page, title) {
   const hits = page.app.querySelectorAll('.trow').filter((r) => r.querySelector('.tt').textContent === title);
   assert.equal(hits.length, 1, '「' + title + '」の行が 1つでない（' + hits.length + '）');
-  return hits[0].querySelector('.ts').textContent.split(' · ');
+  return subParts(hits[0]);
 }
 // 実行した場所を表す項目
 const placeParts = (sub) => sub.filter((x) => /ワーカー|手元|builtin|cloud|null/i.test(x));
@@ -142,11 +120,11 @@ for (const [condition, written, name] of [
 }
 
 // ---------- run の詳細 ----------
-test('手元で実行したタスクの run の詳細では、「タスク」の枠の「ワーカー」の行に「手元のマシン」と出す', async (t) => {
+test('手元で実行したタスクの run の詳細では、「タスク」の枠の「ワーカー」の行に「ローカル」と出す', async (t) => {
   const w = createWorld(t), repo = w.repo('project');
   const [run] = localTask(w, repo, { name: 'local', worker_name: 'builtin', runs: [{ slug: '20261201-000000-local' }] });
   await w.start();
-  assert.deepEqual(workerTexts(await openDetail(w, run)), ['手元のマシン']);
+  assert.deepEqual(workerTexts(await openDetail(w, run)), ['ローカル']);
 });
 
 test('リモートワーカーで実行したタスクの run の詳細では、「ワーカー」の行に名前を出す（長い名前を折り返す既存のクラスを使う）', async (t) => {
@@ -263,7 +241,7 @@ for (const [condition, hasNewRun] of [['新しい run がまだ無い', false], 
     assert.deepEqual(Object.fromEntries((await looseTiles(w)).map((x) => [x.runDir, x.workerName])), { [oldRun]: null, ...(hasNewRun ? { [newRun]: 'builtin' } : {}) });
     if (hasNewRun) {
       assert.equal(await stateWorker(w, newRun, 'starting'), 'builtin');
-      assert.deepEqual(workerTexts(await openDetail(w, newRun)), ['手元のマシン']);
+      assert.deepEqual(workerTexts(await openDetail(w, newRun)), ['ローカル']);
     }
   });
 }
@@ -296,7 +274,7 @@ test('?demo=1 の一覧では、リモートワーカーの行に仮の名前を
   const partsOf = (status) => {
     const hits = page.app.querySelectorAll('.trow').filter((r) => r.querySelector('.b-' + status));
     assert.equal(hits.length, 1, status + ' の行が 1つでない');
-    return placeParts(hits[0].querySelector('.ts').textContent.split(' · '));
+    return placeParts(subParts(hits[0]));
   };
   const remote = partsOf('running');
   assert.equal(remote.length, 1);
@@ -315,7 +293,7 @@ test('?demo=1 の一覧では、ゴールに属するタスクの行（「いま
     const collect = () => {
       const rows = page.app.querySelectorAll('.trow');
       assert.equal(rows.length, 1);
-      seen.push({ parts: placeParts(rows[0].querySelector('.ts').textContent.split(' · ')), screen: screenOf(page) });
+      seen.push({ parts: placeParts(subParts(rows[0])), screen: screenOf(page) });
     };
     collect();
     page.app.querySelectorAll('.tab')[1].click();

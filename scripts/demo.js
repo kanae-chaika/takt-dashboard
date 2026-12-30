@@ -63,9 +63,11 @@ function pendingTask(dir, summary, { goalId, createdMin }) {
   const t = { goal_id: goalId, name: 'task-' + (++slugNo), status: 'pending', summary, workflow: 'feature', created_at: ago(createdMin), started_at: null, completed_at: null, owner_pid: null };
   tasks.set(dir, [...(tasks.get(dir) ?? []), t]);
 }
-// 実行したタスク。worktree に run（meta.json）を置く。fixture を渡すと scripts/demo/runs/<fixture>/ のログとレポートを、開始時刻に合わせてずらして置く
-function startedTask(dir, summary, { goalId, status = 'completed', startMin, minutes = 30, step = 'supervise', pr, ownerPid = null, fixture, events } = {}) {
-  const name = 'task-' + (++slugNo), slug = new Date(NOW - startMin * 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + name;
+// 実行したタスク。worktree に run（meta.json）を置く。fixture を渡すと scripts/demo/runs/<fixture>/ のログとレポートを、開始時刻に合わせてずらして置く。
+// worker は実行したワーカーの名前。failedStartMin を渡すと、その時刻に始まって失敗した run から再開したことにする（同じ worktree に前の run を置く）
+function startedTask(dir, summary, { goalId, status = 'completed', startMin, minutes = 30, step = 'supervise', pr, ownerPid = null, fixture, events, worker = 'builtin', failedStartMin } = {}) {
+  const slugAt = (min) => new Date(NOW - min * 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + name;
+  const name = 'task-' + (++slugNo), slug = slugAt(startMin);
   const worktree = path.join(wtDir, name), runDir = path.join(worktree, '.takt', 'runs', slug);
   const endMin = startMin - minutes, isRunning = status === 'running';
   let meta = { task: summary, workflow: 'feature', status: isRunning ? 'running' : status === 'failed' ? 'failed' : 'completed', runSlug: slug, currentStep: step, startTime: ago(startMin), updatedAt: ago(isRunning ? 0 : endMin), ...(isRunning ? {} : { endTime: ago(endMin) }) };
@@ -79,8 +81,13 @@ function startedTask(dir, summary, { goalId, status = 'completed', startMin, min
     else Object.assign(meta, progressOf(shown));
     if (isRunning) live = { src, runDir, rest: all.slice(events), meta, dir, task: null };
   }
+  if (failedStartMin) {
+    const failedSlug = slugAt(failedStartMin), failedAt = ago((failedStartMin + startMin) / 2);
+    writeJson(path.join(worktree, '.takt', 'runs', failedSlug, 'meta.json'), { task: summary, workflow: 'feature', status: 'failed', runSlug: failedSlug, currentStep: 'implement', startTime: ago(failedStartMin), updatedAt: failedAt, endTime: failedAt });
+    Object.assign(meta, { source_run_slug: failedSlug, resume_mode: 'requeue' });
+  }
   writeJson(path.join(runDir, 'meta.json'), meta);
-  const t = { goal_id: goalId, name, status, run_slug: slug, summary, worktree_path: worktree, workflow: 'feature', created_at: ago(startMin + 5), started_at: ago(startMin), completed_at: isRunning ? null : ago(endMin), owner_pid: ownerPid,
+  const t = { goal_id: goalId, name, status, run_slug: slug, summary, worktree_path: worktree, workflow: 'feature', created_at: ago(startMin + 5), started_at: ago(startMin), completed_at: isRunning ? null : ago(endMin), owner_pid: ownerPid, branch: 'takt/' + name, worker_name: worker,
     pr_url: pr ? 'https://github.com/example/' + path.basename(dir) + '/pull/' + pr : undefined };
   tasks.set(dir, [...(tasks.get(dir) ?? []), t]);
   if (live && live.runDir === runDir) live.task = t;
@@ -115,7 +122,7 @@ let live = null;
 const g1 = goal(shop, '商品一覧を CSV で書き出せるようにし、絞り込みの条件を URL に残す', { createdMin: 120 });
 startedTask(shop, 'Issue #42: 一覧を CSV で書き出せるようにする', { goalId: g1, startMin: 95, minutes: 46, pr: 61, fixture: 'csv-export' });
 // 実行中: review の並列の子が execute を始めたところまで（残りは書き足す）
-startedTask(shop, 'Issue #43: 絞り込みの条件を URL に保存する', { goalId: g1, status: 'running', startMin: 23, step: 'review', ownerPid: process.pid, fixture: 'url-filter', events: 26 });
+startedTask(shop, 'Issue #43: 絞り込みの条件を URL に保存する', { goalId: g1, status: 'running', startMin: 23, step: 'review', ownerPid: process.pid, fixture: 'url-filter', events: 26, worker: 'cloud-1', failedStartMin: 50 });
 pendingTask(shop, 'Issue #44: 書き出す列を選べるようにする', { goalId: g1, createdMin: 15 });
 const g2 = goal(api, '注文一覧の API の応答を速くする', { status: 'awaiting_merge', createdMin: 600, pr: 57 });
 startedTask(api, 'Issue #51: 注文一覧のクエリにインデックスを足す', { goalId: g2, startMin: 560, minutes: 38 });
@@ -134,7 +141,7 @@ startedTask(docs, '使い方のページを書く', { goalId: g5, startMin: 2900
 startedTask(cli, 'Issue #5: Windows のパスの区切りに対応する', { startMin: 70, minutes: 28, pr: 9 });
 pendingTask(cli, 'Issue #7: --json オプションを足す', { createdMin: 10 });
 startedTask(cli, 'Issue #6: 設定ファイルの読み込みを速くする', { status: 'failed', startMin: 150, minutes: 47, fixture: 'config-cache' });
-startedTask(api, 'Issue #49: レート制限のヘッダーを返す', { startMin: 190, minutes: 35, pr: 55 });
+startedTask(api, 'Issue #49: レート制限のヘッダーを返す', { startMin: 190, minutes: 35, pr: 55, worker: 'cloud-2' });
 startedTask(shop, 'Issue #38: ログイン画面の文言を直す', { startMin: 260, minutes: 18, pr: 59 });
 startedTask(api, 'README の起動手順を直す', { startMin: 330, minutes: 11 });
 startedTask(shop, '依存パッケージを更新する', { status: 'pr_failed', startMin: 420, minutes: 24 });

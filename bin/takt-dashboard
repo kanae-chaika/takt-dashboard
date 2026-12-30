@@ -1042,8 +1042,29 @@ function taskForRun(root, meta, cache) {
 function retriedTaskOf(root, meta, tasks) {
   if (!retriedTasks.has(tasks)) retriedTasks.set(tasks, retriedTasksIn(root, tasks));
   const { bySlug, byDir } = retriedTasks.get(tasks);
-  const dir = typeof meta.task === 'string' ? meta.task.match(/^Task: [^\r\n]*\r?\nTask directory: ([^\r\n]+)\r?\n\r?\n/)?.[1] : undefined;
-  return bySlug.get(meta.runSlug) ?? byDir.get(dir) ?? null;
+  return bySlug.get(meta.runSlug) ?? byDir.get(taskDirOf(meta)) ?? null;
+}
+// リモートの run の指示書のディレクトリの名前（meta.task の先頭に書かれる）。無ければ undefined
+const taskDirOf = (meta) => typeof meta.task === 'string' ? meta.task.match(/^Task: [^\r\n]*\r?\nTask directory: ([^\r\n]+)\r?\n\r?\n/)?.[1] : undefined;
+// 再開した（やり直した）run の、直前の run。{ runDir, status, startTime }。再開した run でなければ null。再開した run と分かっても、前の run の記録が無ければ（削除済みなど）runDir などは null。
+// runs は findRuns() の結果。一覧（taskList）と run の詳細（state）の両方がここで決める。
+//   - meta.json の source_run_slug があれば、同じ runs/ の中のその run だけを見る。無いときに別の run で代えると、違う run を「前の run」に見せてしまう
+//   - リモートの run には、やり直しでも source_run_slug の無いものがある（retriedTaskOf のコメントの restartReason）。指示書のディレクトリが同じ run のうち、直前に始まったものにする
+function resumedFromOf(run, runs, taskCache) {
+  const runsDir = path.dirname(run.runDir), isSibling = (r) => r.runDir !== run.runDir && path.dirname(r.runDir) === runsDir;
+  const item = (r) => ({ runDir: r?.runDir ?? null, status: stringOrNull(r?.meta.status), startTime: dateOrNull(r?.meta.startTime) });
+  const slug = stringOrNull(run.meta.source_run_slug);
+  if (slug) {
+    // パスに使うので、runs の直下の名前だけを見る（書き換えられた値で、別の場所を読まない）
+    if (/[\\/:]/.test(slug) || /^\.+$/.test(slug)) return item(null);
+    const dir = path.join(runsDir, slug), listed = runs.find((r) => isSibling(r) && r.runDir === dir);
+    if (listed || dir === run.runDir) return item(listed);
+    try { return item(runRecord(dir, taskCache)); } catch { return item(null); } // 一覧で探さない場所に置いて ?run= で開いた run では、前の run も一覧に無い
+  }
+  const taskDir = isRemoteRun(run.meta.runSlug) && taskDirOf(run.meta), startMs = timeOf(run.meta.startTime);
+  if (!taskDir || !startMs) return null;
+  const prevs = runs.filter((r) => isSibling(r) && isRemoteRun(r.meta.runSlug) && taskDirOf(r.meta) === taskDir && timeOf(r.meta.startTime) && timeOf(r.meta.startTime) < startMs);
+  return prevs.length ? item(prevs.reduce((a, b) => timeOf(b.meta.startTime) > timeOf(a.meta.startTime) ? b : a)) : null;
 }
 const retriedTasks = new WeakMap(); // タスクの配列（1回の要求で読んだ tasks.yaml）→ retriedTasksIn の結果。run ごとに鎖の meta.json を読み直さない
 function retriedTasksIn(root, tasks) {
@@ -1110,6 +1131,7 @@ function state(sel, showAll = false) {
     repo: path.basename(repoDir),
     repoUrl: links.repoUrl, // tasks.yaml の pr_url か goal.json の pullRequest から分かったときだけ。無ければ null
     currentTask,
+    resumedFrom: resumedFromOf(active, found, taskCache), // 再開した run の、直前の run。再開した run でなければ null
     manager, // { kind, key, name }（一覧のマネージャーと同じ形）。ゴールに含まれないタスクの run では null
   };
 }
@@ -1219,10 +1241,10 @@ function listStepName(r) {
   let name = null; try { name = stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName); } catch {}
   return name ?? stringOrNull(r.meta.currentStep);
 }
-function runTile(r, { status, label, repo, isOldRun, workerName }) {
+function runTile(r, { status, label, repo, isOldRun, workerName, resumedFrom }) {
   const isRunning = tileGroup(status) === 'running';
   if (!isRunning) listSteps.delete(r.runDir); // 画面が step を出すのは実行中の行だけ
-  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, workerName, createdAt: null,
+  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, workerName, resumedFrom, createdAt: null,
     startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: isRunning ? listStepName(r) : stringOrNull(r.meta.currentStep),
     // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
     endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt) };
@@ -1231,7 +1253,7 @@ const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
 // run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
 function taskTile(t, label, repo) {
   const status = taskStatus(t);
-  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), createdAt: dateOrNull(t.created_at),
+  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), resumedFrom: null, createdAt: dateOrNull(t.created_at),
     startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
 }
 // run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
@@ -1300,7 +1322,8 @@ function assignRuns(runs) {
   return { repos, entries, runsByRoot, usedRuns };
 }
 function taskList() {
-  const { repos, entries, runsByRoot, usedRuns } = assignRuns(findRuns(new Map()));
+  const taskCache = new Map(), found = findRuns(taskCache), resumedFrom = (r) => resumedFromOf(r, found, taskCache);
+  const { repos, entries, runsByRoot, usedRuns } = assignRuns(found);
   for (const repo of repos) repo.goals = new Map(readGoals(repo.dir).map((g) => [g.goalId, { ...g, tasks: [] }]));
   const loose = [];
   for (const { e: { t, run, oldRuns }, repo } of entries) {
@@ -1310,8 +1333,8 @@ function taskList() {
     const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
     // runRecord で対応するタスクが見つからなかった場合も、一覧では割り当てたタスクから中断を判定できる
     const isDead = run?.meta.status === 'running' && taskStatus(t) !== 'running';
-    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false, workerName: workerNameOf(t, run.meta) }) : taskTile(t, label, repo.name);
-    const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true, workerName: null }))];
+    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false, workerName: workerNameOf(t, run.meta), resumedFrom: resumedFrom(run) }) : taskTile(t, label, repo.name);
+    const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true, workerName: null, resumedFrom: resumedFrom(r) }))];
     if (!t.goal_id) { loose.push(...tiles); continue; }
     if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });
     repo.goals.get(t.goal_id).tasks.push(...tiles);
@@ -1319,7 +1342,7 @@ function taskList() {
   const worktreeOwner = new Map(repos.flatMap((repo) => worktreePathsOf(repo.dir).map((wt) => [realDir(wt), repo.name])));
   for (const [root, runs] of runsByRoot) {
     const repo = worktreeOwner.get(root) ?? path.basename(root);
-    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false, workerName: null }));
+    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false, workerName: null, resumedFrom: resumedFrom(r) }));
   }
   loose.sort(byTileOrder);
 

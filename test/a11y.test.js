@@ -414,7 +414,7 @@ test('タスク欄のリポジトリ・Issue・PR のリンクにフォーカス
   }
 });
 
-// ---------- タスク欄の「Issue」の行 ----------
+// ---------- タスク欄の「Issue」の枠 ----------
 
 const ISSUE_REPO_URL = 'https://github.com/example/my-repo';
 // /api/state の応答の currentTask を差し替えた応答（この run の fixture には tasks.yaml が無いため）。currentTask が null なら、対応するタスクが無い応答。
@@ -433,11 +433,11 @@ async function pageWithTask(currentTask, { search = '', ...opts } = {}) {
   await page.ctx.tick();
   return page;
 }
-// 「Issue」の行の中身（行が無ければ null）。FakeDocument は文字のノードを持たないので、#app の HTML から読む
+// タイトルの下の「Issue」の丸い枠の中身（枠が無ければ null）。FakeDocument は文字のノードを持たないので、#app の HTML から読む
 function issueRow(page) {
   const html = page.document.getElementById('app').innerHTML;
-  const rows = [...html.matchAll(/<div class="row"><span class="k">Issue<\/span><span>([\s\S]*?)<\/span><\/div>/g)];
-  assert.ok(rows.length <= 1, '「Issue」の行は 1つだけ（番号ごとに行を分けない）');
+  const rows = [...html.matchAll(/<span class="chip" title="Issue"><span>([\s\S]*?)<\/span><\/span>/g)];
+  assert.ok(rows.length <= 1, '「Issue」の枠は 1つだけ（番号ごとに枠を分けない）');
   if (!rows.length) return null;
   const inner = rows[0][1];
   return {
@@ -446,20 +446,20 @@ function issueRow(page) {
   };
 }
 
-test('Issue の番号が複数あるときは、「Issue」の 1行に、それぞれのリンクを並べる', async () => {
+test('Issue の番号が複数あるときは、「Issue」の 1つの枠に、それぞれのリンクを並べる', async () => {
   const page = await pageWithTask({ issue: '50', issues: [{ number: 50, url: ISSUE_REPO_URL + '/issues/50' }, { number: 51, url: ISSUE_REPO_URL + '/issues/51' }] });
   const row = issueRow(page);
-  assert.ok(row, '「Issue」の行がある');
+  assert.ok(row, '「Issue」の枠がある');
   assert.deepEqual(row.links, [{ href: ISSUE_REPO_URL + '/issues/50', text: '#50' }, { href: ISSUE_REPO_URL + '/issues/51', text: '#51' }]);
   assert.match(row.text, /#50\s+#51/);
 });
 
-test('issue: が無くても、summary から拾った Issue の番号があれば「Issue」の行を出す', async () => {
+test('issue: が無くても、summary から拾った Issue の番号があれば「Issue」の枠を出す', async () => {
   const page = await pageWithTask({ summary: 'Issue #51 を実装', issues: [{ number: 51, url: ISSUE_REPO_URL + '/issues/51' }] });
   assert.deepEqual(issueRow(page)?.links, [{ href: ISSUE_REPO_URL + '/issues/51', text: '#51' }]);
 });
 
-test('Issue の番号が無いタスクは、「Issue」の行を出さない', async () => {
+test('Issue の番号が無いタスクは、「Issue」の枠を出さない', async () => {
   const page = await pageWithTask({ issues: [] });
   assert.equal(issueRow(page), null);
 });
@@ -467,7 +467,7 @@ test('Issue の番号が無いタスクは、「Issue」の行を出さない', 
 test('リポジトリの URL が分からないときは、どの Issue の番号も文字のまま出す', async () => {
   const page = await pageWithTask({ issue: '5', issues: [{ number: 5, url: null }, { number: 6, url: null }] }, { repoUrl: null });
   const row = issueRow(page);
-  assert.ok(row, '「Issue」の行がある');
+  assert.ok(row, '「Issue」の枠がある');
   assert.deepEqual(row.links, []);
   assert.match(row.text, /#5\s+#6/);
 });
@@ -476,7 +476,7 @@ test('?demo=1 では、Issue の番号とリンク先を、件数とリンクの
   const REAL_URL = 'https://github.com/real-owner/real-repo';
   const page = await pageWithTask({ issue: '50', summary: 'Issue #51 を実装', issues: [{ number: 50, url: REAL_URL + '/issues/50' }, { number: 51, url: REAL_URL + '/issues/51' }, { number: 52, url: null }] }, { repoUrl: REAL_URL, search: '?demo=1' });
   const row = issueRow(page);
-  assert.ok(row, '「Issue」の行がある');
+  assert.ok(row, '「Issue」の枠がある');
   assert.deepEqual(row.links, [{ href: ISSUE_REPO_URL + '/issues/123', text: '#123' }, { href: ISSUE_REPO_URL + '/issues/125', text: '#125' }]);
   assert.match(row.text, /#123\s+#125\s+#126/);
   const html = page.document.getElementById('app').innerHTML;
@@ -498,6 +498,10 @@ function oneRow(page, key) {
   assert.equal(rows.length, 1, '「' + key + '」の行は 1つ: ' + rows.map((r) => r.inner).join(' | '));
   return rows[0];
 }
+// タイトルの下に並ぶ丸い枠のうち、title が key のもの（中身と、#app の HTML の中の位置）
+function chipsOf(page, key) {
+  return [...appHtml(page).matchAll(new RegExp('<span class="chip" title="' + key + '">([\\s\\S]*?)</span></span>', 'g'))].map((m) => ({ inner: m[1], start: m.index, end: m.index + m[0].length }));
+}
 const BRANCH = 'takt/52-task-status';
 
 test('タスク欄のバッジの行は、項目名「run」の行になり、run の状態のバッジと最終の判定を値の側に出す', async () => {
@@ -509,8 +513,9 @@ test('タスク欄のバッジの行は、項目名「run」の行になり、ru
   assert.ok(!appHtml(page).includes('style="margin:8px 0"'), '項目名の無いバッジの行は残さない');
   // 判定のボタンは今までどおりタスク欄から開ける
   assert.ok(page.document.querySelector('section.c2 .judge[data-ji]'), 'タスク欄の判定のボタン');
-  // 位置は今のバッジの行と同じ（「ブランチ」の後、「ワークフロー」の前）
-  const branch = oneRow(page, 'ブランチ'), wf = oneRow(page, 'ワークフロー');
+  // 位置は今のバッジの行と同じ（ブランチなどの丸い枠の後、「ワークフロー」の前）
+  const [branch] = chipsOf(page, 'ブランチ'), wf = oneRow(page, 'ワークフロー');
+  assert.ok(branch?.inner.includes(BRANCH), '「ブランチ」の枠がある');
   assert.ok(branch.end <= run.start && run.end <= wf.start, '「ブランチ」→「run」→「ワークフロー」の順');
 });
 
@@ -628,10 +633,10 @@ for (const search of ['', '?demo=1']) {
 
 // リモートの run は、slug が割り当てと同時にタスクに書かれるので、run_slug の無いタスク（やり直し待ち）はその run のものではない
 for (const search of ['', '?demo=1']) {
-  test(`やり直し待ちのリモートのタスク（run_slug が無い）では、前の run に「タスク」の行も「ブランチ」の行も出さない${search ? '（?demo=1）' : ''}`, async () => {
+  test(`やり直し待ちのリモートのタスク（run_slug が無い）では、前の run に「タスク」の行も「ブランチ」の枠も出さない${search ? '（?demo=1）' : ''}`, async () => {
     const page = await pageWithTask({ status: 'pending', run_slug: '', branch: '' }, { meta: { runSlug: 'remote-a' }, search });
     oneRow(page, 'run');
-    assert.deepEqual([rowsOf(page, 'タスク'), rowsOf(page, 'ブランチ')], [[], []]);
+    assert.deepEqual([rowsOf(page, 'タスク'), chipsOf(page, 'ブランチ')], [[], []]);
   });
 }
 
@@ -2042,12 +2047,12 @@ async function pageWithSteps(steps) {
   await page.ctx.tick();
   return page;
 }
-// 「step」の行の値（行が無ければ null）。FakeDocument は文字のノードを持たないので、#app の HTML から読む
+// 「step」の行の値（行が無ければ null）。縦線で区切った項目の間は ' | ' にする。FakeDocument は文字のノードを持たないので、#app の HTML から読む
 function stepRowText(page) {
   const html = page.document.getElementById('app').innerHTML;
   const rows = [...html.matchAll(/<div class="row\b[^"]*"[^>]*><span class="k">step<\/span><span>([\s\S]*?)<\/span><\/div>/g)];
   assert.ok(rows.length <= 1, '「step」の行は 1つだけ');
-  return rows.length ? unescapeHtml(rows[0][1].replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim() : null;
+  return rows.length ? unescapeHtml(rows[0][1].replaceAll('</span> <span class="sp">', ' | ').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim() : null;
 }
 // タスク欄のバー。区切りの状態のクラスと、名前の並び（いまの step の名前は now の付いたもの）
 function stepBar(page) {
@@ -2069,9 +2074,9 @@ function stepBar(page) {
 }
 const RUNNING_AT_REVIEW = { segments: segsOf(['done', 'pending', 'done', 'done', 'run']), stepName: 'peer-review', stepIndex: 5, stepCount: 7, meta: { status: 'running', currentStep: 'develop' } };
 
-test('タスク欄の「step」の行は「いまの step の名前 · Nstep経過」（N はこの run で何個目の step か）で、何番目・上限（max_steps）は出さない', async () => {
+test('タスク欄の「step」の行は「いまの step の名前 | Nstep経過」（N はこの run で何個目の step か）で、何番目・上限（max_steps）は出さない', async () => {
   const page = await pageWithSteps(RUNNING_AT_REVIEW);
-  assert.equal(stepRowText(page), 'peer-review · 7step経過');
+  assert.equal(stepRowText(page), 'peer-review | 7step経過');
   assert.equal(/<span class="k">イテレーション<\/span>/.test(page.document.getElementById('app').innerHTML), false, '「イテレーション」の行は「step」の行に置き換わった');
 });
 
@@ -2205,7 +2210,7 @@ test('完了した run の「step」の行は、最後の step の名前を出�
 
 test('積み直した run の「step」の行は、前の run の続きの番号（currentIteration）ではなく、この run で始まった step の数を出す。完了した run も同じ', async () => {
   const steps = { ...RUNNING_AT_REVIEW, stepCount: 5, meta: { status: 'running', currentStep: 'develop', currentIteration: 8 } };
-  assert.equal(stepRowText(await pageWithSteps(steps)), 'peer-review · 5step経過');
+  assert.equal(stepRowText(await pageWithSteps(steps)), 'peer-review | 5step経過');
   assert.equal(stepRowText(await pageWithSteps({ ...steps, meta: { ...steps.meta, status: 'completed' } })), '5stepで完了');
 });
 
@@ -2217,29 +2222,29 @@ test('何個目の step か分からない run（stepCount が null）は、い�
   assert.equal(stepRowText(page), '完了');
 });
 
-test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 · Nstep経過」', async () => {
+test('区切りが無い（yaml から作れない）ときは、バーも名前の行も出さず、値は「いまの step の名前 | Nstep経過」', async () => {
   const page = await pageWithSteps({ segments: [], stepName: 'plan', stepIndex: null, stepCount: 1, meta: { status: 'running', currentStep: 'develop' } });
   assert.deepEqual(stepBar(page), { bar: null, names: null });
-  assert.equal(stepRowText(page), 'plan · 1step経過');
+  assert.equal(stepRowText(page), 'plan | 1step経過');
 });
 
-test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「Nstep経過」だけにする（先頭に「·」を出さない）', async () => {
+test('いまの step の名前がまだ無い run（step_start も currentStep も無い）は、値を「Nstep経過」だけにする（空の項目と区切りを出さない）', async () => {
   const page = await pageWithSteps({ segments: [], stepName: null, stepIndex: null, stepCount: 1, meta: { status: 'running' } });
   assert.equal(stepRowText(page), '1step経過');
 });
 
-test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 · Nstep経過」', async () => {
+test('いまの step がどの区切りにも当たらないときは、バーは全部 pending のまま出し、値は「いまの step の名前 | Nstep経過」', async () => {
   const page = await pageWithSteps({ segments: segsOf(['pending', 'pending', 'pending'], ['plan', 'implement', 'review']), stepName: 'zzz', stepIndex: null, stepCount: 1, meta: { status: 'running' } });
   const b = stepBar(page);
   assert.deepEqual(b.bar, ['pending', 'pending', 'pending']);
   assert.deepEqual(b.now, []);
-  assert.equal(stepRowText(page), 'zzz · 1step経過');
+  assert.equal(stepRowText(page), 'zzz | 1step経過');
 });
 
 test('step の名前（yaml・ログ由来）は HTML として解釈せず、文字のまま出す', async () => {
   const page = await pageWithSteps({ segments: [{ name: '<i>x</i>', state: 'run' }], stepName: '<i>x</i>', stepIndex: 1, stepCount: 1, meta: { status: 'running' } });
   assert.equal(page.document.querySelectorAll('section.c2 i').length, 0, '<i> の要素ができていない');
-  assert.equal(stepRowText(page), '<i>x</i> · 1step経過');
+  assert.equal(stepRowText(page), '<i>x</i> | 1step経過');
   assert.deepEqual(stepBar(page).names, ['<i>x</i>']);
 });
 
@@ -2253,5 +2258,5 @@ test('2秒ごとの再描画で区切りの状態が変わっても、バーと�
   assert.deepEqual(b.bar, ['done', 'run', 'run', 'run', 'run']);
   assert.deepEqual(b.names, SEGS_5);
   assert.deepEqual(b.now, ['replan']);
-  assert.equal(stepRowText(page), 'replan · 8step経過');
+  assert.equal(stepRowText(page), 'replan | 8step経過');
 });

@@ -58,14 +58,19 @@
   /* リポジトリ・Issue・PR のリンク。レポートのリンク（button.rep）と同じ見た目にする */
   .row a { color:var(--acc); text-decoration:none; }
   .row a:hover { text-decoration:underline; }
-  /* run の詳細の「マネージャー」の行のボタン（一覧のそのマネージャーのタブへのリンク）。ヘッダーの「直近の run」（button と #latest の指定）と同じ丸い枠にする。
+  /* 「タスク」の欄の、タスクの所属と参照先（マネージャー・リポジトリ・Issue・PR・ブランチ）。ヘッダーの「直近の run」（button と #latest の指定）と同じ丸い枠に入れて並べる。
      長い名前は切らずに折り返す（「タスク」の枠からはみ出さないよう、縮めて単語の途中でも折り返す）。
-     角の丸みは 999px ではなく 14px にする。1行の高さ（約25px）の半分以上なので同じ丸い枠になり、折り返して数行になったときに楕円になって文字が枠の外に出ない。
-     枠が細いときは、見出しの横で 1文字ずつの縦長にならないよう、行を折り返して次の行に出す。
-     折り返すかは包み（.mgrv）の基準の幅 10em で決める（ボタン自身の幅で決めると、広い枠でも長い名前なら次の行に回るため） */
-  .row:has(> .mgrv) { flex-wrap:wrap; }
-  .row .mgrv { flex:1 1 10em; min-width:0; display:flex; justify-content:flex-end; }
-  .row a.mgr { display:inline-flex; align-items:center; gap:4px; min-width:0; padding:2px 10px; border:1px solid var(--line); border-radius:14px; font-size:12px; color:var(--fg); text-align:left; overflow-wrap:anywhere; }
+     角の丸みは 999px ではなく 14px にする。1行の高さ（約25px）の半分以上なので同じ丸い枠になり、折り返して数行になったときに楕円になって文字が枠の外に出ない */
+  .row.chips { flex-wrap:wrap; justify-content:flex-start; gap:6px; padding:8px 0; }
+  .row .chip { display:inline-flex; align-items:center; gap:4px; min-width:0; padding:2px 10px; border:1px solid var(--line); border-radius:14px; font-size:12px; text-align:left; overflow-wrap:anywhere; }
+  .row a.chip { color:var(--fg); }
+  .chip > span { min-width:0; }
+  /* 再開した run の、前の run へのリンク。下の丸い枠と 1つのまとまりに見せるため、線を引かない */
+  .row.from { border-bottom:none; padding-bottom:0; }
+  /* 薄い縦線で区切って並べる項目。線は各項目の左に引き、行の先頭（折り返した先頭も）の線は、左にはみ出させて切り取る。切り取る範囲は、中のリンクのフォーカスの枠が欠けないよう、左以外を広げる */
+  .seps { display:inline-flex; flex-wrap:wrap; margin-left:-10px; clip-path:inset(-4px -4px -4px 2px); }
+  .seps > .sp { min-width:0; margin:1px 0; padding:0 9px; border-left:1px solid rgba(233,245,238,.25); line-height:1.35; overflow-wrap:anywhere; }
+  .seps > .sp:last-child { padding-right:0; }
   /* rule 名が長いこともある（実装系は文章）。横幅を広げず … で切り、全文は hover と詳細モーダルで */
   button.judge { font:inherit; margin:0; background:none; text-align:left; display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:4px; font-size:11.5px; color:var(--fg); cursor:pointer; text-decoration:none; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   button.judge:hover { border-color:var(--acc); }
@@ -240,18 +245,23 @@
   /* 「いま実行中」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
   .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
   .rh:first-child { margin-top:0; }
-  /* タスクの 1行（状態・タイトル・補足）。タイトルは切らずに折り返す。補足は右に寄せ、長いときは行の 4割までで折り返す */
-  .trow { display:grid; grid-template-columns:5em minmax(0,1fr) fit-content(40%); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
+  /* タスクの 1行（状態・タイトルと、その下の補足）。タイトルは切らずに折り返す。補足は、項目が増えてもタイトルの幅を狭めないよう、どの幅でもタイトルの下に出す */
+  .trow { position:relative; display:grid; grid-template-columns:5em minmax(0,1fr); align-items:baseline; column-gap:12px; padding:9px 12px; border:1px solid transparent; border-radius:8px; color:var(--fg); text-decoration:none; }
   /* run の詳細を開ける行は、行全体を枠で囲んでボタンに見せる。枠の色は「全体」のカードと同じ。開けない行（待機中など）は枠を出さず、文字の位置だけそろえる */
-  a.trow { border-color:rgba(233,245,238,.4); background:#0d110f; }
-  a.trow:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
+  a.trow, .trow.open { border-color:rgba(233,245,238,.4); background:#0d110f; }
+  a.trow:hover, .trow.open:hover { border-color:var(--fg); background:rgba(233,245,238,.06); }
   .trows { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
   /* 行の状態は、色の付いた文字だけにする（.badge の丸い地と余白を外す） */
   .trow .badge { padding:0; border-radius:0; background:none; overflow-wrap:anywhere; }
   .trow .b-pending { color:var(--dim); }
   .trow .b-exceeded { color:var(--err); }
   .trow .tt { overflow-wrap:anywhere; }
-  .trow .ts { color:var(--dim); font-size:12.5px; text-align:right; overflow-wrap:anywhere; }
+  .trow .ts { grid-column:2; justify-self:start; margin-top:4px; color:var(--dim); font-size:12.5px; }
+  /* 前の run へのリンクがある行: 行のどこを押してもタイトルのリンクが開くよう、押せる範囲を行全体に広げる。前の run へのリンクは、その手前に出す */
+  .trow a.tt { color:inherit; text-decoration:none; }
+  .trow a.tt::after { content:''; position:absolute; inset:0; border-radius:8px; }
+  .trow a.from { position:relative; z-index:1; color:var(--acc); text-decoration:none; }
+  .trow a.from:hover { text-decoration:underline; }
   .filters { display:flex; flex-wrap:wrap; gap:6px; }
   .filters button { border-radius:999px; font-size:12px; color:var(--dim); white-space:nowrap; }
   .filters button[aria-pressed="true"] { color:var(--fg); background:rgba(115,205,162,.12); border-color:var(--ok); }
@@ -300,7 +310,7 @@
   .tabc:has(> .mdock) > :nth-last-child(2) { margin-bottom:40px; }
   .tabc:has(> .mdock) > .goal :is(a, button) { scroll-margin-bottom:64px; }
   .tabc:has(> .mdock.open) > .goal :is(a, button) { scroll-margin-bottom:calc(66vh + 20px); }
-  /* 幅が狭いとき: タブを上に移して横に並べ（入りきらない分は折り返す）、選んでいるタブは下の線を緑にする。補足はタイトルの下に出す */
+  /* 幅が狭いとき: タブを上に移して横に並べ（入りきらない分は折り返す）、選んでいるタブは下の線を緑にする。ゴールの下の行は字下げしない */
   @media (max-width:720px) {
     body.list-page main { flex-direction:column; }
     .tabs { width:auto; flex-direction:row; flex-wrap:wrap; align-items:stretch; padding:4px 12px 0; border-right:none; border-bottom:1px solid var(--line); }
@@ -314,8 +324,6 @@
     .mdone { padding:12px 16px; }
     .mdl { padding:12px 12px 16px; }
     .goal .trows, .goal .more { margin-left:0; }
-    .trow { grid-template-columns:5em minmax(0,1fr); }
-    .trow .ts { grid-column:2; margin-top:4px; text-align:left; }
   }
   /* run の詳細の幅が狭いとき: 横に並べると「タスク」の中身が枠からはみ出すので、枠を縦に1列で並べる。
      「タスク」の高さは中身に合わせる（app.js が style 属性に書く上段の高さは、タイムラインにだけ使う。属性の指定に勝つため !important にする） */
