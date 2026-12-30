@@ -1,17 +1,17 @@
 // 実行: node --test test/task-list-page.test.js
-// タスクの一覧のページ（/。Issue #57・#82）: URL ごとに開くページ、ヘッダーの並び、左のタブ（全体・マネージャーごと・バラ）と数、「全体」のカードと「いま実行中」、
+// タスクの一覧のページ（/。Issue #57・#82）: URL ごとに開くページ、ヘッダーの並び、左のタブ（全体・マネージャーごと・バラ）と数、「全体」の表と「いま実行中」、
 // ゴールの小見出しとタスクの行、たたみ方、タブの中の絞り込みと件数、失敗の件数の数え方、URL のタブ、
 // 2秒ごとの再描画でタブ・絞り込み・開いた状態・フォーカス・スクロール位置が消えないこと、?demo=1 で実名が残らないこと、
 // run の詳細の「タスク」の枠から、そのタスクのマネージャーのタブへ戻る「マネージャー」のボタン、左のタブの長い名前の出し方（真ん中の省略・吹き出し・読み上げ）。
 // テストごとに一時ディレクトリへ takt のファイルを置いて bin/takt-dashboard を起動し（task-list-world.js）、/ の HTML の <script> を node:vm で動かす。
 // document は fake-dom.js の FakeDocument。一覧のデータは起動中のサーバーから取り、再描画のテストは、置いたファイルを書き換えてから 2秒ごとの処理（setInterval に渡された関数）を呼ぶ。
 // 画面の要素は次のクラスで探す（実装はこのクラスを付ける）:
-//   .tab  左のタブ 1つ（role="tab"。選んでいるタブは aria-selected="true"）   .sum  「全体」のカード（マネージャー・バラが 1つずつの <button>。名前は .sumn、件数は .sv）
+//   .tab  左のタブ 1つ（role="tab"。選んでいるタブは aria-selected="true"）   .sum  「全体」の表（マネージャー・バラが 1つずつの <button>。名前は .sumn、件数は .sv）
 //   .trow  タスクの 1行（run がある行は <a href="/?run=…">）   .goal  ゴールの小見出しとその下の行のまとまり   .go  ゴールの目的   .badge  状態の印
 //   #app .filters  タブの中の絞り込み（<button>）   #tasksec a.chip  run の詳細の「マネージャー」のボタン（<a href="/?tab=…">）
 // タブの名前・行のタイトル・カードの名前は、それだけを文字に持つ要素に入れる（数や補足とつながった文字からは探さない）。
 // たたみの行（「ほか N件を表示」など）は文言で探す。
-// レイアウトは計算しないので、線・色・折り返し・720px 以下の配置は確かめない（「マネージャー」のボタン・左のタブの名前・「全体」のカードの名前の折り返しと幅は、app.css の指定の文字を見る）
+// レイアウトは計算しないので、線・色・折り返し・720px 以下の配置は確かめない（「マネージャー」のボタン・左のタブの名前・「全体」の表の名前の折り返しと幅は、app.css の指定の文字を見る）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -161,7 +161,7 @@ function urlState(u) {
   return { path: q < 0 ? u : u.slice(0, q), tab: params.get('tab'), filter: params.get('filter') };
 }
 
-// ----- 「全体」のカード -----
+// ----- 「全体」の表 -----
 const SUM_COLS = ['実行中', '失敗', '待機中', '完了'];
 // [名前, { 実行中, 失敗, 待機中, 完了 }] をカードの順に返す。0件は、数字でなければ 0 と読む（「–」でも空でも）
 function sumRows(page) {
@@ -580,7 +580,7 @@ test('?demo=1 では、ヘッダーのロゴで一覧に戻っても ?demo=1 が
 
 // ---------- 左のタブの長い名前 ----------
 // 長い名前は、折り返さずに真ん中を「…」で省略して 1行に収め、末尾の 8文字は必ず残す。全文は吹き出しで出し、読み上げる名前も全文にする。件数は省略しない。
-// 「全体」のカードでは省略せずに折り返す。レイアウトは計算しないので、幅（広い幅ではタブの列、720px 以下では 110px）と「…」の前後のすき間は、app.css の指定の文字で見る
+// 「全体」の表では省略せずに折り返す。レイアウトは計算しないので、幅（広い幅ではタブの列、720px 以下では 110px）と「…」の前後のすき間は、app.css の指定の文字で見る
 
 // 先頭が同じで末尾だけが違う、リポジトリごとのマネージャー 2つ。api-server には実行中のタスクがあり（タブに件数が出る）、web-client は待機中だけ（件数が出ない）
 const LONG_PREFIX = 'sample-shared-prefix-repository-name-for-the-company-';
@@ -667,7 +667,7 @@ test('左のタブの長い名前は、真ん中を「…」で省略しても�
   }
 });
 
-test('左のタブの名前の指定は、折り返さず 1行に収め、720px 以下では名前の幅を 110px までにする。「全体」のカードの名前は省略せずに折り返す', () => {
+test('左のタブの名前の指定は、折り返さず 1行に収め、720px 以下では名前の幅を 110px までにする。「全体」の表の名前は省略せずに折り返す', () => {
   const rules = cssRules();
   const tabRules = rules.filter((r) => isTabSel(r.sel));
   const show = (rs) => rs.map((r) => (r.media ? r.media + ' ' : '') + r.sel + ' { ' + r.body + ' }').join(' / ');
@@ -677,13 +677,13 @@ test('左のタブの名前の指定は、折り返さず 1行に収め、720px 
   assert.ok(tabRules.some((r) => !r.media && /white-space\s*:\s*(?:nowrap|pre)\s*(?:;|$)/.test(r.body)), '左のタブの名前を 1行に収める指定が無い: ' + show(tabRules));
   const narrow = tabRules.filter((r) => /max-width\s*:\s*720px/.test(r.media));
   assert.ok(narrow.some((r) => /(?:^|;)\s*(?:max-)?width\s*:\s*110px/.test(r.body)), '720px 以下で名前の幅を 110px までにする指定が無い: ' + show(narrow));
-  // 「全体」のカードの名前（.sumn）は、折り返す指定のまま、1行に収めて切る指定を足さない
+  // 「全体」の表の名前（.sumn）は、折り返す指定のまま、1行に収めて切る指定を足さない
   const sumRules = rules.filter((r) => /\.sumn\b/.test(r.sel));
-  assert.ok(sumRules.some((r) => /overflow-wrap\s*:\s*anywhere/.test(r.body)), '「全体」のカードの名前を折り返す指定が無い: ' + show(sumRules));
+  assert.ok(sumRules.some((r) => /overflow-wrap\s*:\s*anywhere/.test(r.body)), '「全体」の表の名前を折り返す指定が無い: ' + show(sumRules));
   for (const r of sumRules) assert.doesNotMatch(r.body, /white-space\s*:\s*nowrap|text-overflow\s*:\s*ellipsis/, r.sel);
 });
 
-test('「全体」のカードでは、長い名前を省略せず、全文を名前のボタンの文字にする', async (t) => {
+test('「全体」の表では、長い名前を省略せず、全文を名前のボタンの文字にする', async (t) => {
   const w = await longNameWorld(t);
   const page = await openOverflowingList(w);
   const names = shown(page.app, '.sum .sumn').map(textOf);
@@ -1360,7 +1360,7 @@ function failedCountWorld(t) {
 }
 const FAILED_COUNT_SUM = [['m1', { '実行中': 2, '失敗': 1, '待機中': 1, '完了': 7 }], [LOOSE, { '実行中': 1, '失敗': 1, '待機中': 1, '完了': 25 }]];
 
-test('タブと「全体」のカードの「失敗」は、たたんでいない失敗だけを数える（終わったゴールの失敗・バラの古い失敗・やり直したタスクの前の run は数えない）。「実行中」「待機中」「完了」は、たたんだ分も数える。タブの数は、読み上げでも実行中・失敗のどちらの件数か分かる', async (t) => {
+test('タブと「全体」の表の「失敗」は、たたんでいない失敗だけを数える（終わったゴールの失敗・バラの古い失敗・やり直したタスクの前の run は数えない）。「実行中」「待機中」「完了」は、たたんだ分も数える。タブの数は、読み上げでも実行中・失敗のどちらの件数か分かる', async (t) => {
   const w = failedCountWorld(t);
   await w.start();
   const page = await openList(w);
@@ -1438,7 +1438,7 @@ test('絞り込みを選ぶと、開いているタブの中の、その状態�
   assert.deepEqual(pressedFilters(page), ['失敗']);
   assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
   assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'loose', filter: 'failed' });
-  // 「全体」のカードと「いま実行中」は、選んだ絞り込みにかかわらず同じ
+  // 「全体」の表と「いま実行中」は、選んだ絞り込みにかかわらず同じ
   await openTab(page, ALL);
   assert.deepEqual(sumRows(page), STANDARD_SUM);
   assert.deepEqual(shownLabels(page.app, LABELS), ['A 実行']);
@@ -1457,7 +1457,7 @@ test('一覧を ?tab= と ?filter= 付きで開くと、そのタブをその絞
   assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
 });
 
-test('マネージャーのタブの絞り込みの件数には、やり直したタスクの前の run を入れない（タブと「全体」のカードと同じ数え方）。前の run は、今と同じく、たたんだ中から開ける', async (t) => {
+test('マネージャーのタブの絞り込みの件数には、やり直したタスクの前の run を入れない（タブと「全体」の表と同じ数え方）。前の run は、今と同じく、たたんだ中から開ける', async (t) => {
   const w = failedCountWorld(t);
   await w.start();
   const page = await openListAt(w, 'm1');
@@ -1713,7 +1713,7 @@ test('タブを選んだ後に応答が変わって描き直されても、同�
   assert.equal(typeof last[0] === 'object' ? last[0].top : last[1], 321);
 });
 
-test('「全体」のカードにフォーカスがあるときに応答が変わって描き直されても、フォーカスは同じ行に残る', async (t) => {
+test('「全体」の表にフォーカスがあるときに応答が変わって描き直されても、フォーカスは同じ行に残る', async (t) => {
   const { w, gamma } = await standardWorld(t);
   const page = await openList(w);
   sumButton(page, 'gamma').focus();
@@ -1982,7 +1982,7 @@ test('フォーカスしている行が、描き直しでたたまれて消え�
   assert.equal(activeOf(page)?.dataset?.tip, '全体');
 });
 
-test('狭い幅で件数を縦に並べる指定は、「全体」のカードだけに効かせる（run の詳細の経路も .sv を使うため）', () => {
+test('狭い幅で件数を縦に並べる指定は、「全体」の表だけに効かせる（run の詳細の経路も .sv を使うため）', () => {
   const leaked = cssRules().filter((x) => /(^|,)\s*\.sv\s*(,|$)/.test(x.sel)).map((x) => x.sel);
   assert.deepEqual(leaked, []);
 });
@@ -2052,7 +2052,7 @@ async function demoWorld(t) {
 }
 const DEMO_REPO_TAB = 2;
 
-test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・PR の番号・タブの名前・「全体」のカードの名前・パスが、どのタブを開いても、文字にも属性（aria-label・title・リンク先など）にも残らない', async (t) => {
+test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・PR の番号・タブの名前・「全体」の表の名前・パスが、どのタブを開いても、文字にも属性（aria-label・title・リンク先など）にも残らない', async (t) => {
   const { w, secrets: SECRETS } = await demoWorld(t);
   // 文字と属性の値を 1つずつ取り出し、実名を含むものを集める（大文字・小文字は区別しない）
   const leaks = (page) => {
@@ -2086,7 +2086,7 @@ test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・
   assert.deepEqual(demo.map(({ rows: r, goals, sum }) => [r, goals, sum]), real.map(({ rows: r, goals, sum }) => [r, goals, sum]));
 });
 
-test('?demo=1 では、リポジトリごとのマネージャーのタブを、クリック・「全体」のカード・上下の矢印キー・絞り込みのどれで開いても、URL にリポジトリの名前もパスも書かず、その URL で開き直すと同じタブを開く。ワークスペースとバラの URL は変えない', async (t) => {
+test('?demo=1 では、リポジトリごとのマネージャーのタブを、クリック・「全体」の表・上下の矢印キー・絞り込みのどれで開いても、URL にリポジトリの名前もパスも書かず、その URL で開き直すと同じタブを開く。ワークスペースとバラの URL は変えない', async (t) => {
   const { w, repoB, secrets } = await demoWorld(t);
   // ?demo=1 では名前が置き換わるので、タブ・カードは並びで選ぶ
   const isNthSelected = (page, i) => tabs(page)[i].getAttribute('aria-selected') === 'true';

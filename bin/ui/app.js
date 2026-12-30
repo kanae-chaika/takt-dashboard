@@ -742,7 +742,7 @@ async function tick(){
     chip('リポジトリ', ICON_REPO + '<span>' + extLink(st.repoUrl, st.repo) + '</span>'),
     task && task.issues && task.issues.length ? chip('Issue', '<span>Issue ' + task.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ') + '</span>') : '',
     task && task.pr ? chip('PR', '<span>PR ' + extLink(task.pr.url, task.pr.number ? '#'+task.pr.number : task.pr.url) + '</span>') : '',
-    task && task.branch ? chip('ブランチ', '<span>' + esc(task.branch) + '</span>') : '',
+    task && task.branch ? chip('ブランチ', ICON_BRANCH + '<span>' + esc(task.branch) + '</span>') : '',
   ].filter(Boolean).join(' ') + '</div>';
   const from = st.resumedFrom, fromText = from ? '↩ ' + esc(resumedLongText(from)) : '';
   const resumedRow = from ? '<div class="row from">' + (from.runDir ? '<a href="' + escA(runHref(from.runDir)) + '">' + fromText + '</a>' : '<span class="k">' + fromText + '</span>') + '</div>' : '';
@@ -816,7 +816,7 @@ const mgrTab = (m) => m.kind + ':' + m.key;
 const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
 const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
-// 「全体」のカードの件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
+// 「全体」の表の件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
 const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
@@ -827,7 +827,8 @@ const isGoalFinished = (g) => g.status === 'completed' || isGoalAborted(g);
 const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20, FILTER_MAX = 20;
 const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
 const ICON_ALL = iconSvg('<rect x="2" y="2" width="5" height="7" rx="1"/><rect x="9" y="2" width="5" height="4" rx="1"/><rect x="2" y="11" width="5" height="3" rx="1"/><rect x="9" y="8" width="5" height="6" rx="1"/>');
-const ICON_REPO = iconSvg('<path d="M3 12.5V3a1.5 1.5 0 0 1 1.5-1.5H13v13H4.5a1.5 1.5 0 0 1 0-3H13"/>');
+const ICON_REPO = iconSvg('<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.6l1.6 2h5.8a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>');
+const ICON_BRANCH = iconSvg('<circle cx="4.5" cy="3.2" r="1.7"/><circle cx="4.5" cy="12.8" r="1.7"/><circle cx="11.5" cy="5" r="1.7"/><path d="M4.5 4.9v6.2M11.5 6.7c0 2.6-7 1.6-7 4.4"/>');
 const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>');
 // 点は、長さの無い線を丸い端で描く（.ic は塗らずに線で描くため）
 const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
@@ -918,7 +919,7 @@ function mgrGoals(m, filter){
   const isFolded = (g) => isGoalFinished(g) && !pick(g).some((x) => x.group === 'running' && !x.isOldRun);
   return { open: goals.filter((g) => !isFolded(g)), done: goals.filter(isFolded) };
 }
-// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」のカードの両方に使う。
+// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」の表の両方に使う。
 // failed は、絞り込みが「すべて」で、どのたたみも閉じているときに見える失敗だけ（たたんだ古い失敗で赤い数を出し続けないため。たたみを開いても、絞り込んでも変えない）。
 // ほかは、たたんだ分も数える。やり直したタスクの前の run は、ゴールの「完了した数 / タスクの数」と同じく、タスクの数に入れない
 function tabSummaries(d){
@@ -930,7 +931,7 @@ function tabSummaries(d){
   if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
   return out;
 }
-// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」のカード（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
+// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」の表（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
 function filterCounts(d, tab){
   const tasks = (tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks)).filter((x) => !x.isOldRun);
   return Object.fromEntries(FILTERS.map(([key]) => [key, key === 'all' ? tasks.length : countOf(tasks, key)]));
@@ -1047,7 +1048,7 @@ function tabHtml(tab, icon, name, counts){
 // タブの中の絞り込みのボタン。counts は filterCounts の件数
 const filtersHtml = (counts) => '<div class="filters" role="group" aria-label="状態で絞り込む">' + FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + counts[key] + '</button>').join('') + '</div>';
 const NO_MATCH = '<div class="muted">この状態のタスクはありません</div>';
-// 「全体」のタブ。上は、マネージャーとバラを 1つずつ枠で囲んだ件数のカード（押すと、そのタブを開く）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数はカードで分かるため）
+// 「全体」のタブ。上は、マネージャーとバラを 1行ずつ並べた件数の表（行を押すと、そのタブを開く）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数は表で分かるため）
 function allHtml(d, sums){
   if (!sums.length) return '<div class="muted">takt のタスクが見つかりません</div>';
   const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
@@ -1312,7 +1313,7 @@ function startListPage(){
   };
   document.addEventListener('click', (e) => {
     if (!listData || !e.target.closest) return;
-    // 左のタブと、「全体」のカード。カードは押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
+    // 左のタブと、「全体」の表の行。行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
     const t = e.target.closest('[data-tab]');
     if (t) { const tab = listKeys.tab[Number(t.dataset.tab)]; selectTab(tab, t.matches('.tab') ? undefined : tabFocusKey(tab)); return; }
     const go = e.target.closest('button.go'); if (go) { openGoalText(go); return; }
