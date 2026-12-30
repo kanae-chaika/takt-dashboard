@@ -589,10 +589,12 @@ function demoize(st){
     if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: st.currentTask.branch ? 'takt/123-sample-task' : '', issue: 123, raw: '',
       issues: (st.currentTask.issues || []).map((it, i) => { const n = i ? 124 + i : 123; return { number: n, url: it.url ? DEMO_REPO_URL + '/issues/' + n : null }; }),
       pr: st.currentTask.pr ? { number: 124, url: st.currentTask.pr.url ? DEMO_REPO_URL + '/pull/124' : null } : null,
+      worker_name: demoWorkerName(st.currentTask.worker_name),
       // 失敗の理由は gh pr create --title <タスク名> などの実名を含むので、理由の有無だけを保つ
       failure_error: st.currentTask.failure_error ? 'Push to main repo failed after commit creation.' : '',
       run_slug: !isTaskOfRun ? 'other-task' : st.currentTask.run_slug ? 'sample-task' : st.currentTask.run_slug });
   }
+  if (st.resumedFrom) st.resumedFrom.runDir = null; // リンク先のパスに実名が入る
   if (st.manager) demoManager(st.manager); // 「マネージャー」の行の名前とタブの値。一覧（demoizeList）と同じマネージャーには同じ値にする
 
   (st.runs || []).forEach((r, i) => { r.label = (r.label && r.label.startsWith('UI: ') ? 'UI: ' : '') + 'サンプルタスク ' + (i + 1); });
@@ -625,6 +627,15 @@ function selectRun(v){
   selectedRun = v; lastRaw = null; showRunUrl(v); tick(); }
 function showRunUrl(v){ history.replaceState(null, '', (v ? '?run='+encodeURIComponent(v) : location.pathname) + (DEMO ? (v ? '&' : '?') + 'demo=1' : '')); }
 const slugTitle = (slug) => slug.replace(/^\d{8}-\d{6}-/,''); // run の slug から先頭の日時を外す
+// 項目を薄い縦線で区切って並べる（parts は HTML。空のものは除く）。線は CSS（.seps）で引く。間の空白は、読み上げとコピーで文字がつながらないように入れる
+const sepsHtml = (parts, attrs = '') => '<span class="seps' + attrs + '">' + parts.filter(Boolean).map((p) => '<span class="sp">' + p + '</span>').join(' ') + '</span>';
+// 再開した run の前の run（サーバーの resumedFromOf）を表す文言。前の run は、失敗・中断とは限らない（完了した run の後に積み直したタスクもある）ので、状態に合わせる
+const RESUMED_FROM = { failed: '失敗', interrupted: '中断', aborted: '中止', completed: '完了' };
+const resumedText = (r) => (RESUMED_FROM[r.status] ? RESUMED_FROM[r.status] + 'から' : '') + '再開';
+function resumedLongText(r){
+  if (!r.status && !r.startTime) return '再開した run（前の run の記録は見つかりません）';
+  return (RESUMED_FROM[r.status] ? RESUMED_FROM[r.status] + 'した' : '前の') + ' run' + (startAt(r.startTime) ? '（' + startAt(r.startTime) + ' 開始）' : '') + 'から再開';
+}
 function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
 // プルダウンの選択肢の文字。タイトルは RUN_TITLE_MAX 字で切る（長いタイトルでプルダウンが広がり、ヘッダーが折り返すため）。
 // step は出さない（meta.currentStep は最上位の step で、maintenance なら develop のままタスク欄と食い違い、終わった run では最後の step が残るため）
@@ -718,23 +729,32 @@ async function tick(){
   // meta の currentIteration は、積み直した run では前の run の続きの番号なので使わない（サーバーの stepCountOf）
   // 完了した run は、最後の step の名前を出さず「Nstepで完了」にする（最後の step を「いま」のように見せないため。数が分からなければ「完了」だけ）。失敗・中断は、止まった step が分かるよう名前を残す
   const n = a.stepCount;
-  const stepVal = m.status === 'completed' ? (n != null ? esc(n) + 'stepで' : '') + '完了' : [a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : ''].filter(Boolean).join(' · ');
+  const stepVal = m.status === 'completed' ? (n != null ? esc(n) + 'stepで' : '') + '完了' : sepsHtml([a.stepName ? esc(a.stepName) : '', n != null ? esc(n) + 'step経過' : '']);
   // SEG_NAME_MAX より長い名前は「…」になるので、Tab でフォーカスして全部の名前を出せるようにする（短い名前まで Tab の止まる所を増やさない）。
   // 狭い幅で短い名前まで「…」になったときは、描画の後に markCutSteps が測って足す
   // 1列の幅は、一番長い名前が入る幅（長い名前が 1つあるだけで列が減りすぎないよう、SEG_NAME_MAX 文字まで）。ここでは文字数で見積もり、描画の後に fitStepColumns が実際の幅に詰める
   const segCh = Math.min(SEG_NAME_MAX, Math.max(0, ...segs.map((s) => halfWidths(s.name))));
   const stepBar = segs.length ? '<div class="bar" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,' + segCh + 'ch),1fr))">' + segs.map((s, i) => '<div class="step"' + (halfWidths(s.name) > SEG_NAME_MAX ? ' tabindex="0"' : '') + ' data-step="' + escA(s.key ?? i) + '" data-name="' + escA(s.name) + '"><div class="seg seg-' + escA(s.state) + '"></div><div class="seg-name' + (m.status === 'running' && i + 1 === a.stepIndex ? ' now' : '') + '">' + esc(s.name) + '</div></div>').join('') + '</div>' : '';
+  // 「タスク」の欄は高さが決まっているので、タスクの所属と参照先（マネージャー・リポジトリ・Issue・PR・ブランチ）は 1行ずつにせず、丸い枠に入れてタイトルの下に並べる。何の値かは title で補う
+  const task = st.currentTask, chip = (title, html) => '<span class="chip" title="' + title + '">' + html + '</span>';
+  const chips = '<div class="row chips">' + [
+    st.manager && !isFixedRun ? '<a class="chip" title="マネージャー" href="'+escA(listUrl(mgrTab(st.manager), 'all'))+'">'+ICON_MGR+'<span>'+esc(st.manager.name)+'</span></a>' : '',
+    chip('リポジトリ', ICON_REPO + '<span>' + extLink(st.repoUrl, st.repo) + '</span>'),
+    task && task.issues && task.issues.length ? chip('Issue', '<span>Issue ' + task.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ') + '</span>') : '',
+    task && task.pr ? chip('PR', '<span>PR ' + extLink(task.pr.url, task.pr.number ? '#'+task.pr.number : task.pr.url) + '</span>') : '',
+    task && task.branch ? chip('ブランチ', ICON_BRANCH + '<span>' + esc(task.branch) + '</span>') : '',
+  ].filter(Boolean).join(' ') + '</div>';
+  const from = st.resumedFrom, fromText = from ? '↩ ' + esc(resumedLongText(from)) : '';
+  const resumedRow = from ? '<div class="row from">' + (from.runDir ? '<a href="' + escA(runHref(from.runDir)) + '">' + fromText + '</a>' : '<span class="k">' + fromText + '</span>') + '</div>' : '';
   document.getElementById('app').innerHTML = `
     <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>
       <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : slugTitle(m.runSlug))}</div>
-      ${st.manager && !isFixedRun ? '<div class="row"><span class="k">マネージャー</span><span class="mgrv"><a class="mgr" href="'+escA(listUrl(mgrTab(st.manager), 'all'))+'">'+ICON_MGR+'<span>'+esc(st.manager.name)+'</span></a></span></div>' : ''}
-      <div class="row"><span class="k">リポジトリ</span><span>${extLink(st.repoUrl, st.repo)}</span></div>
-      ${st.currentTask && st.currentTask.issues && st.currentTask.issues.length ? '<div class="row"><span class="k">Issue</span><span>'+st.currentTask.issues.map((i) => extLink(i.url, '#'+i.number)).join(' ')+'</span></div>' : ''}
-      ${st.currentTask && st.currentTask.pr ? '<div class="row"><span class="k">PR</span><span>'+extLink(st.currentTask.pr.url, st.currentTask.pr.number ? '#'+st.currentTask.pr.number : st.currentTask.pr.url)+'</span></div>' : ''}
-      ${st.currentTask && st.currentTask.branch ? '<div class="row"><span class="k">ブランチ</span><span>'+esc(st.currentTask.branch)+'</span></div>' : ''}
+      ${resumedRow}
+      ${chips}
       <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>
       ${isTaskOfThisRun(st.currentTask, m) && st.currentTask.status && st.currentTask.status !== m.status ? '<div class="row"><span class="k">タスク</span><span class="taskv"><span class="badge b-'+escA(st.currentTask.status)+'">'+esc(statusLabel(st.currentTask.status))+'</span>'+(st.currentTask.failure_error ? '<span class="err">'+esc(st.currentTask.failure_error)+'</span>' : '')+'</span></div>' : ''}
+      ${st.currentTask && st.currentTask.worker_name ? '<div class="row"><span class="k">ワーカー</span><span class="taskv">'+(isRemoteWorker(st.currentTask.worker_name) ? esc(st.currentTask.worker_name) : 'ローカル')+'</span></div>' : ''}
       <div class="row"><span class="k">ワークフロー</span><span>${esc(m.workflow)}</span></div>
       ${timeRow}
       <div class="row${segs.length ? ' has-bar' : ''}"><span class="k">step</span><span>${stepVal}</span></div>
@@ -796,7 +816,7 @@ const mgrTab = (m) => m.kind + ':' + m.key;
 const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
 const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
-// 「全体」のカードの件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
+// 「全体」の表の件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
 const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
 const GOAL_EXEC = { paused: '一時停止', aborted: '中止' };
@@ -807,6 +827,8 @@ const isGoalFinished = (g) => g.status === 'completed' || isGoalAborted(g);
 const GOAL_DONE_MAX = 3, LOOSE_DONE_MAX = 20, FILTER_MAX = 20;
 const iconSvg = (body) => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
 const ICON_ALL = iconSvg('<rect x="2" y="2" width="5" height="7" rx="1"/><rect x="9" y="2" width="5" height="4" rx="1"/><rect x="2" y="11" width="5" height="3" rx="1"/><rect x="9" y="8" width="5" height="6" rx="1"/>');
+const ICON_REPO = iconSvg('<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.6l1.6 2h5.8a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>');
+const ICON_BRANCH = iconSvg('<circle cx="4.5" cy="3.2" r="1.7"/><circle cx="4.5" cy="12.8" r="1.7"/><circle cx="11.5" cy="5" r="1.7"/><path d="M4.5 4.9v6.2M11.5 6.7c0 2.6-7 1.6-7 4.4"/>');
 const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect x="1.5" y="10.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>');
 // 点は、長さの無い線を丸い端で描く（.ic は塗らずに線で描くため）
 const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
@@ -832,12 +854,16 @@ function demoManager(m){
   else m.name = 'サンプルのワークスペース ' + hashHex(m.key).slice(0, 4);
   return m;
 }
+// タスクを実行したワーカー（tasks.yaml の worker_name）が、登録したリモートワーカーか。builtin は手元のマシンの組み込みワーカーで、takt が登録を認めない名前（takt 0.83.0 の dist/infra/worker-pool/workerRegistry.js）
+const isRemoteWorker = (name) => Boolean(name) && name !== 'builtin';
+// ?demo=1 のワーカーの名前。リポジトリ名と同じく、一覧と run の詳細で同じ値になるよう実名から決める
+const demoWorkerName = (name) => isRemoteWorker(name) ? 'worker-' + hashHex(name).slice(0, 4) : name;
 // ?demo=1: demoize と同じ目的。/api/tasks の応答のうち、画面に出る名前・番号・リンク先を仮の値にする。runDir はパスに実名が入るので、行を run へのリンクにしない。
 // リポジトリごとのマネージャーの key は、タブの値として URL の ?tab= に書かれるので、絶対パスのハッシュにする（ワークスペースの key は takt が振る UUID で、名前もパスも含まないのでそのまま）。
 // 見た順の番号にしないのは、URL で開き直したときに同じリポジトリを指すため（サーバーはマネージャーを状態で並べ替え、ワークスペースに入ったリポジトリのマネージャーは無くなるので、番号は別のマネージャーを指しうる）
 function demoizeList(d){
   let taskNo = 0, goalNo = 0;
-  const demoTask = (x) => Object.assign(x, { repo: demoRepoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null });
+  const demoTask = (x) => Object.assign(x, { repo: demoRepoName(x.repo), label: 'サンプルタスク ' + (++taskNo), slug: 'sample-task', runDir: null, workerName: demoWorkerName(x.workerName), resumedFrom: x.resumedFrom && { ...x.resumedFrom, runDir: null } });
   d.managers.forEach((m) => {
     demoManager(m);
     for (const g of m.goals) {
@@ -893,7 +919,7 @@ function mgrGoals(m, filter){
   const isFolded = (g) => isGoalFinished(g) && !pick(g).some((x) => x.group === 'running' && !x.isOldRun);
   return { open: goals.filter((g) => !isFolded(g)), done: goals.filter(isFolded) };
 }
-// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」のカードの両方に使う。
+// タブ（全体を除く）ごとの名前と件数。タブの数と「全体」の表の両方に使う。
 // failed は、絞り込みが「すべて」で、どのたたみも閉じているときに見える失敗だけ（たたんだ古い失敗で赤い数を出し続けないため。たたみを開いても、絞り込んでも変えない）。
 // ほかは、たたんだ分も数える。やり直したタスクの前の run は、ゴールの「完了した数 / タスクの数」と同じく、タスクの数に入れない
 function tabSummaries(d){
@@ -905,7 +931,7 @@ function tabSummaries(d){
   if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
   return out;
 }
-// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」のカード（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
+// タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」の表（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
 function filterCounts(d, tab){
   const tasks = (tab === 'loose' ? d.loose : mgrOf(d, tab).goals.flatMap((g) => g.tasks)).filter((x) => !x.isOldRun);
   return Object.fromEntries(FILTERS.map(([key]) => [key, key === 'all' ? tasks.length : countOf(tasks, key)]));
@@ -932,16 +958,22 @@ const elapsedText = (x) => minutes(Date.now() - startMs(x.startTime)) + '経過'
 // 行の補足。hasRepo は、先頭にリポジトリ名を付けるか（全体とバラ。マネージャーのタブでは、タブかゴールの小見出しで分かるので付けない）
 function taskSub(x, hasRepo){
   const parts = hasRepo ? [esc(x.repo)] : [];
+  if (isRemoteWorker(x.workerName)) parts.push('ワーカー ' + esc(x.workerName));
   if (x.group === 'pending') parts.push(startAt(x.createdAt) ? startAt(x.createdAt) + ' に追加' : '');
   else if (x.group === 'running') parts.push(esc(x.step), startAt(x.startTime) ? '<span class="lelapsed" data-start="' + escA(x.startTime) + '">' + elapsedText(x) + '</span>' : '');
   else parts.push(startAt(x.startTime), minutes(startMs(x.updatedAt) - startMs(x.startTime)));
-  return parts.filter(Boolean).join(' · ');
+  if (x.resumedFrom) parts.push(x.runDir && x.resumedFrom.runDir ? '<a class="from" href="' + escA(runHref(x.resumedFrom.runDir)) + '">' + resumedText(x.resumedFrom) + '</a>' : resumedText(x.resumedFrom));
+  return sepsHtml(parts, ' ts');
 }
-// タスクの 1行。タイトルは切らずに全文を出す。run がまだ無いタスクはリンクにしない
+// タスクの 1行。タイトルは切らずに全文を出す。run がまだ無いタスクはリンクにしない。
+// 前の run へのリンクがある行は、<a> の中に <a> を置けないので、行ではなくタイトルを <a> にし、その押せる範囲を CSS（.trow.open .tt::after）で行全体に広げる
 function taskRowHtml(x, hasRepo){
-  const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug);
-  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TASK_STATUS[x.status] ?? x.status) + '</span><span class="tt">' + esc(label) + '</span><span class="ts">' + taskSub(x, hasRepo) + '</span>';
-  return x.runDir ? '<a class="trow" href="' + escA(runHref(x.runDir)) + '">' + body + '</a>' : '<div class="trow">' + body + '</div>';
+  const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug), href = x.runDir ? ' href="' + escA(runHref(x.runDir)) + '"' : '';
+  const hasFromLink = Boolean(x.runDir && x.resumedFrom && x.resumedFrom.runDir);
+  const title = hasFromLink ? '<a class="tt"' + href + '>' + esc(label) + '</a>' : '<span class="tt">' + esc(label) + '</span>';
+  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TASK_STATUS[x.status] ?? x.status) + '</span>' + title + taskSub(x, hasRepo);
+  if (hasFromLink) return '<div class="trow open">' + body + '</div>';
+  return x.runDir ? '<a class="trow"' + href + '>' + body + '</a>' : '<div class="trow">' + body + '</div>';
 }
 const moreButton = (kind, attrs, text) => '<button type="button" class="more" data-open="' + kind + '"' + attrs + '>' + text + '</button>';
 // ゴールの目的は 2行で切り、切れたときだけ、押すと全文の表示窓を開くボタンにする（fitGoals）。
@@ -952,7 +984,7 @@ function goalHtml(g, hasRepo){
   // 中止したゴールに残っている status の印（マージ待ちなど）は出さない。マージを待っているように見えるため
   const marks = isGoalAborted(g) ? [[GOAL_EXEC.aborted, 'aborted']] : [[GOAL_STATUS[g.status], g.status], [GOAL_EXEC[g.executionStatus], g.executionStatus]];
   const badges = marks.filter(([text]) => text).map(([text, cls]) => '<span class="badge g-' + cls + '">' + text + '</span>').join(' ');
-  const info = [hasRepo ? esc(g.repo) : '', g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : ''].filter(Boolean).join(' · ');
+  const info = sepsHtml([hasRepo ? esc(g.repo) : '', g.doneCount + ' / ' + g.taskCount, g.pullRequest ? '<span class="pr">PR ' + extLink(g.pullRequest.url, '#' + g.pullRequest.number) + '</span>' : '']);
   return '<div class="goal" tabindex="-1" data-frame="goal"' + at + '><div class="gh"><button type="button" class="go" aria-haspopup="dialog" disabled><span class="got">' + esc(title) + '</span></button><div class="gm">' + badges + ' <span class="muted">' + info + '</span></div></div>'
     + (rows.length ? '<div class="trows">' + rows.map((x) => taskRowHtml(x, false)).join('') + '</div>' : '')
     + (hidden ? moreButton('goal', at, listFilter === 'all' ? 'ほか ' + hidden + '件を表示' : 'すべて表示（ほか ' + hidden + '件）') : '') + (isClosable ? moreButton('goal', at, '閉じる') : '') + '</div>';
@@ -1016,7 +1048,7 @@ function tabHtml(tab, icon, name, counts){
 // タブの中の絞り込みのボタン。counts は filterCounts の件数
 const filtersHtml = (counts) => '<div class="filters" role="group" aria-label="状態で絞り込む">' + FILTERS.map(([key, text]) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (key === listFilter) + '">' + text + ' ' + counts[key] + '</button>').join('') + '</div>';
 const NO_MATCH = '<div class="muted">この状態のタスクはありません</div>';
-// 「全体」のタブ。上は、マネージャーとバラを 1つずつ枠で囲んだ件数のカード（押すと、そのタブを開く）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数はカードで分かるため）
+// 「全体」のタブ。上は、マネージャーとバラを 1行ずつ並べた件数の表（行を押すと、そのタブを開く）。下は、実行中のタスク。絞り込みは置かない（状態ごとの件数は表で分かるため）
 function allHtml(d, sums){
   if (!sums.length) return '<div class="muted">takt のタスクが見つかりません</div>';
   const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
@@ -1059,6 +1091,8 @@ function listFocusKey(el){
   if (el.matches('.go')) return 'objective ' + listKeys.goal[Number(el.closest('[data-frame="goal"]')?.dataset.i)];
   if (el.dataset.frame) return frameFocusKey(el.dataset.frame, el.dataset.frame === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
   if (el.dataset.open) return 'open ' + el.dataset.open + ' ' + (el.dataset.open === 'goal' ? listKeys.goal[Number(el.dataset.i)] : '');
+  // 前の run へのリンクは、前の run の行と href が同じなので、リンクのある行の run で見分ける
+  if (el.matches('.from')) return 'from ' + el.closest('.trow').querySelector('.tt').getAttribute('href');
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）。押せないボタン（2行に収まった目的）はフォーカスを受け取れないので除く
@@ -1281,7 +1315,7 @@ function startListPage(){
   };
   document.addEventListener('click', (e) => {
     if (!listData || !e.target.closest) return;
-    // 左のタブと、「全体」のカード。カードは押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
+    // 左のタブと、「全体」の表の行。行は押すと消えるので、フォーカスを body に落とさないよう、開いたタブへ移す
     const t = e.target.closest('[data-tab]');
     if (t) { const tab = listKeys.tab[Number(t.dataset.tab)]; selectTab(tab, t.matches('.tab') ? undefined : tabFocusKey(tab)); return; }
     const go = e.target.closest('button.go'); if (go) { openGoalText(go); return; }
