@@ -23,3 +23,5 @@
 !facets/instructions/**
 !facets/output-contracts/
 !facets/output-contracts/**
+!/credentials.sample.yaml
+/credentials.yaml
