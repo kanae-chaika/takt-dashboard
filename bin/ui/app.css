@@ -238,18 +238,19 @@
   .sumc:focus-visible { outline-offset:-2px; }
   .sumc:hover { background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
-  .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
+  .svs { display:grid; grid-template-columns:repeat(5,80px); gap:8px; }
   .svs .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
   .sk { color:var(--dim); font-size:12px; white-space:nowrap; }
   .sv:has(.n-none) { opacity:.5; }
   .sv .n-none { color:var(--dim); }
   .sv .n-running { color:var(--run); }
   .sv .n-failed { color:var(--err); }
+  .sv .n-interrupted { color:#f0883e; }
   .sv .n-completed { color:var(--ok); }
   /* 狭い画面では、名前の幅を残すため、件数を項目名の下に置いて列を詰める */
   @media (max-width:900px) {
     .sum { column-gap:16px; }
-    .svs { grid-template-columns:repeat(4,auto); }
+    .svs { grid-template-columns:repeat(5,auto); }
     .svs .sv { flex-direction:column; gap:0; }
   }
   /* 「全体」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
@@ -267,9 +268,10 @@
   .trow .tt { overflow-wrap:anywhere; }
   .trow .failure-reason { display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:3px; font-size:12.5px; color:var(--err); }
   .trow .failure-reason.retry { color:var(--run); }
+  .trow .failure-reason.interrupted { color:#f0883e; }
   .trow .failure-kind { display:flex; align-items:baseline; gap:4px; min-width:0; overflow-wrap:anywhere; }
   .trow .failure-kind .ic { width:13px; height:13px; align-self:flex-start; margin-top:2px; }
-  .trow .failure-action { color:var(--dim); white-space:nowrap; }
+  .trow .failure-action { color:var(--dim); min-width:0; }
   .trow .ts { grid-column:2; justify-self:start; margin-top:4px; color:var(--dim); font-size:12.5px; }
   @media (min-width:1100px) {
     .trow { grid-template-columns:5em minmax(0,1fr) fit-content(50%); }

@@ -1279,8 +1279,8 @@ function managerOf(repoDir, workspaces) {
   const ws = workspaces.find((w) => w.repoDirs.has(repoDir));
   return ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repoDir, name: path.basename(repoDir) };
 }
-// タイルの状態の分類。並び順・画面の件数と絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
-const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
+// タイルの状態の分類。並び順・画面の件数と絞り込みで同じものを使う。中断（interrupted）は、プロセスが落ちて止まっただけなので「失敗」と分ける。残り（failed・exceeded・pr_failed・aborted）は「失敗」
+const tileGroup = (status) => ['pending', 'running', 'completed', 'interrupted'].includes(status) ? status : 'failed';
 const TASK_ONLY_FAILURE_STATUSES = new Set(['exceeded', 'pr_failed']);
 // 同じ失敗の理由が複数の記録にあっても、Issue #101 の表の順で種類を決める。
 const TASK_FAILURE_REASONS = [
@@ -1374,7 +1374,7 @@ function runTile(r, { status, label, repo, isOldRun, workerName, resumedFrom, ta
     startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: isRunning ? listStepName(r) : stringOrNull(r.meta.currentStep),
     // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
     endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt),
-    ...(group === 'failed' ? listFailureOf(status, r.meta, task) : {}) };
+    ...(group === 'failed' || group === 'interrupted' ? listFailureOf(status, r.meta, task) : {}) };
 }
 const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
 // run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
@@ -1382,7 +1382,7 @@ function taskTile(t, label, repo) {
   const status = taskStatus(t), group = tileGroup(status);
   return { status, group, label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), resumedFrom: null, createdAt: dateOrNull(t.created_at),
     startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at),
-    ...(group === 'failed' ? listFailureOf(status, null, t) : {}) };
+    ...(group === 'failed' || group === 'interrupted' ? listFailureOf(status, null, t) : {}) };
 }
 // run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
 const isTaskRun = (t, meta) => t.status !== 'pending' && Boolean(t.run_slug) && t.run_slug === meta.runSlug;

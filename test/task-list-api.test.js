@@ -21,7 +21,7 @@ async function getTasks(w) {
 const goalsOf = (body) => body.managers.flatMap((m) => m.goals);
 const allTiles = (body) => [...goalsOf(body).flatMap((g) => g.tasks), ...body.loose];
 // 状態の分類（group）ごとの件数
-const countsOf = (body) => { const tiles = allTiles(body), n = (group) => tiles.filter((x) => x.group === group).length; return { all: tiles.length, pending: n('pending'), running: n('running'), failed: n('failed'), completed: n('completed') }; };
+const countsOf = (body) => { const tiles = allTiles(body), n = (group) => tiles.filter((x) => x.group === group).length; return { all: tiles.length, pending: n('pending'), running: n('running'), failed: n('failed'), interrupted: n('interrupted'), completed: n('completed') }; };
 const labels = (tiles) => tiles.map((x) => x.label);
 const findGoal = (body, goalId) => { const hits = goalsOf(body).filter((g) => g.goalId === goalId); assert.equal(hits.length, 1, 'goalId ' + goalId + ' のゴールが 1つでない'); return hits[0]; };
 
@@ -352,7 +352,7 @@ test('run が completed でタスクが failed のタイルは failed になり�
   }
   assert.equal(goal.taskCount, 3);
   assert.equal(goal.doneCount, 1);
-  assert.deepEqual(countsOf(body), { all: 6, pending: 0, running: 0, failed: 4, completed: 2 });
+  assert.deepEqual(countsOf(body), { all: 6, pending: 0, running: 0, failed: 4, interrupted: 0, completed: 2 });
 });
 
 test('タスクが failed でも、やり直す前の古い run のタイルは meta.json の completed のままで、完了に数える', async (t) => {
@@ -370,7 +370,7 @@ test('タスクが failed でも、やり直す前の古い run のタイルは 
   assert.deepEqual(goal.tasks.map((x) => [x.runDir, x.status, x.isOldRun]), [[newRun, 'failed', false], [oldRun, 'completed', true]]);
   assert.equal(goal.taskCount, 1);
   assert.equal(goal.doneCount, 0);
-  assert.deepEqual(countsOf(body), { all: 2, pending: 0, running: 0, failed: 1, completed: 1 });
+  assert.deepEqual(countsOf(body), { all: 2, pending: 0, running: 0, failed: 1, interrupted: 0, completed: 1 });
 });
 
 test('run が完了していなければ、タスクが failed でもタイルは run の状態（aborted・中断）のまま', async (t) => {
@@ -389,7 +389,7 @@ test('run が完了していなければ、タスクが failed でもタイル�
 
 // ---------- 件数 ----------
 
-test('状態の分類（group）は、completed のゴールの中のタイルと古い run にも付き、中断・exceeded・pr_failed・aborted は失敗になる', async (t) => {
+test('状態の分類（group）は、completed のゴールの中のタイルと古い run にも付き、exceeded・pr_failed・aborted は失敗、中断は中断になる', async (t) => {
   const w = createWorld(t);
   const repo = w.repo('alpha');
   const dead = await deadPid();
@@ -403,7 +403,7 @@ test('状態の分類（group）は、completed のゴールの中のタイル�
   w.startedTask(repo, { name: 'running', goal_id: OPEN, status: 'running', owner_pid: process.pid, runs: [{ slug: '20261210-000000-running', status: 'running' }] });
   w.task(repo, { goal_id: OPEN, name: 'exceeded', status: 'exceeded', created_at: day(1), started_at: day(2), completed_at: day(2, '00:10:00'), owner_pid: 'null' });
   w.startedTask(repo, { name: 'retried', goal_id: OPEN, runs: [{ slug: '20261209-000000-retried', status: 'failed' }, { slug: '20261210-000000-retried' }] });
-  // バラ: 失敗 3（pr_failed・aborted の run・owner_pid が終了済みで中断した run）・完了 2
+  // バラ: 失敗 2（pr_failed・aborted の run）・中断 1（owner_pid が終了済み）・完了 2
   w.startedTask(repo, { name: 'pr-failed', status: 'pr_failed', runs: [{ slug: '20261203-000000-pr-failed' }] });
   w.run(repo, '20261204-000000-aborted', { status: 'aborted' });
   w.startedTask(repo, { name: 'interrupted', status: 'running', owner_pid: dead, runs: [{ slug: '20261205-000000-interrupted', status: 'running' }] });
@@ -411,12 +411,13 @@ test('状態の分類（group）は、completed のゴールの中のタイル�
   w.startedTask(repo, { name: 'loose-done', runs: [{ slug: '20261207-000000-loose-done' }] });
   await w.start();
   const body = await getTasks(w);
-  assert.deepEqual(countsOf(body), { all: 11, pending: 1, running: 1, failed: 5, completed: 4 });
+  assert.deepEqual(countsOf(body), { all: 11, pending: 1, running: 1, failed: 4, interrupted: 1, completed: 4 });
   // 件数だけでは、1件ずつの待機中と実行中が入れ替わっても分からない
   const statusesOf = (group) => allTiles(body).filter((x) => x.group === group).map((x) => x.status).sort();
   assert.deepEqual(statusesOf('pending'), ['pending']);
   assert.deepEqual(statusesOf('running'), ['running']);
-  assert.deepEqual(statusesOf('failed'), ['aborted', 'exceeded', 'failed', 'interrupted', 'pr_failed']);
+  assert.deepEqual(statusesOf('failed'), ['aborted', 'exceeded', 'failed', 'pr_failed']);
+  assert.deepEqual(statusesOf('interrupted'), ['interrupted']);
   assert.equal(allTiles(body).length, 11);
 });
 

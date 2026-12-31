@@ -162,8 +162,8 @@ function urlState(u) {
 }
 
 // ----- 「全体」の表 -----
-const SUM_COLS = ['実行中', '失敗', '待機中', '完了'];
-// [名前, { 実行中, 失敗, 待機中, 完了 }] をカードの順に返す。0件は、数字でなければ 0 と読む（「–」でも空でも）
+const SUM_COLS = ['実行中', '失敗', '中断', '待機中', '完了'];
+// [名前, { 実行中, 失敗, 中断, 待機中, 完了 }] をカードの順に返す。0件は、数字でなければ 0 と読む（「–」でも空でも）
 function sumRows(page) {
   return shown(page.app, '.sum button').map((b) => {
     const cells = b.querySelectorAll('.sv').map((x) => x.children.map(textOf));
@@ -174,7 +174,7 @@ function sumRows(page) {
 const sumButton = (page, name) => { const hits = shown(page.app, '.sum button').filter((b) => nameIs(b, name)); assert.equal(hits.length, 1, '「' + name + '」のカードが 1つでない（' + hits.length + '）'); return hits[0]; };
 
 // ----- タブの中の絞り込み（文言は「失敗 4」のように、状態の名前と件数）。出ていなければ null -----
-const FILTERS = ['すべて', '待機中', '実行中', '失敗', '完了'];
+const FILTERS = ['すべて', '待機中', '実行中', '失敗', '中断', '完了'];
 const filterButton = (page, label) => shown(page.app, '.filters button').find((b) => new RegExp('^' + label + '\\D*\\d+$').test(textOf(b))) ?? null;
 const filterCount = (page, label) => { const b = filterButton(page, label); return b ? Number(textOf(b).match(/(\d+)$/)[1]) : null; };
 const filterCounts = (page) => Object.fromEntries(FILTERS.map((l) => [l, filterCount(page, l)]));
@@ -185,7 +185,7 @@ const headerOrder = (page) => page.document.querySelector('header').children.map
 
 // ---------- 標準の一覧 ----------
 // ワークスペース（alpha + beta）のマネージャーと、どのワークスペースにも入らない gamma のマネージャー、バラのタスク。
-// タスクは 11件。alpha + beta: 待機中 1・実行中 1・失敗 1・完了 2（うち 1件は completed のゴールの中）。gamma: 失敗 1（pr_failed）。バラ: 待機中 1・失敗 2（中断・エントリの無い failed の run）・完了 2
+// タスクは 11件。alpha + beta: 待機中 1・実行中 1・失敗 1・完了 2（うち 1件は completed のゴールの中）。gamma: 失敗 1（pr_failed）。バラ: 待機中 1・失敗 1（エントリの無い failed の run）・中断 1・完了 2
 const OBJ = { ga: 'ログイン画面を作り直す', gb: 'API を分ける', gbDone: '終わった目的', gg: '検索を速くする' };
 const PR_URL = 'https://github.com/example/alpha/pull/12';
 const DONE_START = day(10, '05:02:00'), DONE_END = day(10, '05:20:00'); // 所要 18分
@@ -217,7 +217,7 @@ async function standardWorld(t) {
 }
 const TABS = [ALL, WS, 'gamma', LOOSE];
 const LABELS = ['A 待機', 'A 実行', 'A 完了', 'B 失敗', 'B 済', 'G pr', 'バラ 待機', 'バラ 完了', 'バラ 中断', 'バラ run なし', 'direct-run'];
-const STANDARD_SUM = [[WS, { '実行中': 1, '失敗': 1, '待機中': 1, '完了': 2 }], ['gamma', { '実行中': 0, '失敗': 1, '待機中': 0, '完了': 0 }], [LOOSE, { '実行中': 0, '失敗': 2, '待機中': 1, '完了': 2 }]];
+const STANDARD_SUM = [[WS, { '実行中': 1, '失敗': 1, '中断': 0, '待機中': 1, '完了': 2 }], ['gamma', { '実行中': 0, '失敗': 1, '中断': 0, '待機中': 0, '完了': 0 }], [LOOSE, { '実行中': 0, '失敗': 1, '中断': 1, '待機中': 1, '完了': 2 }]];
 
 // ---------- URL ----------
 
@@ -506,7 +506,7 @@ test('左のタブは「全体」・マネージャーごと（応答の順）�
   assert.deepEqual(tabNumbers(page, ALL), []);
   assert.deepEqual(tabNumbers(page, WS), [1, 1]); // 実行中 1・失敗 1
   assert.deepEqual(tabNumbers(page, 'gamma'), [1]); // 失敗 1 だけ（実行中は 0件）
-  assert.deepEqual(tabNumbers(page, LOOSE), [2]); // 失敗 2 だけ
+  assert.deepEqual(tabNumbers(page, LOOSE), [1]); // 失敗 1 だけ（中断の数は出さない）
 });
 
 test('タブを押すと、そのタブだけを選んで、その中身を出す', async (t) => {
@@ -950,7 +950,7 @@ test('URL のマネージャーが見つからないときと、URL に絞り込
 
 // ---------- 全体 ----------
 
-test('「全体」の上は、マネージャーとバラを 1つずつカードにし、「実行中」「失敗」「待機中」「完了」に件数を出す。カードを押すと、そのタブを開いて URL にも書く', async (t) => {
+test('「全体」の上は、マネージャーとバラを 1つずつカードにし、「実行中」「失敗」「中断」「待機中」「完了」に件数を出す。カードを押すと、そのタブを開いて URL にも書く', async (t) => {
   const { w, gamma } = await standardWorld(t);
   const page = await openList(w);
   assert.deepEqual(sumRows(page), STANDARD_SUM);
@@ -1010,7 +1010,7 @@ test('「全体」で実行中と失敗の件数が 0件なら、それぞれの
 
 // ---------- タスクの行 ----------
 
-test('行は、待機中・実行中・完了の状態とタイトルを出し、失敗行の状態は「失敗」にそろえる', async (t) => {
+test('行は、待機中・実行中・完了の状態とタイトルを出し、失敗行の状態は「失敗」にそろえ、中断だけは「中断」と出す', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openListAt(w, WS);
   const badge = (label) => textOf(rowTitled(page.app, label).querySelector('.badge'));
@@ -1018,16 +1018,17 @@ test('行は、待機中・実行中・完了の状態とタイトルを出し�
   await openTab(page, 'gamma');
   assert.equal(badge('G pr'), '失敗');
   await openTab(page, LOOSE);
-  assert.equal(badge('バラ 中断'), '失敗');
+  assert.equal(badge('バラ 中断'), '中断');
+  assert.ok(rowTitled(page.app, 'バラ 中断').querySelector('.badge').classList.contains('b-interrupted'));
   // tasks.yaml にエントリが無い run のタイトルは、slug から日時を外したもの
   assert.equal(badge('direct-run'), '失敗');
 });
 
-function assertFailureReason(row, expected) {
+function assertFailureReason(row, expected, status = '失敗') {
   assert.ok(row, '対象の失敗行がない');
   const badge = row.querySelector('.badge');
-  assert.equal(textOf(badge), '失敗');
-  assert.ok(badge.classList.contains('b-failed'));
+  assert.equal(textOf(badge), status);
+  assert.ok(badge.classList.contains(status === '中断' ? 'b-interrupted' : 'b-failed'));
   const title = row.querySelector('.tt');
   const sub = row.querySelector('.ts');
   assert.equal(sub.parentElement, row, '補足は独立した列に置く');
@@ -1054,19 +1055,19 @@ test('失敗の種類は指定順で判定し、一覧に種類・止まった s
   const config = 'Configuration error', signal = 'Workflow interrupted by external AbortSignal';
   const cases = [
     ['回数上限', { status: 'exceeded', reason: rate }, 'step 数の上限 → 続けるかを決める'],
-    ['PR', { status: 'pr_failed', reason: rate }, 'PR の作成に失敗 → PR を作り直す'],
-    ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待って回し直す'],
-    ['切り替え先なし', { reason: 'Step "plan" hit a rate limit and no fallback provider is configured', failure: { step: 'plan' } }, '使用量の上限（plan） → 待って回し直す'],
-    ['小文字', { reason: 'Copilot rate limit exceeded' }, '使用量の上限 → 待って回し直す'],
-    ['残高', { reason: transition + ': ' + credit }, '残高不足 → 入金か切り替え'],
+    ['PR', { status: 'pr_failed', reason: rate }, 'PR の作成に失敗 → push と PR を確かめる'],
+    ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待ってから takt でやり直す'],
+    ['切り替え先なし', { reason: 'Step "plan" hit a rate limit and no fallback provider is configured', failure: { step: 'plan' } }, '使用量の上限（plan） → 待ってから takt でやり直す'],
+    ['小文字', { reason: 'Copilot rate limit exceeded' }, '使用量の上限 → 待ってから takt でやり直す'],
+    ['残高', { reason: transition + ': ' + credit }, 'API の残高不足 → 入金するか、サブスクに切り替える'],
     ['遷移', { reason: 'rule_no_match: ' + transition }, 'ワークフローの判断で中止 → レポートを見る'],
     ['判定', { reason: timeout + ': rule_no_match' }, '判定できなかった → 判定のログを見る'],
-    ['時間', { reason: config + ': ' + timeout }, '時間切れ → 回し直す'],
+    ['時間', { reason: config + ': ' + timeout }, '時間切れ → takt でやり直す'],
     ['設定', { reason: signal + ': ' + config }, '設定のエラー → 設定を直す'],
     ['未導入', { reason: 'is not installed: sample CLI', failure: { step: ['plan'] } }, '設定のエラー → 設定を直す'],
-    ['外部通知', { reason: signal }, '外から止めた → 必要なら回し直す'],
-    ['停止状態', { status: 'aborted' }, '外から止めた → 必要なら回し直す'],
-    ['中断状態', { status: 'running', owner_pid: await deadPid() }, '中断 → 回し直す'],
+    ['外部通知', { reason: signal }, '外から止めた → 必要なら takt でやり直す'],
+    ['停止状態', { status: 'aborted' }, '外から止めた → 必要なら takt でやり直す'],
+    ['中断状態', { status: 'running', owner_pid: await deadPid() }, '途中で止まった → takt でやり直す', '中断'],
   ];
   for (const [index, [name, input]] of cases.entries()) {
     const { status = 'failed', owner_pid, ...meta } = input;
@@ -1077,7 +1078,7 @@ test('失敗の種類は指定順で判定し、一覧に種類・止まった s
   }
   await w.start();
   const page = await openList(w);
-  for (const [name, , expected] of cases) assertFailureReason(rowTitled(page.app, name), expected);
+  for (const [name, , expected, badge] of cases) assertFailureReason(rowTitled(page.app, name), expected, badge);
 });
 
 test('tasks.yaml の failure 直下の error と step が一覧の失敗理由に出る', async (t) => {
@@ -1094,8 +1095,8 @@ test('tasks.yaml の failure 直下の error と step が一覧の失敗理由�
   ].join('\n'));
   await w.start();
   const page = await openList(w);
-  assertFailureReason(rowTitled(page.app, 'direct-failure'), '使用量の上限（plan） → 待って回し直す');
-  assertFailureReason(rowTitled(page.app, 'literal-failure'), '残高不足（write_tests） → 入金か切り替え');
+  assertFailureReason(rowTitled(page.app, 'direct-failure'), '使用量の上限（plan） → 待ってから takt でやり直す');
+  assertFailureReason(rowTitled(page.app, 'literal-failure'), 'API の残高不足（write_tests） → 入金するか、サブスクに切り替える');
 });
 
 test('takt が二重引用符で書いた失敗理由の継続行・色コード・改行を一覧で判定する', async (t) => {
@@ -1165,7 +1166,7 @@ test('未知・欠損・不正な失敗理由や YAML の別の値の本文で�
   }
 });
 
-test('失敗の種類と長い step は折り返し、矢印と次の行動は一まとまりで送る（app.css）', () => {
+test('失敗の種類・長い step・次の行動は折り返し、色は失敗・待てば済むもの・中断で分ける（app.css）', () => {
   const rules = cssRules();
   const body = (selector) => rules.find((rule) => rule.sel === selector)?.body ?? '';
   assert.match(body('.trow .failure-reason'), /flex-wrap:\s*wrap/);
@@ -1173,7 +1174,9 @@ test('失敗の種類と長い step は折り返し、矢印と次の行動は�
   assert.match(body('.trow .failure-reason'), /color:\s*var\(--err\)/);
   assert.match(body('.trow .failure-reason.retry'), /color:\s*var\(--run\)/);
   assert.match(body('.trow .failure-kind'), /overflow-wrap:\s*anywhere/);
-  assert.match(body('.trow .failure-action'), /white-space:\s*nowrap/);
+  assert.match(body('.trow .failure-reason.interrupted'), /color:\s*#f0883e/);
+  // 長い案内（残高不足など）が、幅 320px で枠からはみ出さないように
+  assert.doesNotMatch(body('.trow .failure-action'), /white-space:\s*nowrap/);
   assert.match(body('.trow .failure-action'), /color:\s*var\(--dim\)/);
 });
 
@@ -1192,8 +1195,8 @@ test('全体・マネージャー・バラで同じ失敗理由を出し、た�
   const looseRun = w.run(repo, '20261203-000000-loose', { status: 'failed', reason: 'Part timeout after 3000ms' });
   await w.start();
   const page = await openList(w);
-  const currentReason = '使用量の上限（plan） → 待って回し直す';
-  const looseReason = '時間切れ → 回し直す';
+  const currentReason = '使用量の上限（plan） → 待ってから takt でやり直す';
+  const looseReason = '時間切れ → takt でやり直す';
   assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
   assertFailureReason(rowOfRun(page.app, looseRun), looseReason);
   assert.equal(rowOfRun(page.app, oldRun), null);
@@ -1201,7 +1204,7 @@ test('全体・マネージャー・バラで同じ失敗理由を出し、た�
   assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
   const completed = rowOfRun(page.app, completedRun);
   assert.equal(textOf(completed.querySelector('.badge')), '完了');
-  assert.ok(!has(completed, /使用量の上限|待って回し直す|prior/));
+  assert.ok(!has(completed, /使用量の上限|待ってから takt でやり直す|prior/));
   press(page.app, 'ほか 1件を表示');
   await waitFor(() => rowOfRun(page.app, oldRun), 'やり直す前の run の表示');
   assertFailureReason(rowOfRun(page.app, oldRun), '設定のエラー（setup） → 設定を直す');
@@ -1548,7 +1551,7 @@ function failedCountWorld(t) {
   looseFold(w, repo);
   return w;
 }
-const FAILED_COUNT_SUM = [['m1', { '実行中': 2, '失敗': 1, '待機中': 1, '完了': 7 }], [LOOSE, { '実行中': 1, '失敗': 1, '待機中': 1, '完了': 25 }]];
+const FAILED_COUNT_SUM = [['m1', { '実行中': 2, '失敗': 1, '中断': 0, '待機中': 1, '完了': 7 }], [LOOSE, { '実行中': 1, '失敗': 1, '中断': 0, '待機中': 1, '完了': 25 }]];
 
 test('タブと「全体」の表の「失敗」は、たたんでいない失敗だけを数える（終わったゴールの失敗・バラの古い失敗・やり直したタスクの前の run は数えない）。「実行中」「待機中」「完了」は、たたんだ分も数える。タブの数は、読み上げでも実行中・失敗のどちらの件数か分かる', async (t) => {
   const w = failedCountWorld(t);
@@ -1569,12 +1572,44 @@ test('「全体」の失敗欄を「いま実行中」の下に置き、表が�
   await w.start();
   const page = await openList(w);
   const headings = shown(page.app, 'h2');
-  assert.deepEqual(headings.slice(-2).map(textOf), ['いま実行中', '失敗']);
+  assert.deepEqual(headings.slice(-2).map(textOf), ['いま実行中', '失敗'], '中断が 0件のときは、中断の見出しを出さない');
   const order = page.app.descendants();
   const failedRows = rows(page.app).filter((row) => order.indexOf(row) > order.indexOf(headings.at(-1)));
   const expected = ['O 失敗', 'new-failed'];
   assert.deepEqual(failedRows.map((row) => labelOf(row, expected)).sort(), [...expected].sort());
   assert.equal(failedRows.length, sumRows(page).reduce((sum, [, counts]) => sum + counts['失敗'], 0));
+});
+
+test('「中断」は「失敗」と分けて、表・絞り込み・「失敗」の下の欄に出す', async (t) => {
+  const { w } = await standardWorld(t);
+  const page = await openList(w);
+  const headings = shown(page.app, 'h2');
+  assert.deepEqual(headings.slice(-3).map(textOf), ['いま実行中', '失敗', '中断']);
+  const order = page.app.descendants();
+  const under = (heading) => rows(page.app).filter((row) => order.indexOf(row) > order.indexOf(heading));
+  assert.deepEqual(under(headings.at(-1)).map((row) => labelOf(row, LABELS)), ['バラ 中断']);
+  assert.equal(under(headings.at(-2)).length - 1, sumRows(page).reduce((sum, [, counts]) => sum + counts['失敗'], 0));
+  await openTab(page, LOOSE);
+  filterButton(page, '中断').click();
+  await waitFor(() => pressedFilters(page).join() === '中断', '「中断」の絞り込み');
+  assert.deepEqual(shownLabels(page.app, LABELS), ['バラ 中断']);
+  assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'loose', filter: 'interrupted' });
+});
+
+test('バラの中断は、失敗と同じく、終わったタスクの新しい 20件に入るものだけを出して数える', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha'), dead = await deadPid();
+  const stopped = (name, d) => w.startedTask(repo, { name, summary: name, status: 'running', owner_pid: dead, runs: [{ slug: '20261201-000000-' + name, status: 'running', startTime: day(d), updatedAt: day(d, '00:10:00') }] });
+  stopped('古い中断', 1);
+  for (let n = 1; n <= 19; n++) w.run(repo, '20261202-0000' + String(n).padStart(2, '0') + '-done', { startTime: day(2), updatedAt: day(2, '00:10:00') });
+  stopped('新しい中断', 3);
+  await w.start();
+  const page = await openList(w);
+  assert.deepEqual(sumRows(page), [[LOOSE, { '実行中': 0, '失敗': 0, '中断': 1, '待機中': 0, '完了': 19 }]]);
+  assert.deepEqual(shownLabels(page.app, ['古い中断', '新しい中断']), ['新しい中断']);
+  await openTab(page, LOOSE);
+  assert.deepEqual(shownLabels(page.app, ['古い中断', '新しい中断']), ['新しい中断']);
+  assert.equal(filterCount(page, '中断'), 2);
 });
 
 test('失敗の件数は、たたみを開いても、絞り込んでも変わらない', async (t) => {
@@ -1604,13 +1639,13 @@ test('失敗の件数は、たたみを開いても、絞り込んでも変わ�
 
 // ---------- 絞り込み ----------
 
-test('絞り込み「すべて」「待機中」「実行中」「失敗」「完了」は、マネージャーのタブとバラのタブの中身の一番上に出し、件数はそのタブの中の数（たたんだ分も含む）にする。「全体」とヘッダーには置かない', async (t) => {
+test('絞り込み「すべて」「待機中」「実行中」「失敗」「中断」「完了」は、マネージャーのタブとバラのタブの中身の一番上に出し、件数はそのタブの中の数（たたんだ分も含む）にする。「全体」とヘッダーには置かない', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openList(w);
   assert.deepEqual(shown(page.app, '.filters'), []);
   await openTab(page, WS);
   // 完了の 2件のうち 1件は completed のゴールの中で、最初は出ていない
-  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 1, '失敗': 1, '完了': 2 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 1, '失敗': 1, '中断': 0, '完了': 2 });
   assert.deepEqual(pressedFilters(page), ['すべて']);
   const box = shown(page.app, '.filters');
   assert.equal(box.length, 1);
@@ -1619,9 +1654,9 @@ test('絞り込み「すべて」「待機中」「実行中」「失敗」「�
   const order = page.app.descendants();
   assert.ok(order.indexOf(box[0]) < order.findIndex((x) => x.matches('.goal, .trow')), '絞り込みがゴール・行より下にある');
   await openTab(page, 'gamma');
-  assert.deepEqual(filterCounts(page), { 'すべて': 1, '待機中': 0, '実行中': 0, '失敗': 1, '完了': 0 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 1, '待機中': 0, '実行中': 0, '失敗': 1, '中断': 0, '完了': 0 });
   await openTab(page, LOOSE);
-  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 0, '失敗': 2, '完了': 2 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 5, '待機中': 1, '実行中': 0, '失敗': 1, '中断': 1, '完了': 2 });
   assert.deepEqual(page.document.querySelector('header').querySelectorAll('button').map((b) => b.id), ['latest']);
 });
 
@@ -1639,7 +1674,7 @@ test('絞り込みを選ぶと、開いているタブの中の、その状態�
   assert.deepEqual(shownLabels(page.app, LABELS), ['G pr']);
   await openTab(page, LOOSE);
   assert.deepEqual(pressedFilters(page), ['失敗']);
-  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run']);
   assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'loose', filter: 'failed' });
   // 「全体」の表と各欄は、選んだ絞り込みにかかわらず同じ
   await openTab(page, ALL);
@@ -1659,7 +1694,7 @@ test('一覧を ?tab= と ?filter= 付きで開くと、そのタブをその絞
   const page = await openList(w, '?tab=loose&filter=failed');
   assert.deepEqual(selectedTabs(page, TABS), [LOOSE]);
   assert.deepEqual(pressedFilters(page), ['失敗']);
-  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
+  assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run']);
 });
 
 test('マネージャーのタブの絞り込みの件数には、やり直したタスクの前の run を入れない（タブと「全体」の表と同じ数え方）。前の run は、今と同じく、たたんだ中から開ける', async (t) => {
@@ -1667,7 +1702,7 @@ test('マネージャーのタブの絞り込みの件数には、やり直し�
   await w.start();
   const page = await openListAt(w, 'm1');
   // O やり直し の前の run（失敗）を数えない。タスクは 12件で、失敗は O 失敗 と D 失敗（終わったゴールの中）の 2件
-  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '完了': 7 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '中断': 0, '完了': 7 });
   filterButton(page, '失敗').click();
   await waitFor(() => pressedFilters(page).join() === '失敗', '「失敗」の絞り込み');
   const KNOWN = ['O 失敗', 'O やり直し', 'D 失敗'];
@@ -1676,7 +1711,7 @@ test('マネージャーのタブの絞り込みの件数には、やり直し�
   press(page.app, 'すべて表示（ほか 1件）');
   await waitFor(() => rowsTitled(page.app, 'O やり直し').length === 1, 'たたんだ前の run の表示');
   assert.ok(has(rowTitled(page.app, 'O やり直し'), '失敗'), '開いた行が前の run（失敗）でない: ' + textOf(rowTitled(page.app, 'O やり直し')));
-  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '完了': 7 }, 'たたみを開いた後');
+  assert.deepEqual(filterCounts(page), { 'すべて': 12, '待機中': 1, '実行中': 2, '失敗': 2, '中断': 0, '完了': 7 }, 'たたみを開いた後');
 });
 
 test('バラのタブの絞り込みの件数にも、やり直したタスクの前の run を入れない', async (t) => {
@@ -1689,7 +1724,7 @@ test('バラのタブの絞り込みの件数にも、やり直したタスク�
   w.pendingTask(repo, { name: 'l-waiting', summary: 'バラの待機' });
   await w.start();
   const page = await openListAt(w, LOOSE);
-  assert.deepEqual(filterCounts(page), { 'すべて': 2, '待機中': 1, '実行中': 0, '失敗': 0, '完了': 1 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 2, '待機中': 1, '実行中': 0, '失敗': 0, '中断': 0, '完了': 1 });
   // タブの数も、前の run の失敗を数えない（今と同じ）
   assert.deepEqual(tabNumbers(page, LOOSE), []);
   // 前の run は、完了と一緒にたたんだ中にある
@@ -1702,7 +1737,7 @@ test('絞り込んだときに 21件以上あるタスクは、新しい 20件�
   const { done } = looseFold(w, w.repo('alpha'));
   await w.start();
   const page = await openListAt(w, LOOSE);
-  assert.deepEqual(filterCounts(page), { 'すべて': 29, '待機中': 1, '実行中': 1, '失敗': 2, '完了': 25 });
+  assert.deepEqual(filterCounts(page), { 'すべて': 29, '待機中': 1, '実行中': 1, '失敗': 2, '中断': 0, '完了': 25 });
   filterButton(page, '完了').click();
   await waitFor(() => rows(page.app).length === 20, '「完了」の絞り込み');
   assert.deepEqual(done.filter((r) => !rowOfRun(page.app, r)), done.slice(0, 5), '出ていないのは、古い 5件のはず');
@@ -1914,11 +1949,11 @@ test('タブを選んだ後に応答が変わって描き直されても、同�
   tabNamed(page, 'gamma').focus();
   await openTab(page, 'gamma');
   assert.equal(activeOf(page), tabNamed(page, 'gamma'));
-  assert.deepEqual(tabNumbers(page, LOOSE), [2]);
+  assert.deepEqual(tabNumbers(page, LOOSE), [1]);
   page.ctx.scrollY = 321;
   page.scrolls.length = 0;
   w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
-  await tick(page, () => tabNumbers(page, LOOSE).join() === '3', '応答が変わった後の描き直し');
+  await tick(page, () => tabNumbers(page, LOOSE).join() === '2', '応答が変わった後の描き直し');
   assert.deepEqual(selectedTabs(page, TABS), ['gamma']);
   assert.deepEqual(shownGoals(page.app, Object.values(OBJ)), [OBJ.gg]);
   assert.equal(activeOf(page), tabNamed(page, 'gamma'));
@@ -1933,7 +1968,7 @@ test('「全体」の表にフォーカスがあるときに応答が変わっ�
   sumButton(page, 'gamma').focus();
   assert.equal(activeOf(page), sumButton(page, 'gamma'));
   w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
-  await tick(page, () => sumRows(page).find(([name]) => name === LOOSE)[1]['失敗'] === 3, '応答が変わった後の描き直し');
+  await tick(page, () => sumRows(page).find(([name]) => name === LOOSE)[1]['失敗'] === 2, '応答が変わった後の描き直し');
   assert.equal(activeOf(page), sumButton(page, 'gamma'));
   assert.deepEqual(selectedTabs(page, TABS), [ALL]);
 });
@@ -1942,15 +1977,15 @@ test('絞り込みを選んだ後に応答が変わって描き直されても�
   const { w, gamma } = await standardWorld(t);
   const page = await openListAt(w, LOOSE);
   filterButton(page, '失敗').click();
-  await waitFor(() => rows(page.app).length === 2, '「失敗」の絞り込み');
+  await waitFor(() => rows(page.app).length === 1, '「失敗」の絞り込み');
   const newFailed = w.run(gamma, '20261211-010000-new-failed', { status: 'failed', startTime: day(11, '01:00:00') });
   const newDone = w.run(gamma, '20261211-020000-new-done', { startTime: day(11, '02:00:00') });
   await tick(page, () => filterCount(page, '完了') === 3, '応答が変わった後の描き直し');
-  assert.equal(filterCount(page, '失敗'), 3);
+  assert.equal(filterCount(page, '失敗'), 2);
   assert.deepEqual(pressedFilters(page), ['失敗']);
   assert.ok(rowOfRun(page.app, newFailed), '増えた失敗の行が出ていない');
   assert.equal(rowOfRun(page.app, newDone), null);
-  assert.deepEqual(shownLabels(page.app, [...LABELS, 'new-failed']).sort(), ['direct-run', 'バラ 中断', 'new-failed'].sort());
+  assert.deepEqual(shownLabels(page.app, [...LABELS, 'new-failed']).sort(), ['direct-run', 'new-failed'].sort());
 });
 
 // 完了のタスクが 4件のゴール（「ほか 1件を表示」が出る）。tag はタスクと run の名前を分けるための接頭辞
@@ -2225,7 +2260,7 @@ test('絞り込みをフォーカスして押した後は、フォーカスは�
   const page = await openListAt(w, LOOSE);
   filterButton(page, '失敗').focus();
   filterButton(page, '失敗').click();
-  await waitFor(() => rows(page.app).length === 2, '「失敗」の絞り込み');
+  await waitFor(() => rows(page.app).length === 1, '「失敗」の絞り込み');
   assert.equal(activeOf(page), filterButton(page, '失敗'));
 });
 
@@ -2288,7 +2323,7 @@ test('?demo=1 は失敗の種類・止まった step・次の行動を残し、�
     const failures = rows(page.app);
     assert.equal(failures.length, count);
     for (const row of failures) {
-      assertFailureReason(row, '使用量の上限（plan） → 待って回し直す');
+      assertFailureReason(row, '使用量の上限（plan） → 待ってから takt でやり直す');
       for (const el of [row, ...row.descendants()]) {
         for (const value of [el.textContent, ...Object.values(el.attrs)]) {
           assert.doesNotMatch(value, /reason-only-(directory|task)/i);
@@ -2656,7 +2691,7 @@ test('マネージャーが無いときは、タブは「全体」と「バラ�
   const NAMES = [ALL, 'alpha', LOOSE];
   const page = await openList(w);
   assert.deepEqual(tabNames(page, NAMES), [ALL, LOOSE]);
-  assert.deepEqual(sumRows(page), [[LOOSE, { '実行中': 0, '失敗': 0, '待機中': 1, '完了': 0 }]]);
+  assert.deepEqual(sumRows(page), [[LOOSE, { '実行中': 0, '失敗': 0, '中断': 0, '待機中': 1, '完了': 0 }]]);
   await openTab(page, LOOSE);
   assert.deepEqual(shownLabels(page.app, ['バラの待機']), ['バラの待機']);
 });
@@ -2670,7 +2705,7 @@ test('バラのタスクが 1件も無いときは、「バラ」のタブも「
   const NAMES = [ALL, 'm1', LOOSE];
   const page = await openList(w);
   assert.deepEqual(tabNames(page, NAMES), [ALL, 'm1']);
-  assert.deepEqual(sumRows(page), [['m1', { '実行中': 0, '失敗': 0, '待機中': 1, '完了': 0 }]]);
+  assert.deepEqual(sumRows(page), [['m1', { '実行中': 0, '失敗': 0, '中断': 0, '待機中': 1, '完了': 0 }]]);
   // バラが無いときに ?tab=loose で開いても、「全体」を開く
   const byUrl = await openList(w, '?tab=loose');
   assert.deepEqual(selectedTabs(byUrl, NAMES), [ALL]);
