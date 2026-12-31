@@ -618,6 +618,12 @@ function cssRules() {
   }
   return out;
 }
+test('「全体」の表は、画面が狭いときと、左のタブを広げて表の場所が狭いときに、同じ詰めた配置にする', () => {
+  const rules = cssRules(), compact = (at) => rules.filter((r) => r.media.startsWith(at) && /^\.(sum|svs)( |$)/.test(r.sel)).map((r) => [r.sel, r.body]);
+  assert.equal(compact('@media (max-width:900px)').length, 3);
+  assert.deepEqual(compact('@container'), compact('@media (max-width:900px)'));
+  assert.ok(rules.some((r) => r.sel === '.all' && /container-type:\s*inline-size/.test(r.body)));
+});
 // 左のタブ（.tab。.tabs・.tabc は除く）とその中の要素の指定
 const isTabSel = (sel) => sel.split(',').some((s) => /\.tab(?![\w-])/.test(s));
 

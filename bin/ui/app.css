@@ -253,6 +253,13 @@
     .svs { grid-template-columns:repeat(5,auto); }
     .svs .sv { flex-direction:column; gap:0; }
   }
+  /* 画面が広くても、左のタブの列を広げると表の場所は狭くなる。そのときも同じ配置にする（詰めないと、名前が 1文字ずつ折り返し、右端の件数が切れるため） */
+  .all { container-type:inline-size; }
+  @container (max-width:600px) {
+    .sum { column-gap:16px; }
+    .svs { grid-template-columns:repeat(5,auto); }
+    .svs .sv { flex-direction:column; gap:0; }
+  }
   /* 「全体」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
   .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
   .rh:first-child { margin-top:0; }
