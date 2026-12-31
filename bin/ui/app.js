@@ -837,7 +837,7 @@ const ICON_CHEVRON = iconSvg('<path d="M6 3.5L10.5 8L6 12.5"/>');
 const ICON_FAILURE = iconSvg('<path stroke-linejoin="round" d="M8 2 14.5 13.5h-13L8 2ZM8 6v3m0 2v.1"/>');
 // 回る矢印は、押すとやり直せるボタンに見えるので使わない（やり直しは takt で行う）
 const ICON_WAIT = iconSvg('<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/>');
-const ICON_PAUSE = iconSvg('<circle cx="8" cy="8" r="6"/><path d="M6.3 5.8v4.4M9.7 5.8v4.4"/>');
+const ICON_PAUSE = iconSvg('<path stroke-width="2.2" d="M5.2 3.6v8.8M10.8 3.6v8.8"/>');
 // 種類 → [文言, 次にすること, 印, 色の class（無ければ失敗の赤）]
 const TASK_FAILURE = {
   exceeded: ['step 数の上限', '続けるかを決める', ICON_FAILURE],
