@@ -66,6 +66,22 @@ test('検査のコマンドの失敗（kind が machine_check）は、出力に�
   assert.deepEqual(kinds, { '20261201-000000-check': ['failed', undefined, undefined], '20261202-000000-provider': ['failed', 'rate_limit', 'verify'] });
 });
 
+test('失敗の種類は、理由の前置き（Step "<step>" failed:）にある step の名前では見分けず、本文だけで見分ける', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const step = 'rule_no_match_tests';
+  const failed = (slug, body) => w.run(repo, slug, { status: 'failed', reason: 'Step "' + step + '" failed: ' + body, failure: { step, error: body } });
+  failed('20261201-000000-name', 'Query interrupted');
+  failed('20261202-000000-body', 'rule_no_match');
+  failed('20261203-000000-limit', 'Rate limit exceeded');
+  for (const slug of ['20261201-000000-name', '20261202-000000-body', '20261203-000000-limit']) {
+    w.taskBlock(repo, ['  - name: ' + slug, '    status: failed', '    run_slug: ' + slug].join('\n'));
+  }
+  await w.start();
+  const kinds = Object.fromEntries((await getTasks(w)).loose.map((x) => [x.slug, x.failureKind]));
+  assert.deepEqual(kinds, { '20261201-000000-name': undefined, '20261202-000000-body': 'rule_no_match', '20261203-000000-limit': 'rate_limit' });
+});
+
 // ---------- 入れ子 ----------
 
 test('/api/tasks は、マネージャー → ゴール → タスクの入れ子（managers[].goals[].tasks[]）とバラのタスク（loose[]）を JSON で返し、各ゴールに goalId とリポジトリの絶対パス（repoDir）を入れる', async (t) => {
