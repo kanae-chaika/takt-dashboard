@@ -29,14 +29,14 @@ const localAt = (iso) => { const d = new Date(iso), p = (n) => String(n).padStar
 
 // / の HTML を読み込んだ 1枚のページ。search は URL の ? 以降（'?run=…'・'?tab=…'・'?demo=1'）。
 // failFetch(u) が true を返す取得は失敗させる（ページの script が最初に取るものから効くよう、script を動かす前に渡す。後から page.failFetch を差し替えてもよい）
-async function openPage(w, search = '', { failFetch = () => false } = {}) {
+async function openPage(w, search = '', { failFetch = () => false, storage = { getItem: () => null, setItem() {}, removeItem() {} } } = {}) {
   const html = await (await fetch(w.server.base + '/')).text();
   const document = new FakeDocument(html.match(/<body>([\s\S]*?)<script>/)[1]);
   const page = { document, fetched: [], urls: [], intervals: [], scrolls: [], onScroll: [], scroll: () => page.onScroll.forEach((fn) => fn()), onBlur: [], blur: () => page.onBlur.forEach((fn) => fn()), onResize: [], resize: () => page.onResize.forEach((fn) => fn()), failFetch };
   const ctx = {
     document, console, URLSearchParams, CSS: { escape: cssEscape },
     location: { search, pathname: '/' }, history: { replaceState: (a, b, u) => { page.urls.push(u); } },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: storage,
     fetch: (u) => { page.fetched.push(u); return page.failFetch(u) ? Promise.reject(new Error('取得の失敗（テスト）')) : fetch(w.server.base + u); },
     // 2秒ごとの処理は、テストが page.intervals の関数を呼んで進める
     setInterval: (fn) => { page.intervals.push(fn); return page.intervals.length; }, clearInterval() {}, setTimeout, clearTimeout,
@@ -1549,28 +1549,37 @@ test('左のタブの吹き出しは、タブの外へ出ると少し待って�
 
 test('Tab キーで出した左のタブの吹き出しは、スクロール・幅の変更でタブに付いていき、画面の外へ出たら消える', async (t) => {
   const { page, tip, at, tab } = await openTipPage(t);
+  // 吹き出しは名前の 3px 上に出る（高さは計算しないので 0）
   tabKeyTo(page, tab());
-  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '300px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '297px']);
   at.top = 120;
   page.scroll();
-  assert.equal(tip.style.top, '120px');
+  assert.equal(tip.style.top, '117px');
   Object.assign(at, { left: 16, top: 159 });
   page.resize();
-  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '159px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '156px']);
   at.top = -50;
   page.scroll();
   assert.equal(tip.hidden, true, 'タブが画面の外へ出ても残った');
 });
 
-test('左のタブの吹き出しは、名前の左上にそろえて出し、画面の端では、はみ出さないようにずらす', async (t) => {
+test('左のタブの吹き出しは、名前の少し上に出し、三角で名前の真ん中を指す。右端では左へずらし、上に入らないときは下に出す', async (t) => {
   const { page, tip, at, tab, over } = await openTipPage(t);
   tip.offsetWidth = 300; tip.offsetHeight = 37;
   page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
   let x = 10;
-  const showAt = (left, top) => { Object.assign(at, { left, top }); page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })); over(tab(), x++); return [tip.style.left, tip.style.top]; };
-  assert.deepEqual(showAt(400, 300), ['400px', '300px']);
-  assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
-  assert.deepEqual(showAt(4, 2), ['8px', '8px']);
+  const showAt = (left, top) => { Object.assign(at, { left, top }); page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })); over(tab(), x++); return [tip.style.left, tip.style.top, tip.style['--tip-x'], tip.hasAttribute('data-below')]; };
+  assert.deepEqual(showAt(400, 300), ['400px', (300 - 3 - 37) + 'px', '100px', false]);
+  assert.deepEqual(showAt(800, 680), ['692px', (680 - 3 - 37) + 'px', (800 + 100 - 692) + 'px', false]);
+  assert.deepEqual(showAt(4, 2), ['8px', (2 + 20 + 3) + 'px', '96px', true]);
+  assert.deepEqual(showAt(400, 300).at(-1), false, '上に戻しても data-below が残っている');
+  // 上にも下にも入らないときは、画面の中に収める（三角は出さない）
+  page.ctx.innerHeight = 140; tip.offsetHeight = 77;
+  assert.equal(showAt(400, 80)[1], (140 - 77 - 8) + 'px');
+  assert.equal(tip.hasAttribute('data-over'), true);
+  page.ctx.innerHeight = 700;
+  showAt(400, 300);
+  assert.equal(tip.hasAttribute('data-over'), false, '入るようになっても data-over が残っている');
 });
 
 test('左のタブの吹き出しは、Esc・Tab で吹き出しの無い所へ移る・Tab でページの外へ抜けると閉じ、カーソルを動かすまで出し直さない', async (t) => {
@@ -2476,4 +2485,127 @@ test('幅が 720px 以下の run の詳細は、枠を縦に1列で並べ、「�
   for (const sel of ['section.c2', 'section.c3', 'section.c4']) assert.match(bodyOf(sel), /grid-column:\s*1 \/ -1/, sel);
   // 上段の高さは app.js が style 属性に書くので、!important が無いと効かない
   assert.match(bodyOf('#tasksec'), /height:\s*auto\s*!important/);
+});
+
+// ---------- 左のタブの幅を変えるバー ----------
+
+const tabWidthOf = (page) => page.document.documentElement.style['--tab-w'];
+async function openResizable(t, saved = null) {
+  const w = await longNameWorld(t), calls = [];
+  const page = await openPage(w, '', { storage: { getItem: (k) => (k === 'tabW' ? saved : null), setItem: (k, v) => calls.push(['set', k, v]), removeItem: (k) => calls.push(['remove', k]) } });
+  await waitFor(() => page.app.querySelector('.tab'), '一覧の最初の描画');
+  const bar = () => page.document.getElementById('tabrz');
+  const send = (type, init, el = bar()) => { const e = new FakeEvent(type, init); el.dispatchEvent(e); return e; };
+  return { w, page, calls, bar, send };
+}
+
+test('左のタブの幅は、右端のバーをドラッグすると変わり、離したときに保存する。途中で描き直しても続けられる。押しただけでは保存しない', async (t) => {
+  const { w, page, calls, bar, send } = await openResizable(t);
+  assert.equal(tabWidthOf(page), '216px');
+  send('mousedown', { clientX: 216 }); send('mouseup', {}, page.app);
+  assert.deepEqual(calls, []);
+  send('mousedown', { clientX: 216 });
+  send('mousemove', { clientX: 300 }, page.app);
+  assert.equal(tabWidthOf(page), '300px');
+  w.run(w.repo('added-repo'), '20261230-000000-added', { status: 'completed' });
+  await redrawn(page, '.tabs', 'ドラッグ中の描き直し');
+  assert.equal(bar().getAttribute('aria-valuenow'), '300');
+  send('mousemove', { clientX: 5000 }, page.app);
+  assert.equal(tabWidthOf(page), '600px');
+  send('mousemove', { clientX: 0 }, page.app);
+  assert.equal(tabWidthOf(page), '216px');
+  send('mousemove', { clientX: 260 }, page.app);
+  assert.deepEqual(calls, []);
+  send('mouseup', {}, page.app);
+  assert.deepEqual(calls, [['set', 'tabW', '260']]);
+  send('mousemove', { clientX: 400 }, page.app);
+  assert.equal(tabWidthOf(page), '260px', '離した後も幅が変わる');
+});
+
+test('左のタブの幅は、バーを選んで ← / → でも変えられ、描き直してもフォーカスが残る。Enter とダブルクリックで既定に戻す', async (t) => {
+  const { w, page, calls, bar, send } = await openResizable(t);
+  assert.equal(bar().getAttribute('role'), 'separator');
+  bar().focus();
+  assert.equal(send('keydown', { key: 'ArrowRight' }).defaultPrevented, true);
+  assert.equal(tabWidthOf(page), '236px');
+  assert.deepEqual(calls.at(-1), ['set', 'tabW', '236']);
+  assert.equal(send('keydown', { key: 'ArrowLeft', altKey: true }).defaultPrevented, false);
+  assert.equal(tabWidthOf(page), '236px');
+  w.run(w.repo('added-repo'), '20261230-000000-added', { status: 'completed' });
+  await redrawn(page, '.tabs', '描き直し');
+  assert.equal(page.document.activeElement.id, 'tabrz');
+  for (const [type, init] of [['keydown', { key: 'Enter' }], ['dblclick', {}]]) {
+    send('keydown', { key: 'ArrowRight' });
+    send(type, init);
+    assert.equal(tabWidthOf(page), '216px', type);
+    assert.deepEqual(calls.at(-1), ['remove', 'tabW'], type);
+  }
+});
+
+test('左のタブの幅のバーは、画面の幅の半分で止まった、画面に出ている幅を読み上げる（最初の描画・幅の変更・描き直しのどれでも）', async (t) => {
+  const { w, page, bar } = await openResizable(t, '600');
+  const spoken = () => [bar().getAttribute('aria-valuenow'), bar().getAttribute('aria-valuetext')];
+  assert.deepEqual(spoken(), ['600', '600px']);
+  page.ctx.innerWidth = 760;
+  page.resize();
+  assert.deepEqual(spoken(), ['380', '380px']);
+  w.run(w.repo('added-repo'), '20261230-000000-added', { status: 'completed' });
+  await redrawn(page, '.tabs', '描き直し');
+  assert.deepEqual(spoken(), ['380', '380px']);
+  page.ctx.innerWidth = 1400;
+  page.resize();
+  assert.deepEqual([spoken(), tabWidthOf(page)], [['600', '600px'], '600px']);
+});
+
+test('画面の幅の半分で止まっているとき、左のタブの幅を広げる操作では保存済みの広い幅を縮めない。狭める操作では縮めて保存する', async (t) => {
+  const { page, calls, send } = await openResizable(t, '600');
+  page.ctx.innerWidth = 760;
+  page.resize();
+  send('keydown', { key: 'ArrowRight' });
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 450 }, page.app);
+  send('mouseup', {}, page.app);
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 300 }, page.app);
+  assert.equal(tabWidthOf(page), '300px');
+  send('mousemove', { clientX: 380 }, page.app); // 押したときの幅に戻して離す
+  send('mouseup', {}, page.app);
+  assert.deepEqual([tabWidthOf(page), calls], ['600px', []]);
+  send('keydown', { key: 'ArrowLeft' });
+  send('mousedown', { clientX: 360 });
+  send('mousemove', { clientX: 300 }, page.app);
+  send('mouseup', {}, page.app);
+  assert.deepEqual([tabWidthOf(page), calls], ['300px', [['set', 'tabW', '360'], ['set', 'tabW', '300']]]);
+});
+
+test('左のタブの幅のドラッグ中に画面の幅が広がっても、押した位置を通るときに保存済みの広い幅へ跳ねない', async (t) => {
+  const { page, calls, send } = await openResizable(t, '600');
+  page.ctx.innerWidth = 760;
+  page.resize();
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 300 }, page.app);
+  page.ctx.innerWidth = 1400;
+  page.resize();
+  for (const x of [379, 380, 381]) {
+    send('mousemove', { clientX: x }, page.app);
+    assert.equal(tabWidthOf(page), x + 'px');
+  }
+  send('mouseup', {}, page.app);
+  assert.deepEqual(calls, [['set', 'tabW', '381']]);
+});
+
+test('左のタブの幅のドラッグは、mouseup が届かなくても、ボタンを離して動かすと終わって保存する', async (t) => {
+  const { page, calls, send } = await openResizable(t);
+  send('mousedown', { clientX: 216 });
+  send('mousemove', { clientX: 300, buttons: 1 }, page.app);
+  send('mousemove', { clientX: 400, buttons: 0 }, page.app);
+  send('mousemove', { clientX: 500, buttons: 1 }, page.app);
+  assert.deepEqual([tabWidthOf(page), calls], ['300px', [['set', 'tabW', '300']]]);
+});
+
+test('保存済みの左のタブの幅は 216〜600 に収めて使い、読めない値なら既定にする', async (t) => {
+  for (const [saved, expected] of [['320', '320px'], ['5000', '600px'], ['10', '216px'], ['abc', '216px']]) {
+    const { page } = await openResizable(t, saved);
+    assert.equal(tabWidthOf(page), expected, '保存値 ' + saved);
+  }
 });

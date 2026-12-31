@@ -1019,7 +1019,48 @@ function fitTabNames(){
   }
 }
 // 幅が変わると要素が動き、左のタブの名前を切るかも変わるので、吹き出しを出し直す（位置を合わせ、名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
-window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); fitGoals(); refreshTip(); });
+window.addEventListener('resize', () => { if (isListPage) applyTabW(); });
+// 左のタブの列の幅（列の右端のバー #tabrz をドラッグ。localStorage に保存）。操作は、タイムラインの高さのバー（#tlrz）にそろえる。
+// 幅は :root の --tab-w で渡す（列は 2秒ごとの描き直しで作り直されるので、列の style に書くと消えるため）。720px 以下では、タブが上に移るので使わない（app.css）
+// 既定より狭くはしない（縮めない末尾の 8文字が全角のとき、件数に重なるため）
+const TAB_W = 216, TAB_W_MIN = TAB_W, TAB_W_MAX = 600;
+const clampTabW = (w) => Math.min(TAB_W_MAX, Math.max(TAB_W_MIN, w));
+let tabW = TAB_W; try { tabW = clampTabW(Number(localStorage.getItem('tabW')) || TAB_W); } catch {}
+// 画面に出ている幅。画面の幅の半分（app.css の max-width）を超える分は見た目が変わらないので、操作でもそこで止める。保存済みの幅は、画面を広げたときに戻るよう縮めない
+const capTabW = (w) => clampTabW(Math.min(w, Math.floor(window.innerWidth / 2)));
+function applyTabW(){
+  document.documentElement.style.setProperty('--tab-w', tabW + 'px');
+  const rz = document.getElementById('tabrz'); if (rz) { const w = capTabW(tabW); rz.setAttribute('aria-valuenow', String(w)); rz.setAttribute('aria-valuetext', w + 'px'); } // 読み上げるのは、保存した幅ではなく画面に出ている幅
+  fitTabNames(); fitGoals(); refreshTip();
+}
+const saveTabW = () => { try { localStorage.setItem('tabW', String(tabW)); } catch {} };
+function resetTabW(){ tabW = TAB_W; applyTabW(); try { localStorage.removeItem('tabW'); } catch {} }
+const tabResizerHtml = () => '<div class="tabrz" id="tabrz" tabindex="0" role="separator" aria-orientation="vertical" aria-label="左のタブの幅" aria-valuemin="' + TAB_W_MIN + '" aria-valuemax="' + TAB_W_MAX + '" aria-valuenow="' + capTabW(tabW) + '" aria-valuetext="' + capTabW(tabW) + 'px" title="ドラッグか ← / → キーで左のタブの幅を変更。ダブルクリックか Enter で既定に戻す"></div>';
+function startTabResize(){
+  applyTabW();
+  document.addEventListener('dblclick', (e) => { if (e.target.id === 'tabrz') resetTabW(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'tabrz' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return; // Alt+← の「戻る」などはブラウザの動作のままにする
+    if (e.key === 'Enter') { e.preventDefault(); resetTabW(); return; }
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const w = capTabW(capTabW(tabW) + step);
+    if (w === capTabW(tabW)) return; // 画面の幅の上限に当たって見た目が変わらないときは、保存済みの広い幅を縮めない
+    tabW = w; applyTabW(); saveTabW();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.id !== 'tabrz' || e.button) return;
+    e.preventDefault();
+    hideTip();
+    const x0 = e.clientX, w0 = capTabW(tabW), saved = tabW;
+    // 別のウィンドウへ移った先でボタンを離すと、mouseup が届かないことがある。戻ったときに押されていなければ、離したものとして終える
+    const move = (ev) => { if (ev.buttons === 0) { up(); return; } const w = capTabW(Math.round(w0 + ev.clientX - x0)); tabW = w === capTabW(saved) ? saved : w; applyTabW(); }; // 元の幅と見た目が同じなら元の幅のままにする（狭い画面で、保存済みの広い幅を縮めないため）。途中で画面の幅が変わっても合うよう、今の画面の幅で比べる
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (tabW !== saved) saveTabW(); };
+    document.body.classList.add('tab-resizing');
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  });
+}
 // ゴールの目的が 2行（app.css の .got）に入りきらないときだけ、押せるようにする（全文が見えているときは、開いても同じ文しか無いため）。描き直し・幅が変わったときに呼ぶ
 function fitGoals(){
   for (const go of document.querySelectorAll('#app .go')) {
@@ -1079,12 +1120,13 @@ function listHtml(d){
   const tabs = tabHtml('all', ICON_ALL, '全体', []) + sums.map((s) => tabHtml(s.tab, s.tab === 'loose' ? ICON_LOOSE : ICON_MGR, s.name, [['running', TASK_STATUS.running, s.running], ['failed', TASK_STATUS.failed, s.failed]])).join('');
   const body = listTab === 'all' ? allHtml(d, sums) : filtersHtml(filterCounts(d, listTab)) + (listTab === 'loose' ? looseHtml(d.loose) : mgrHtml(mgrOf(d, listTab)));
   // 矢印キーは上下（幅が狭いときはタブが横に並ぶが、キーは変えない）
-  return '<div class="tabs" role="tablist" aria-orientation="vertical">' + tabs + '</div><div class="tabc" id="lpanel" role="tabpanel" aria-labelledby="ltab-' + listKeys.tab.indexOf(listTab) + '">' + body + '</div>';
+  return '<div class="tabs" role="tablist" aria-orientation="vertical">' + tabs + '</div>' + tabResizerHtml() + '<div class="tabc" id="lpanel" role="tabpanel" aria-labelledby="ltab-' + listKeys.tab.indexOf(listTab) + '">' + body + '</div>';
 }
 // フォーカスしている要素を、描き直した後に探し直すためのキー。まとまり（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 const tabFocusKey = (tab) => 'tab ' + tab;
 function listFocusKey(el){
+  if (el.id === 'tabrz') return 'tabrz';
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
   if (el.matches('.tab')) return tabFocusKey(listKeys.tab[Number(el.dataset.tab)]);
   if (el.matches('.sumc')) return 'sum ' + listKeys.tab[Number(el.dataset.tab)];
@@ -1096,7 +1138,7 @@ function listFocusKey(el){
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）。押せないボタン（2行に収まった目的）はフォーカスを受け取れないので除く
-const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => !x.hasAttribute('disabled') && listFocusKey(x) === key) ?? null;
+const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame], #app #tabrz')].find((x) => !x.hasAttribute('disabled') && listFocusKey(x) === key) ?? null;
 // el の入っているまとまり（ゴール・バラ）のキー。無ければ null
 const frameKeyOf = (el) => { const frame = el.closest('[data-frame]'); return frame && listFocusKey(frame); };
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
@@ -1216,7 +1258,7 @@ async function openLatestRun(){
 }
 // 左のタブの切れた名前の全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
 // 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない。
-// タブに重ねて出すが、カーソルは受け止めずに下のタブへ通す（app.css の pointer-events。重なったままでもタブを押せるように）
+// 名前の少し上に出すので上のタブに重なるが、カーソルは受け止めずに下のタブへ通す（app.css の pointer-events。重なったままでもタブを押せるように）
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
 let tipFor = null; // いま吹き出しを出しているタブ
 let tipPos = null; // 出したときの名前の位置（スクロールの後に、動いたかを見るため）
@@ -1226,22 +1268,28 @@ const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
 // キー（Esc・Tab）で閉じたときのカーソルの位置。描き直しでタブが作り直されると、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
 let tipKeyClosedAt = null;
-// 名前の文字（.tn）に重ねて出す（アイコンを覆わないように）
+// 名前の文字（.tn）を指して出す（アイコンではなく）
 const tipAnchor = (el) => (el.querySelector('.tn') ?? el).getBoundingClientRect();
 // node を含むタブ。名前が切れていないとき（fitTabNames() が前半を縮めていないとき）は、全文が見えていて吹き出しに読むものが無いので null
 const tipElOf = (node) => { const el = node?.closest?.('.tab[data-tip]') ?? null; return el?.querySelector('.th[data-cut]') ? el : null; };
 const isTipMoved = () => { const r = tipAnchor(tipFor); return !tipFor.isConnected || r.left !== tipPos.left || r.top !== tipPos.top; };
 function showTip(el){
-  const tip = document.getElementById('tip'), margin = 8, r = tipAnchor(el);
+  const tip = document.getElementById('tip'), margin = 8, gap = 3, r = tipAnchor(el);
   tipFor = el; tipPos = { left: r.left, top: r.top };
   tip.textContent = el.dataset.tip;
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.hidden = false;
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 吹き出しの左上の角を、名前の左上にそろえる。画面からはみ出すときはずらす
-  tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
-  tip.style.top = Math.max(margin, Math.min(r.top, (window.innerHeight || 0) - h - margin)) + 'px';
+  // 左端を名前の左端にそろえ、名前の少し上に出す（行の上下には文字の無い余白があるので、gap は三角の高さより小さくても文字にかからない）。右にはみ出すときは左へずらす。上に入らないとき（スクロールで名前が画面の上端に近いとき）は、名前を覆わないよう下に出す
+  const left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)), isBelow = r.top - gap - h < margin;
+  // 下にも入らないほど画面が低いときは、全文を読めることを優先し、名前に重ねて画面の中に収める（三角は指す先が無いので消す。[data-over]）
+  const top = isBelow ? r.bottom + gap : r.top - gap - h, maxTop = (window.innerHeight || 0) - h - margin, isOver = isBelow && top > maxTop;
+  tip.style.left = left + 'px';
+  tip.style.top = (isOver ? Math.max(margin, maxTop) : top) + 'px';
+  for (const [name, isOn] of [['data-below', isBelow], ['data-over', isOver]]) if (isOn) tip.setAttribute(name, ''); else tip.removeAttribute(name);
+  // 三角は名前の真ん中を指す。ずらしたときも、角の丸みにかからない範囲に収める
+  tip.style.setProperty('--tip-x', Math.max(12, Math.min(r.left + r.width / 2 - left, w - 12)) + 'px');
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
 function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; document.getElementById('tip').hidden = true; }
@@ -1299,6 +1347,7 @@ function startListPage(){
     else if (tipFor) hideTipByKey(); // 吹き出しの無い所へ移ったら、カーソルを置いて出した吹き出しも閉じる
   });
   document.body.classList.add('list-page');
+  startTabResize();
   // 選んだタブと絞り込みを URL から読む。絞り込みはタブの中にしか無いので、タブの無い URL の絞り込み（/?filter=failed など）は読まずに全体を開き、URL も書き直す。
   // タブが実際にあるかは、最初の応答が届いてから renderList で確かめる
   const params = new URLSearchParams(location.search), urlTab = params.get('tab'), urlFilter = params.get('filter');
