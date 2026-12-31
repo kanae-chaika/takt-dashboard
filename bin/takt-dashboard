@@ -914,32 +914,43 @@ function orderTitle(t) {
   } catch { return ''; }
 }
 const taskTitle = (t) => t.summary || orderTitle(t) || t.name;
-// 失敗したタスクの理由（failure: の下の error:）の 1行目。無ければ空文字。
-// takt は step の失敗や後始末（コミット・push・PR の作成）の失敗で failure（step・error・last_message・retryable）を書く。
-// pr_failed の error は PR の本文まで含むので、画面には 1行目だけを出す（全文は raw でタスクキューに出る）。
 // 字下げは yaml の stringify のとおり、failure: が 4 スペース（先頭キーなら「  - 」）、その中のキーが 6 スペース、値の継続行が 8 スペース以上。
-// error: をちょうど 6 スペースの行に限るのは、last_message などの本文（8 スペース以上）にある error: の字面を拾わないため。
+// キーをちょうど 6 スペースの行に限るのは、last_message などの本文（8 スペース以上）にある error: の字面を拾わないため。
 // 字下げは \s ではなく半角スペースで数える（\s は改行にも一致し、前の行をまたいで一致する）
-function failureErrorOf(block) {
+function failureBodyOf(block) {
   // 行末の \r は落とす（改行が CRLF の tasks.yaml でも、failure: の行と値を読めるように）
   const lines = block.split(/\r?\n/);
   const start = lines.findIndex((l) => /^(?: {4}|  - )failure:[ \t]*$/.test(l));
-  if (start < 0) return '';
+  if (start < 0) return [];
   const body = [];
   for (const l of lines.slice(start + 1)) { if (l.trim() === '' || /^ {6}/.test(l)) body.push(l); else break; }
-  const at = body.findIndex((l) => /^ {6}error:/.test(l));
-  if (at < 0) return '';
-  const v = body[at].replace(/^ {6}error:[ \t]*/, '').trim();
-  // 値の継続行（8 スペース以上、または空行）。6 スペースの次のキーの手前まで
+  return body;
+}
+function failureFieldOf(body, key) {
+  const prefix = '      ' + key + ':';
+  const at = body.findIndex((l) => l.startsWith(prefix));
+  if (at < 0) return null;
+  const rawValue = body[at].slice(prefix.length);
+  // block scalar に字下げ 1 が指定されると、6 スペースのキーに対して 7 スペースになる。
+  const continuation = [];
+  for (const l of body.slice(at + 1)) { if (l.trim() === '' || /^ {7}/.test(l)) continuation.push(l); else break; }
+  return { value: rawValue.trim(), rawValue, continuation };
+}
+// yaml の stringify は、値の先頭の空白を残すときに字下げを明示する（|2-・|-2・>2 など）。
+const FAILURE_BLOCK_HEADER = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
+// pr_failed の error は PR の本文まで含むので、詳細用の failure_error には従来どおり先頭だけを出す。
+function failureErrorOf(block) {
+  const field = failureFieldOf(failureBodyOf(block), 'error');
+  if (!field) return '';
+  const { value: v, continuation } = field;
   const cont = [];
-  for (const l of body.slice(at + 1)) { if (l.trim() === '' || /^ {8}/.test(l)) cont.push(l.trim()); else break; }
+  for (const line of continuation) {
+    if (line.trim() && !/^ {8}/.test(line)) break;
+    cont.push(line.trim());
+  }
   // 最初の段落（空行の手前まで）を空白 1つでつなぐ。YAML の折り返し（> と引用符なしの値）は改行が空白 1つになる
   const paragraph = (ls) => { const out = []; for (const l of ls) { if (l === '') { if (out.length) break; } else out.push(l); } return out.join(' '); };
-  // ブロックの見出しは、字下げの指定（1〜9）と末尾の改行の指定（- / +）がどちらの順でも付く（|2-・|-2・>2 など）。
-  // yaml の stringify は、値の 1行目が空白で始まるときに字下げの指定を付ける。指定つきをブロックとして読まないと、見出しと 2行目以降まで理由に入る
-  const header = '(?:[1-9][-+]?|[-+][1-9]?)?$';
-  if (new RegExp('^\\|' + header).test(v)) return cont.find((l) => l !== '') ?? '';
-  if (new RegExp('^>' + header).test(v)) return paragraph(cont);
+  if (FAILURE_BLOCK_HEADER.test(v)) return v[0] === '|' ? cont.find((l) => l !== '') ?? '' : paragraph(cont);
   if (/^["']/.test(v)) {
     // 引用文字列: 閉じ引用符の行までつなぐ（引用符の中の空行は改行になるが、1行目には要らないので見ない）
     const q = v[0];
@@ -952,6 +963,71 @@ function failureErrorOf(block) {
     return s.split('\n')[0];
   }
   return paragraph([v, ...cont]);
+}
+// takt の yaml は JSON と共通の表記のほか、色コードに \e、長いパスの折り返しに行末の \ を使う。
+const FAILURE_ESCAPES = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t',
+  0: '\0', a: '\x07', v: '\v', e: '\x1b', ' ': ' ' };
+function doubleQuotedFailure(rawValue, continuation) {
+  const source = [rawValue.trimStart(), ...continuation].join('\n');
+  let text = '';
+  for (let i = 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === '"') return source.slice(i + 1).trim() ? null : stringOrNull(text);
+    if (c === '\\') {
+      const code = source[++i];
+      if (code === '\n') {
+        while (source[i + 1] === ' ' || source[i + 1] === '\t') i++;
+      } else if (code === 'x' || code === 'u') {
+        const width = code === 'x' ? 2 : 4;
+        const hex = source.slice(i + 1, i + 1 + width);
+        if (hex.length !== width || !/^[0-9a-f]+$/i.test(hex)) return null;
+        text += String.fromCharCode(parseInt(hex, 16));
+        i += width;
+      } else if (Object.hasOwn(FAILURE_ESCAPES, code)) text += FAILURE_ESCAPES[code];
+      else return null;
+    } else if (c === ' ' || c === '\t' || c === '\n') {
+      // 折り返しに伴う空白だけを除き、エスケープ済みの空白と空行による改行を残す。
+      const start = i;
+      let breaks = 0;
+      while (source[i] === ' ' || source[i] === '\t' || source[i] === '\n') {
+        if (source[i] === '\n') breaks++;
+        i++;
+      }
+      text += breaks === 0 ? source.slice(start, i) : breaks === 1 ? ' ' : '\n'.repeat(breaks - 1);
+      i--;
+    } else text += c;
+  }
+  return null;
+}
+// 分類には先頭行以外も使う。詳細表示のための壊れた引用符の補正は、分類の根拠には使わない。
+function failureTextOf(field) {
+  if (!field?.value) return null;
+  const { value, continuation } = field;
+  if (FAILURE_BLOCK_HEADER.test(value)) {
+    const first = continuation.find((line) => line.trim());
+    if (!first) return null;
+    const indent = value.match(/[1-9]/);
+    const width = indent ? 6 + Number(indent[0]) : first.match(/^ */)[0].length;
+    if (continuation.some((line) => line.trim() && line.match(/^ */)[0].length < width)) return null;
+    const lines = continuation.map((line) => line.slice(width).trimEnd());
+    if (value[0] === '|') return stringOrNull(lines.join('\n'));
+    // 字下げが深い行や空行は改行を保つ。通常の続きの行だけを空白でつなぐ。
+    return stringOrNull(lines.map((line, i) => {
+      if (!i) return line;
+      const prev = lines[i - 1];
+      return (prev && line && !prev.startsWith(' ') && !line.startsWith(' ') ? ' ' : '\n') + line;
+    }).join(''));
+  }
+  if (value.startsWith('"')) return doubleQuotedFailure(field.rawValue, continuation);
+  const lines = [value, ...continuation.map((line) => line.trim())];
+  if (value.startsWith("'")) {
+    const quoted = lines.join(' ').trimEnd().match(/^'((?:[^']|'')*)'$/);
+    return quoted ? stringOrNull(quoted[1].replace(/''/g, "'")) : null;
+  }
+  // マップや配列の表現、null などを文字列の failure として扱わない。
+  if (/^(?:[[\]{}|>&*!#]|[-?](?:\s|$))/.test(value)) return null;
+  const plain = lines.map((line) => line.replace(/(?:^|\s+)#.*$/, '')).join(' ').trim();
+  return /^(?:null|~|true|false|[+-]?(?:[\d.]+(?:e[+-]?\d+)?|\.inf|\.nan))$/i.test(plain) ? null : stringOrNull(plain);
 }
 // takt が PR を作ったタスクに書く pr_url を、画面のリンク用に読む。tasks.yaml の値をそのまま href にしないよう、http(s) だけを通し、
 // 認証情報・query・hash は落とす。番号は URL の末尾の数字（GitHub の /pull/N、GitLab の /merge_requests/N など）。
@@ -1203,8 +1279,47 @@ function managerOf(repoDir, workspaces) {
   const ws = workspaces.find((w) => w.repoDirs.has(repoDir));
   return ws ? { kind: 'workspace', key: ws.id, name: ws.name } : { kind: 'repo', key: repoDir, name: path.basename(repoDir) };
 }
-// タイルの状態の分類。並び順・画面の件数と絞り込みで同じものを使う。待機中・実行中・完了のどれでもないもの（failed・interrupted・exceeded・pr_failed・aborted）は「失敗」
-const tileGroup = (status) => ['pending', 'running', 'completed'].includes(status) ? status : 'failed';
+// タイルの状態の分類。並び順・画面の件数と絞り込みで同じものを使う。中断（interrupted）は、プロセスが落ちて止まっただけなので「失敗」と分ける。残り（failed・exceeded・pr_failed・aborted）は「失敗」
+const tileGroup = (status) => ['pending', 'running', 'completed', 'interrupted'].includes(status) ? status : 'failed';
+const TASK_ONLY_FAILURE_STATUSES = new Set(['exceeded', 'pr_failed']);
+// 同じ失敗の理由が複数の記録にあっても、Issue #101 の表の順で種類を決める。
+const TASK_FAILURE_REASONS = [
+  // hit a rate limit は、切り替え先の provider が無いときに takt 自身が書く文（takt 0.83.0 の dist/core/workflow/engine/WorkflowRunLoop.js）。provider のエラーの文は大文字・小文字がそろっていない
+  ['rate_limit', /rate limit exceeded|hit a rate limit/i],
+  ['credit_balance', /Credit balance is too low/],
+  ['step_transition', /Workflow aborted by step transition/],
+  ['rule_no_match', /rule_no_match/],
+  ['timeout', /Part timeout after \d+ms/],
+  ['configuration', /Configuration error|is not installed/],
+  ['aborted', /Workflow interrupted by external AbortSignal/],
+];
+function listFailureOf(status, meta, task) {
+  const runFailure = isPlainObject(meta?.failure) ? meta.failure : null;
+  const yaml = task ? failureBodyOf(task.raw) : [];
+  const runStep = stringOrNull(runFailure?.step);
+  const taskStep = failureTextOf(failureFieldOf(yaml, 'step'));
+  const statusStep = runStep ?? taskStep;
+  if (TASK_ONLY_FAILURE_STATUSES.has(task?.status)) return { failureKind: task.status, failureStep: statusStep };
+
+  // 検査のコマンド（machine check）の失敗では、理由にコマンドの出力がそのまま入る（takt 0.83.0 の dist/core/workflow/machine-checks/command.js）。出力にたまたま含まれる文言で種類を取り違えないよう、文言では見分けない
+  if (runFailure?.kind === 'machine_check') return {};
+
+  // 理由は『Step "<step>" failed: …』の形で書かれることがある。step の名前に含まれる語で種類を取り違えないよう、前置きを落とした本文だけを見る
+  const bodyOf = (reason) => reason.replace(/^Step "[^"]*" failed:\s*/, '');
+  // 同じ種類に一致した場合は、表示する run 自身の記録を優先する。
+  const candidates = [
+    { reason: stringOrNull(meta?.reason), step: runStep },
+    { reason: stringOrNull(runFailure?.error), step: runStep },
+    { reason: failureTextOf(failureFieldOf(yaml, 'error')), step: taskStep },
+  ];
+  for (const [failureKind, pattern] of TASK_FAILURE_REASONS) {
+    const match = candidates.find(({ reason }) => reason && pattern.test(bodyOf(reason)));
+    if (match) return { failureKind, failureStep: match.step };
+  }
+  if (status === 'aborted' || task?.status === 'aborted') return { failureKind: 'aborted', failureStep: statusStep };
+  if (status === 'interrupted') return { failureKind: 'interrupted', failureStep: statusStep };
+  return {};
+}
 // 並び順: 待機中（追加が新しい順）→ 実行中（開始が新しい順）→ 終わったもの（失敗・中断と完了を分けず、終わった時刻が新しい順。同じなら開始が新しい順）
 const tileRank = (x) => x.group === 'pending' ? 0 : x.group === 'running' ? 1 : 2;
 function byTileOrder(a, b) {
@@ -1257,20 +1372,22 @@ function listStepName(r) {
   let name = null; try { name = stringOrNull(stepProgress(memo.segs, [last], r.meta).stepName); } catch {}
   return name ?? stringOrNull(r.meta.currentStep);
 }
-function runTile(r, { status, label, repo, isOldRun, workerName, resumedFrom }) {
-  const isRunning = tileGroup(status) === 'running';
+function runTile(r, { status, label, repo, isOldRun, workerName, resumedFrom, task }) {
+  const group = tileGroup(status), isRunning = group === 'running';
   if (!isRunning) listSteps.delete(r.runDir); // 画面が step を出すのは実行中の行だけ
-  return { status, group: tileGroup(status), label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, workerName, resumedFrom, createdAt: null,
+  return { status, group, label, slug: stringOrNull(r.meta.runSlug) ?? path.basename(r.runDir), repo, runDir: r.runDir, isOldRun, workerName, resumedFrom, createdAt: null,
     startTime: dateOrNull(r.meta.startTime), updatedAt: dateOrNull(r.meta.updatedAt), step: isRunning ? listStepName(r) : stringOrNull(r.meta.currentStep),
     // 終わった時刻。meta.endTime が無い run（中断して書かれなかったもの）は、最後に書かれた時刻（updatedAt）で代える
-    endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt) };
+    endTime: dateOrNull(r.meta.endTime) ?? dateOrNull(r.meta.updatedAt),
+    ...(group === 'failed' || group === 'interrupted' ? listFailureOf(status, r.meta, task) : {}) };
 }
 const runStatus = (r) => stringOrNull(r.meta.status) ?? '';
 // run が無いタスク（待機中・run が見つからない）のタイル。開始・終了は tasks.yaml の値を使う
 function taskTile(t, label, repo) {
-  const status = taskStatus(t);
-  return { status, group: tileGroup(status), label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), resumedFrom: null, createdAt: dateOrNull(t.created_at),
-    startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at) };
+  const status = taskStatus(t), group = tileGroup(status);
+  return { status, group, label, slug: t.name, repo, runDir: null, isOldRun: false, workerName: workerNameOf(t, null), resumedFrom: null, createdAt: dateOrNull(t.created_at),
+    startTime: dateOrNull(t.started_at), updatedAt: dateOrNull(t.completed_at), step: null, endTime: dateOrNull(t.completed_at),
+    ...(group === 'failed' || group === 'interrupted' ? listFailureOf(status, null, t) : {}) };
 }
 // run（meta）がタスクの run_slug の run か。待機中に戻したタスク（requeue）は run_slug・worktree_path が残ることがあるが、まだ新しい run は無いので当たらない。
 const isTaskRun = (t, meta) => t.status !== 'pending' && Boolean(t.run_slug) && t.run_slug === meta.runSlug;
@@ -1346,10 +1463,10 @@ function taskList() {
     const label = taskTitle(t);
     // exceeded・pr_failed は tasks.yaml にだけある状態（takt 0.79.0 の meta.json の status では表せない）
     // run が完了していてもタスクは failed のことがあり、完了と見せると失敗を見落とす。完了していない run は、run の状態のほうが詳しい（中断・aborted など）のでそのまま出す
-    const isTaskStatusShown = ['exceeded', 'pr_failed'].includes(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
+    const isTaskStatusShown = TASK_ONLY_FAILURE_STATUSES.has(t.status) || (t.status === 'failed' && run?.meta.status === 'completed');
     // runRecord で対応するタスクが見つからなかった場合も、一覧では割り当てたタスクから中断を判定できる
     const isDead = run?.meta.status === 'running' && taskStatus(t) !== 'running';
-    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false, workerName: workerNameOf(t, run.meta), resumedFrom: resumedFrom(run) }) : taskTile(t, label, repo.name);
+    const main = run ? runTile(run, { status: isTaskStatusShown ? t.status : isDead ? 'interrupted' : runStatus(run), label, repo: repo.name, isOldRun: false, workerName: workerNameOf(t, run.meta), resumedFrom: resumedFrom(run), task: t }) : taskTile(t, label, repo.name);
     const tiles = [main, ...oldRuns.map((r) => runTile(r, { status: runStatus(r), label, repo: repo.name, isOldRun: true, workerName: null, resumedFrom: resumedFrom(r) }))];
     if (!t.goal_id) { loose.push(...tiles); continue; }
     if (!repo.goals.has(t.goal_id)) repo.goals.set(t.goal_id, { ...emptyGoal(t.goal_id), tasks: [] });

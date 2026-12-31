@@ -1,4 +1,4 @@
-  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#f3f5f8; --dim:#b3bac6; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --acc:#7cc4e8; }
+  :root { --bg:#090c0a; --panel:#111713; --line:#232a26; --fg:#f3f5f8; --dim:#b3bac6; --ok:#73cda2; --run:#e9bb3a; --warn:var(--run); --err:#e57c75; --intr:#d2b4ff; --acc:#7cc4e8; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif; }
   header { position:sticky; top:0; z-index:5; background:var(--bg); padding:14px 24px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; }
@@ -19,7 +19,7 @@
   .b-running { background:rgba(210,153,34,.15); color:var(--run); }
   .b-completed { background:rgba(115,205,162,.12); color:var(--ok); }
   .b-aborted, .b-failed { background:rgba(229,124,117,.14); color:var(--err); }
-  .b-interrupted { background:rgba(219,109,40,.15); color:#f0883e; }
+  .b-interrupted { background:rgba(210,180,255,.15); color:var(--intr); }
   /* pr_failed は failed と同じ失敗の色にする */
   .b-pr_failed { background:rgba(229,124,117,.14); color:var(--err); }
   table { width:100%; border-collapse:collapse; font-size:12.5px; }
@@ -41,7 +41,7 @@
   tr.warn td { color:var(--warn); }
   tr.warn td.pm { color:var(--warn); }
   tr.alert td { color:var(--err); white-space:normal; }
-  tr.interrupted td { color:#f0883e; }
+  tr.interrupted td { color:var(--intr); }
   .err { color:var(--err); white-space:normal; font-size:11.5px; }
   /* 「タスク」の行の値: 失敗の理由が長くても狭い幅ではみ出さないよう、縮めて単語の途中でも折り返す。理由はバッジの下に出す */
   .row .taskv { min-width:0; text-align:right; overflow-wrap:anywhere; }
@@ -138,7 +138,7 @@
   /* step 1つ（区切りと名前）をひとまとまりにし、横に入りきらない step は次の行に落とす。1列の幅は app.js が名前の長さから決める */
   .bar { display:grid; gap:6px 4px; line-height:1.6; margin-top:10px; font-size:11px; color:var(--dim); -webkit-user-select:none; user-select:none; cursor:default; }
   .bar .seg { height:6px; margin-bottom:4px; background:var(--line); border-radius:3px; }
-  .bar .seg-done { background:var(--ok); } .bar .seg-run { background:var(--run); } .bar .seg-err { background:var(--err); } .bar .seg-intr { background:#f0883e; }
+  .bar .seg-done { background:var(--ok); } .bar .seg-run { background:var(--run); } .bar .seg-err { background:var(--err); } .bar .seg-intr { background:var(--intr); }
   .bar .seg-name { text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } /* 1列の幅より長い名前は「…」にする */
   /* カーソルを置くか、Tab でフォーカスしたら、その場で折り返して全部の名前を出す（下の行に重ねて出し、配置は動かさない） */
   .bar .step { position:relative; min-height:calc(10px + 1.6em); }
@@ -165,12 +165,12 @@
   .node.st-warn { border:1px dashed rgba(233,187,58,.5); } /* 実行中（黄色の実線）と見分けられるよう、並列の枠（.group.st-warn）と同じ点線にする */
   .node.st-err { border-color:var(--err); }
   .node.st-err.retried { border:1px dashed rgba(229,124,117,.5); } /* エラーの後にやり直したカード。エラーで止まったまま（赤の実線）と見分けられるよう、レート上限のやり直しと同じ点線にする */
-  .node.st-intr { border-color:#f0883e; }
+  .node.st-intr { border-color:var(--intr); }
   .node .nm { font-weight:600; font-size:12.5px; white-space:nowrap; }
   .node .nm .wf { color:var(--dim); font-weight:normal; font-size:11px; }
   .node .sv { font-size:11px; display:flex; align-items:center; gap:6px; margin-top:2px; white-space:nowrap; }
   .node .dot { width:7px; height:7px; border-radius:50%; background:var(--dim); flex:none; }
-  .node.st-done .dot { background:var(--ok); } .node.st-run .dot { background:var(--run); } .node.st-warn .dot { background:var(--warn); } .node.st-err .dot { background:var(--err); } .node.st-intr .dot { background:#f0883e; }
+  .node.st-done .dot { background:var(--ok); } .node.st-run .dot { background:var(--run); } .node.st-warn .dot { background:var(--warn); } .node.st-err .dot { background:var(--err); } .node.st-intr .dot { background:var(--intr); }
   .node .pmv { color:#d2b4ff; font-size:11px; white-space:nowrap; }
   .node .jl { color:var(--fg); max-width:200px; overflow:hidden; text-overflow:ellipsis; display:inline-block; } .jl.j-approved { color:var(--ok); } .jl.j-rejected, .node.st-err .jl { color:var(--err); } .node.st-warn .jl { color:var(--warn); }
   .port { position:absolute; top:50%; width:8px; height:8px; border-radius:50%; background:var(--panel); border:1px solid var(--dim); transform:translateY(-50%); }
@@ -238,21 +238,29 @@
   .sumc:focus-visible { outline-offset:-2px; }
   .sumc:hover { background:rgba(233,245,238,.06); }
   .sumn { font-weight:600; overflow-wrap:anywhere; }
-  .svs { display:grid; grid-template-columns:repeat(4,80px); gap:8px; }
+  .svs { display:grid; grid-template-columns:repeat(5,80px); gap:8px; }
   .svs .sv { display:flex; align-items:baseline; gap:8px; font-size:16px; font-variant-numeric:tabular-nums; }
   .sk { color:var(--dim); font-size:12px; white-space:nowrap; }
   .sv:has(.n-none) { opacity:.5; }
   .sv .n-none { color:var(--dim); }
   .sv .n-running { color:var(--run); }
   .sv .n-failed { color:var(--err); }
+  .sv .n-interrupted { color:var(--intr); }
   .sv .n-completed { color:var(--ok); }
   /* 狭い画面では、名前の幅を残すため、件数を項目名の下に置いて列を詰める */
   @media (max-width:900px) {
     .sum { column-gap:16px; }
-    .svs { grid-template-columns:repeat(4,auto); }
+    .svs { grid-template-columns:repeat(5,auto); }
     .svs .sv { flex-direction:column; gap:0; }
   }
-  /* 「いま実行中」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
+  /* 画面が広くても、左のタブの列を広げると表の場所は狭くなる。そのときも同じ配置にする（詰めないと、名前が 1文字ずつ折り返し、右端の件数が切れるため） */
+  .all { container-type:inline-size; }
+  @container (max-width:600px) {
+    .sum { column-gap:16px; }
+    .svs { grid-template-columns:repeat(5,auto); }
+    .svs .sv { flex-direction:column; gap:0; }
+  }
+  /* 「全体」の見出し。h2 は run の詳細の小さい見出し用の指定なので、上書きする */
   .rh { margin:36px 0 10px; font-size:15px; color:var(--fg); letter-spacing:normal; text-transform:none; }
   .rh:first-child { margin-top:0; }
   /* タスクの 1行（状態・タイトル・補足）。タイトルは切らずに折り返す。補足は、広い画面では右端に出して 1行に収め、項目が増えてもタイトルの幅を狭めないよう、1100px より狭い画面ではタイトルの下に出す（下の @media） */
@@ -264,8 +272,12 @@
   /* 行の状態は、色の付いた文字だけにする（.badge の丸い地と余白を外す） */
   .trow .badge { padding:0; border-radius:0; background:none; overflow-wrap:anywhere; }
   .trow .b-pending { color:var(--dim); }
-  .trow .b-exceeded { color:var(--err); }
   .trow .tt { overflow-wrap:anywhere; }
+  .trow .failure-reason { display:flex; flex-wrap:wrap; gap:2px 8px; margin-top:3px; font-size:12.5px; color:var(--err); }
+  .trow .failure-reason.interrupted { color:var(--intr); }
+  .trow .failure-kind { display:flex; align-items:baseline; gap:4px; min-width:0; overflow-wrap:anywhere; }
+  .trow .failure-kind .ic { width:13px; height:13px; align-self:flex-start; margin-top:2px; }
+  .trow .failure-action { color:var(--dim); min-width:0; }
   .trow .ts { grid-column:2; justify-self:start; margin-top:4px; color:var(--dim); font-size:12.5px; }
   @media (min-width:1100px) {
     .trow { grid-template-columns:5em minmax(0,1fr) fit-content(50%); }
