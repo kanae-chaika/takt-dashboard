@@ -1019,7 +1019,46 @@ function fitTabNames(){
   }
 }
 // 幅が変わると要素が動き、左のタブの名前を切るかも変わるので、吹き出しを出し直す（位置を合わせ、名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
-window.addEventListener('resize', () => { if (!isListPage) return; fitTabNames(); fitGoals(); refreshTip(); });
+const fitList = () => { fitTabNames(); fitGoals(); refreshTip(); };
+window.addEventListener('resize', () => { if (isListPage) fitList(); });
+// 左のタブの列の幅（列の右端のバー #tabrz をドラッグ。localStorage に保存）。操作は、タイムラインの高さのバー（#tlrz）にそろえる。
+// 幅は :root の --tab-w で渡す（列は 2秒ごとの描き直しで作り直されるので、列の style に書くと消えるため）。720px 以下では、タブが上に移るので使わない（app.css）
+const TAB_W = 216, TAB_W_MIN = 140, TAB_W_MAX = 600;
+const clampTabW = (w) => Math.min(TAB_W_MAX, Math.max(TAB_W_MIN, w));
+let tabW = TAB_W; try { tabW = clampTabW(Number(localStorage.getItem('tabW')) || TAB_W); } catch {}
+// 画面の幅の半分（app.css の max-width）を超える分は見た目が変わらないので、操作ではそこで止める。保存済みの幅は、画面を広げたときに戻るよう縮めない
+const capTabW = (w) => clampTabW(Math.min(w, Math.floor(window.innerWidth / 2)));
+function applyTabW(){
+  document.documentElement.style.setProperty('--tab-w', tabW + 'px');
+  const rz = document.getElementById('tabrz'); if (rz) { rz.setAttribute('aria-valuenow', String(tabW)); rz.setAttribute('aria-valuetext', tabW + 'px'); }
+  fitList();
+}
+const saveTabW = () => { try { localStorage.setItem('tabW', String(tabW)); } catch {} };
+function resetTabW(){ tabW = TAB_W; applyTabW(); try { localStorage.removeItem('tabW'); } catch {} }
+const tabResizerHtml = () => '<div class="tabrz" id="tabrz" tabindex="0" role="separator" aria-orientation="vertical" aria-label="左のタブの幅" aria-valuemin="' + TAB_W_MIN + '" aria-valuemax="' + TAB_W_MAX + '" aria-valuenow="' + tabW + '" aria-valuetext="' + tabW + 'px" title="ドラッグか ← / → キーで左のタブの幅を変更。ダブルクリックか Enter で既定に戻す"></div>';
+function startTabResize(){
+  applyTabW();
+  document.addEventListener('dblclick', (e) => { if (e.target.id === 'tabrz') resetTabW(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'tabrz' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return; // Alt+← の「戻る」などはブラウザの動作のままにする
+    if (e.key === 'Enter') { e.preventDefault(); resetTabW(); return; }
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    tabW = capTabW(capTabW(tabW) + step); applyTabW(); saveTabW();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.id !== 'tabrz' || e.button) return;
+    e.preventDefault();
+    hideTip();
+    const x0 = e.clientX, w0 = capTabW(tabW);
+    let isMoved = false; // 押しただけでは保存しない（狭い画面で、保存済みの広い幅を縮めないため）
+    const move = (ev) => { if (!isMoved && ev.clientX === x0) return; isMoved = true; tabW = capTabW(Math.round(w0 + ev.clientX - x0)); applyTabW(); };
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (isMoved) saveTabW(); };
+    document.body.classList.add('tab-resizing');
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  });
+}
 // ゴールの目的が 2行（app.css の .got）に入りきらないときだけ、押せるようにする（全文が見えているときは、開いても同じ文しか無いため）。描き直し・幅が変わったときに呼ぶ
 function fitGoals(){
   for (const go of document.querySelectorAll('#app .go')) {
@@ -1079,12 +1118,13 @@ function listHtml(d){
   const tabs = tabHtml('all', ICON_ALL, '全体', []) + sums.map((s) => tabHtml(s.tab, s.tab === 'loose' ? ICON_LOOSE : ICON_MGR, s.name, [['running', TASK_STATUS.running, s.running], ['failed', TASK_STATUS.failed, s.failed]])).join('');
   const body = listTab === 'all' ? allHtml(d, sums) : filtersHtml(filterCounts(d, listTab)) + (listTab === 'loose' ? looseHtml(d.loose) : mgrHtml(mgrOf(d, listTab)));
   // 矢印キーは上下（幅が狭いときはタブが横に並ぶが、キーは変えない）
-  return '<div class="tabs" role="tablist" aria-orientation="vertical">' + tabs + '</div><div class="tabc" id="lpanel" role="tabpanel" aria-labelledby="ltab-' + listKeys.tab.indexOf(listTab) + '">' + body + '</div>';
+  return '<div class="tabs" role="tablist" aria-orientation="vertical">' + tabs + '</div>' + tabResizerHtml() + '<div class="tabc" id="lpanel" role="tabpanel" aria-labelledby="ltab-' + listKeys.tab.indexOf(listTab) + '">' + body + '</div>';
 }
 // フォーカスしている要素を、描き直した後に探し直すためのキー。まとまり（data-frame）のキーは、ゴールが goalKey、バラは 1つなので空
 const frameFocusKey = (kind, key) => 'frame ' + kind + ' ' + key;
 const tabFocusKey = (tab) => 'tab ' + tab;
 function listFocusKey(el){
+  if (el.id === 'tabrz') return 'tabrz';
   if (el.dataset.filter) return 'filter ' + el.dataset.filter;
   if (el.matches('.tab')) return tabFocusKey(listKeys.tab[Number(el.dataset.tab)]);
   if (el.matches('.sumc')) return 'sum ' + listKeys.tab[Number(el.dataset.tab)];
@@ -1096,7 +1136,7 @@ function listFocusKey(el){
   return el.hasAttribute('href') ? 'href ' + el.getAttribute('href') : null;
 }
 // listFocusKey が key になる、一覧の要素（描き直した後に、同じものを探し直すため）。押せないボタン（2行に収まった目的）はフォーカスを受け取れないので除く
-const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame]')].find((x) => !x.hasAttribute('disabled') && listFocusKey(x) === key) ?? null;
+const listElOf = (key) => [...document.querySelectorAll('#app button, #app a, #app [data-frame], #app #tabrz')].find((x) => !x.hasAttribute('disabled') && listFocusKey(x) === key) ?? null;
 // el の入っているまとまり（ゴール・バラ）のキー。無ければ null
 const frameKeyOf = (el) => { const frame = el.closest('[data-frame]'); return frame && listFocusKey(frame); };
 // focusTo は、描き直した後にフォーカスを移す先のキー。渡さなければ、いまフォーカスしている要素を探し直す。winY は、描き直した後のスクロール位置（渡さなければ今の位置のまま）
@@ -1299,6 +1339,7 @@ function startListPage(){
     else if (tipFor) hideTipByKey(); // 吹き出しの無い所へ移ったら、カーソルを置いて出した吹き出しも閉じる
   });
   document.body.classList.add('list-page');
+  startTabResize();
   // 選んだタブと絞り込みを URL から読む。絞り込みはタブの中にしか無いので、タブの無い URL の絞り込み（/?filter=failed など）は読まずに全体を開き、URL も書き直す。
   // タブが実際にあるかは、最初の応答が届いてから renderList で確かめる
   const params = new URLSearchParams(location.search), urlTab = params.get('tab'), urlFilter = params.get('filter');

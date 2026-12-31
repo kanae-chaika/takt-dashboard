@@ -160,6 +160,8 @@ function parseInto(parent, html) {
 
 export class FakeDocument {
   constructor(bodyHtml) {
+    this.documentElement = new FakeElement(this, 'html'); // CSS の変数（--tab-w など）を書くのに使う
+    this.documentElement.style.setProperty = function (name, value) { this[name] = value; };
     this.listeners = new Listeners();
     this.body = new FakeElement(this, 'body');
     this.body.parentNode = this;
