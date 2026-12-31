@@ -1045,17 +1045,18 @@ function startTabResize(){
     const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
     if (!step) return;
     e.preventDefault();
-    tabW = capTabW(capTabW(tabW) + step); applyTabW(); saveTabW();
+    const w = capTabW(capTabW(tabW) + step);
+    if (w === capTabW(tabW)) return; // 画面の幅の上限に当たって見た目が変わらないときは、保存済みの広い幅を縮めない
+    tabW = w; applyTabW(); saveTabW();
   });
   document.addEventListener('mousedown', (e) => {
     if (e.target.id !== 'tabrz' || e.button) return;
     e.preventDefault();
     hideTip();
-    const x0 = e.clientX, w0 = capTabW(tabW);
-    let isMoved = false; // 押しただけでは保存しない（狭い画面で、保存済みの広い幅を縮めないため）
+    const x0 = e.clientX, w0 = capTabW(tabW), saved = tabW;
     // 別のウィンドウへ移った先でボタンを離すと、mouseup が届かないことがある。戻ったときに押されていなければ、離したものとして終える
-    const move = (ev) => { if (ev.buttons === 0) { up(); return; } if (!isMoved && ev.clientX === x0) return; isMoved = true; tabW = capTabW(Math.round(w0 + ev.clientX - x0)); applyTabW(); };
-    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (isMoved) saveTabW(); };
+    const move = (ev) => { if (ev.buttons === 0) { up(); return; } const w = capTabW(Math.round(w0 + ev.clientX - x0)); tabW = w === w0 ? saved : w; applyTabW(); }; // 見た目の幅が押したときと同じなら元の幅のままにする（狭い画面で、保存済みの広い幅を縮めないため）
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (tabW !== saved) saveTabW(); };
     document.body.classList.add('tab-resizing');
     document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
   });

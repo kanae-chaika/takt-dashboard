@@ -2514,11 +2514,12 @@ test('左のタブの幅は、右端のバーをドラッグすると変わり�
   assert.equal(tabWidthOf(page), '600px');
   send('mousemove', { clientX: 0 }, page.app);
   assert.equal(tabWidthOf(page), '216px');
+  send('mousemove', { clientX: 260 }, page.app);
   assert.deepEqual(calls, []);
   send('mouseup', {}, page.app);
-  assert.deepEqual(calls, [['set', 'tabW', '216']]);
+  assert.deepEqual(calls, [['set', 'tabW', '260']]);
   send('mousemove', { clientX: 400 }, page.app);
-  assert.equal(tabWidthOf(page), '216px', '離した後も幅が変わる');
+  assert.equal(tabWidthOf(page), '260px', '離した後も幅が変わる');
 });
 
 test('左のタブの幅は、バーを選んで ← / → でも変えられ、描き直してもフォーカスが残る。Enter とダブルクリックで既定に戻す', async (t) => {
@@ -2554,6 +2555,27 @@ test('左のタブの幅のバーは、画面の幅の半分で止まった、�
   page.ctx.innerWidth = 1400;
   page.resize();
   assert.deepEqual([spoken(), tabWidthOf(page)], [['600', '600px'], '600px']);
+});
+
+test('画面の幅の半分で止まっているとき、左のタブの幅を広げる操作では保存済みの広い幅を縮めない。狭める操作では縮めて保存する', async (t) => {
+  const { page, calls, send } = await openResizable(t, '600');
+  page.ctx.innerWidth = 760;
+  page.resize();
+  send('keydown', { key: 'ArrowRight' });
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 450 }, page.app);
+  send('mouseup', {}, page.app);
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 300 }, page.app);
+  assert.equal(tabWidthOf(page), '300px');
+  send('mousemove', { clientX: 380 }, page.app); // 押したときの幅に戻して離す
+  send('mouseup', {}, page.app);
+  assert.deepEqual([tabWidthOf(page), calls], ['600px', []]);
+  send('keydown', { key: 'ArrowLeft' });
+  send('mousedown', { clientX: 360 });
+  send('mousemove', { clientX: 300 }, page.app);
+  send('mouseup', {}, page.app);
+  assert.deepEqual([tabWidthOf(page), calls], ['300px', [['set', 'tabW', '360'], ['set', 'tabW', '300']]]);
 });
 
 test('左のタブの幅のドラッグは、mouseup が届かなくても、ボタンを離して動かすと終わって保存する', async (t) => {
