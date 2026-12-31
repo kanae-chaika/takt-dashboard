@@ -1301,6 +1301,9 @@ function listFailureOf(status, meta, task) {
   const statusStep = runStep ?? taskStep;
   if (TASK_ONLY_FAILURE_STATUSES.has(task?.status)) return { failureKind: task.status, failureStep: statusStep };
 
+  // 検査のコマンド（machine check）の失敗では、理由にコマンドの出力がそのまま入る（takt 0.83.0 の dist/core/workflow/machine-checks/command.js）。出力にたまたま含まれる文言で種類を取り違えないよう、文言では見分けない
+  if (runFailure?.kind === 'machine_check') return {};
+
   // 同じ種類に一致した場合は、表示する run 自身の記録を優先する。
   const candidates = [
     { reason: stringOrNull(meta?.reason), step: runStep },

@@ -51,6 +51,21 @@ test('/api/tasks の失敗行には種類と失敗 step だけを足し、現在
   assert.deepEqual(failure, { failureKind: 'rate_limit', failureStep: 'plan' });
 });
 
+test('検査のコマンドの失敗（kind が machine_check）は、出力に「rate limit exceeded」などが含まれていても、種類を付けずに失敗として返す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const reason = 'Command exited with code 1.\nAssertionError: rate limit exceeded';
+  const failed = (slug, kind) => {
+    w.run(repo, slug, { status: 'failed', reason, failure: { ...kind, step: 'verify', error: reason } });
+    w.taskBlock(repo, ['  - name: ' + slug, '    status: failed', '    run_slug: ' + slug, '    failure:', '      step: verify', '      error: "rate limit exceeded"'].join('\n'));
+  };
+  failed('20261201-000000-check', { kind: 'machine_check' });
+  failed('20261202-000000-provider', {});
+  await w.start();
+  const kinds = Object.fromEntries((await getTasks(w)).loose.map((x) => [x.slug, [x.group, x.failureKind, x.failureStep]]));
+  assert.deepEqual(kinds, { '20261201-000000-check': ['failed', undefined, undefined], '20261202-000000-provider': ['failed', 'rate_limit', 'verify'] });
+});
+
 // ---------- 入れ子 ----------
 
 test('/api/tasks は、マネージャー → ゴール → タスクの入れ子（managers[].goals[].tasks[]）とバラのタスク（loose[]）を JSON で返し、各ゴールに goalId とリポジトリの絶対パス（repoDir）を入れる', async (t) => {
