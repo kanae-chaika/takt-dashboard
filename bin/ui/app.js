@@ -1256,7 +1256,7 @@ async function openLatestRun(){
 }
 // 左のタブの切れた名前の全文を出す吹き出し（data-tip）。標準の title は文字の大きさを変えられないので自作する。
 // 要素は index.html の #tip 1つだけ（#app の外なので、2秒ごとの描き直しで作り直されない）。カーソルの出入りは document で拾い、描き直すたびに付け直さない。
-// タブに重ねて出すが、カーソルは受け止めずに下のタブへ通す（app.css の pointer-events。重なったままでもタブを押せるように）
+// 名前の少し上に出すので上のタブに重なるが、カーソルは受け止めずに下のタブへ通す（app.css の pointer-events。重なったままでもタブを押せるように）
 const tipAt = { x: -1, y: -1 }; // 最後にカーソルがあった位置（描き直した後に、カーソルの下の要素を探し直すため）
 let tipFor = null; // いま吹き出しを出しているタブ
 let tipPos = null; // 出したときの名前の位置（スクロールの後に、動いたかを見るため）
@@ -1266,22 +1266,26 @@ const TIP_HIDE_DELAY = 300;
 let tipHideTimer = null;
 // キー（Esc・Tab）で閉じたときのカーソルの位置。描き直しでタブが作り直されると、カーソルを動かさなくても mouseover が起きる。その位置のままなら出し直さない
 let tipKeyClosedAt = null;
-// 名前の文字（.tn）に重ねて出す（アイコンを覆わないように）
+// 名前の文字（.tn）を指して出す（アイコンではなく）
 const tipAnchor = (el) => (el.querySelector('.tn') ?? el).getBoundingClientRect();
 // node を含むタブ。名前が切れていないとき（fitTabNames() が前半を縮めていないとき）は、全文が見えていて吹き出しに読むものが無いので null
 const tipElOf = (node) => { const el = node?.closest?.('.tab[data-tip]') ?? null; return el?.querySelector('.th[data-cut]') ? el : null; };
 const isTipMoved = () => { const r = tipAnchor(tipFor); return !tipFor.isConnected || r.left !== tipPos.left || r.top !== tipPos.top; };
 function showTip(el){
-  const tip = document.getElementById('tip'), margin = 8, r = tipAnchor(el);
+  const tip = document.getElementById('tip'), margin = 8, gap = 8, r = tipAnchor(el);
   tipFor = el; tipPos = { left: r.left, top: r.top };
   tip.textContent = el.dataset.tip;
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.hidden = false;
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 吹き出しの左上の角を、名前の左上にそろえる。画面からはみ出すときはずらす
-  tip.style.left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)) + 'px';
-  tip.style.top = Math.max(margin, Math.min(r.top, (window.innerHeight || 0) - h - margin)) + 'px';
+  // 左端を名前の左端にそろえ、名前の少し上に出す。右にはみ出すときは左へずらす。上に入らないとき（スクロールで名前が画面の上端に近いとき）は、名前を覆わないよう下に出す
+  const left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)), isBelow = r.top - gap - h < margin;
+  tip.style.left = left + 'px';
+  tip.style.top = (isBelow ? r.bottom + gap : r.top - gap - h) + 'px';
+  if (isBelow) tip.setAttribute('data-below', ''); else tip.removeAttribute('data-below');
+  // 三角は名前の真ん中を指す。ずらしたときも、角の丸みにかからない範囲に収める
+  tip.style.setProperty('--tip-x', Math.max(12, Math.min(r.left + r.width / 2 - left, w - 12)) + 'px');
 }
 function cancelHideTip(){ clearTimeout(tipHideTimer); tipHideTimer = null; }
 function hideTip(){ cancelHideTip(); tipFor = null; isTipByKey = false; document.getElementById('tip').hidden = true; }

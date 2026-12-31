@@ -77,7 +77,7 @@ class FakeElement {
   constructor(doc, tag, attrs = {}) {
     this.ownerDocument = doc; this.localName = tag.toLowerCase(); this.tagName = tag.toUpperCase();
     this.attrs = { ...attrs }; this.children = []; this.parentElement = null; this.parentNode = null;
-    this.style = {}; this.nodes = []; this._html = ''; this.listeners = new Listeners();
+    this.style = Object.defineProperty({}, 'setProperty', { value(name, v) { this[name] = v; } }); this.nodes = []; this._html = ''; this.listeners = new Listeners();
     this.scrollTop = 0; this.scrollLeft = 0; this.scrollHeight = 0; this.scrollWidth = 0; this.clientHeight = 0; this.clientWidth = 0;
     if (this.localName === 'dialog') { this.open = false; this.isModal = false; this.showModalCount = 0; }
   }
@@ -161,7 +161,6 @@ function parseInto(parent, html) {
 export class FakeDocument {
   constructor(bodyHtml) {
     this.documentElement = new FakeElement(this, 'html'); // CSS の変数（--tab-w など）を書くのに使う
-    this.documentElement.style.setProperty = function (name, value) { this[name] = value; };
     this.listeners = new Listeners();
     this.body = new FakeElement(this, 'body');
     this.body.parentNode = this;

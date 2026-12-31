@@ -1549,28 +1549,30 @@ test('左のタブの吹き出しは、タブの外へ出ると少し待って�
 
 test('Tab キーで出した左のタブの吹き出しは、スクロール・幅の変更でタブに付いていき、画面の外へ出たら消える', async (t) => {
   const { page, tip, at, tab } = await openTipPage(t);
+  // 吹き出しは名前の 8px 上に出る（高さは計算しないので 0）
   tabKeyTo(page, tab());
-  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '300px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '292px']);
   at.top = 120;
   page.scroll();
-  assert.equal(tip.style.top, '120px');
+  assert.equal(tip.style.top, '112px');
   Object.assign(at, { left: 16, top: 159 });
   page.resize();
-  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '159px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '151px']);
   at.top = -50;
   page.scroll();
   assert.equal(tip.hidden, true, 'タブが画面の外へ出ても残った');
 });
 
-test('左のタブの吹き出しは、名前の左上にそろえて出し、画面の端では、はみ出さないようにずらす', async (t) => {
+test('左のタブの吹き出しは、名前の少し上に出し、三角で名前の真ん中を指す。右端では左へずらし、上に入らないときは下に出す', async (t) => {
   const { page, tip, at, tab, over } = await openTipPage(t);
   tip.offsetWidth = 300; tip.offsetHeight = 37;
   page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
   let x = 10;
-  const showAt = (left, top) => { Object.assign(at, { left, top }); page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })); over(tab(), x++); return [tip.style.left, tip.style.top]; };
-  assert.deepEqual(showAt(400, 300), ['400px', '300px']);
-  assert.deepEqual(showAt(800, 680), [(1000 - 300 - 8) + 'px', (700 - 37 - 8) + 'px']);
-  assert.deepEqual(showAt(4, 2), ['8px', '8px']);
+  const showAt = (left, top) => { Object.assign(at, { left, top }); page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })); over(tab(), x++); return [tip.style.left, tip.style.top, tip.style['--tip-x'], tip.hasAttribute('data-below')]; };
+  assert.deepEqual(showAt(400, 300), ['400px', (300 - 8 - 37) + 'px', '100px', false]);
+  assert.deepEqual(showAt(800, 680), ['692px', (680 - 8 - 37) + 'px', (800 + 100 - 692) + 'px', false]);
+  assert.deepEqual(showAt(4, 2), ['8px', (2 + 20 + 8) + 'px', '96px', true]);
+  assert.deepEqual(showAt(400, 300).at(-1), false, '上に戻しても data-below が残っている');
 });
 
 test('左のタブの吹き出しは、Esc・Tab で吹き出しの無い所へ移る・Tab でページの外へ抜けると閉じ、カーソルを動かすまで出し直さない', async (t) => {
