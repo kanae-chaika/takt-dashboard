@@ -1272,14 +1272,14 @@ const tipAnchor = (el) => (el.querySelector('.tn') ?? el).getBoundingClientRect(
 const tipElOf = (node) => { const el = node?.closest?.('.tab[data-tip]') ?? null; return el?.querySelector('.th[data-cut]') ? el : null; };
 const isTipMoved = () => { const r = tipAnchor(tipFor); return !tipFor.isConnected || r.left !== tipPos.left || r.top !== tipPos.top; };
 function showTip(el){
-  const tip = document.getElementById('tip'), margin = 8, gap = 8, r = tipAnchor(el);
+  const tip = document.getElementById('tip'), margin = 8, gap = 3, r = tipAnchor(el);
   tipFor = el; tipPos = { left: r.left, top: r.top };
   tip.textContent = el.dataset.tip;
   // 前の位置のまま測ると、右に寄っていたときは幅が縮んだまま測ってしまう（position:fixed の幅は left から右の残りで決まる）ので、左上に戻してから測る
   tip.style.left = '0px'; tip.style.top = '0px';
   tip.hidden = false;
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
-  // 左端を名前の左端にそろえ、名前の少し上に出す。右にはみ出すときは左へずらす。上に入らないとき（スクロールで名前が画面の上端に近いとき）は、名前を覆わないよう下に出す
+  // 左端を名前の左端にそろえ、名前の少し上に出す（行の上下には文字の無い余白があるので、gap は三角の高さより小さくても文字にかからない）。右にはみ出すときは左へずらす。上に入らないとき（スクロールで名前が画面の上端に近いとき）は、名前を覆わないよう下に出す
   const left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)), isBelow = r.top - gap - h < margin;
   tip.style.left = left + 'px';
   tip.style.top = (isBelow ? r.bottom + gap : r.top - gap - h) + 'px';

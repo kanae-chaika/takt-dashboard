@@ -1549,15 +1549,15 @@ test('左のタブの吹き出しは、タブの外へ出ると少し待って�
 
 test('Tab キーで出した左のタブの吹き出しは、スクロール・幅の変更でタブに付いていき、画面の外へ出たら消える', async (t) => {
   const { page, tip, at, tab } = await openTipPage(t);
-  // 吹き出しは名前の 8px 上に出る（高さは計算しないので 0）
+  // 吹き出しは名前の 3px 上に出る（高さは計算しないので 0）
   tabKeyTo(page, tab());
-  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '292px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['40px', '297px']);
   at.top = 120;
   page.scroll();
-  assert.equal(tip.style.top, '112px');
+  assert.equal(tip.style.top, '117px');
   Object.assign(at, { left: 16, top: 159 });
   page.resize();
-  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '151px']);
+  assert.deepEqual([tip.style.left, tip.style.top], ['16px', '156px']);
   at.top = -50;
   page.scroll();
   assert.equal(tip.hidden, true, 'タブが画面の外へ出ても残った');
@@ -1569,9 +1569,9 @@ test('左のタブの吹き出しは、名前の少し上に出し、三角で�
   page.ctx.innerWidth = 1000; page.ctx.innerHeight = 700;
   let x = 10;
   const showAt = (left, top) => { Object.assign(at, { left, top }); page.app.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })); over(tab(), x++); return [tip.style.left, tip.style.top, tip.style['--tip-x'], tip.hasAttribute('data-below')]; };
-  assert.deepEqual(showAt(400, 300), ['400px', (300 - 8 - 37) + 'px', '100px', false]);
-  assert.deepEqual(showAt(800, 680), ['692px', (680 - 8 - 37) + 'px', (800 + 100 - 692) + 'px', false]);
-  assert.deepEqual(showAt(4, 2), ['8px', (2 + 20 + 8) + 'px', '96px', true]);
+  assert.deepEqual(showAt(400, 300), ['400px', (300 - 3 - 37) + 'px', '100px', false]);
+  assert.deepEqual(showAt(800, 680), ['692px', (680 - 3 - 37) + 'px', (800 + 100 - 692) + 'px', false]);
+  assert.deepEqual(showAt(4, 2), ['8px', (2 + 20 + 3) + 'px', '96px', true]);
   assert.deepEqual(showAt(400, 300).at(-1), false, '上に戻しても data-below が残っている');
 });
 
