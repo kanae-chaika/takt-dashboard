@@ -2578,6 +2578,22 @@ test('画面の幅の半分で止まっているとき、左のタブの幅を�
   assert.deepEqual([tabWidthOf(page), calls], ['300px', [['set', 'tabW', '360'], ['set', 'tabW', '300']]]);
 });
 
+test('左のタブの幅のドラッグ中に画面の幅が広がっても、押した位置を通るときに保存済みの広い幅へ跳ねない', async (t) => {
+  const { page, calls, send } = await openResizable(t, '600');
+  page.ctx.innerWidth = 760;
+  page.resize();
+  send('mousedown', { clientX: 380 });
+  send('mousemove', { clientX: 300 }, page.app);
+  page.ctx.innerWidth = 1400;
+  page.resize();
+  for (const x of [379, 380, 381]) {
+    send('mousemove', { clientX: x }, page.app);
+    assert.equal(tabWidthOf(page), x + 'px');
+  }
+  send('mouseup', {}, page.app);
+  assert.deepEqual(calls, [['set', 'tabW', '381']]);
+});
+
 test('左のタブの幅のドラッグは、mouseup が届かなくても、ボタンを離して動かすと終わって保存する', async (t) => {
   const { page, calls, send } = await openResizable(t);
   send('mousedown', { clientX: 216 });

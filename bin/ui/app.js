@@ -1055,7 +1055,7 @@ function startTabResize(){
     hideTip();
     const x0 = e.clientX, w0 = capTabW(tabW), saved = tabW;
     // 別のウィンドウへ移った先でボタンを離すと、mouseup が届かないことがある。戻ったときに押されていなければ、離したものとして終える
-    const move = (ev) => { if (ev.buttons === 0) { up(); return; } const w = capTabW(Math.round(w0 + ev.clientX - x0)); tabW = w === w0 ? saved : w; applyTabW(); }; // 見た目の幅が押したときと同じなら元の幅のままにする（狭い画面で、保存済みの広い幅を縮めないため）
+    const move = (ev) => { if (ev.buttons === 0) { up(); return; } const w = capTabW(Math.round(w0 + ev.clientX - x0)); tabW = w === capTabW(saved) ? saved : w; applyTabW(); }; // 元の幅と見た目が同じなら元の幅のままにする（狭い画面で、保存済みの広い幅を縮めないため）。途中で画面の幅が変わっても合うよう、今の画面の幅で比べる
     const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (tabW !== saved) saveTabW(); };
     document.body.classList.add('tab-resizing');
     document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
