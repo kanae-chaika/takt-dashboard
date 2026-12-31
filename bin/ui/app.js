@@ -842,14 +842,14 @@ const ICON_PAUSE = iconSvg('<path stroke-width="2.2" d="M5.2 3.6v8.8M10.8 3.6v8.
 const TASK_FAILURE = {
   exceeded: ['step 数の上限', '続けるかを決める', ICON_FAILURE],
   pr_failed: ['PR の作成に失敗', 'push と PR を確かめる', ICON_FAILURE],
-  rate_limit: ['使用量の上限', '待ってから takt でやり直す', ICON_WAIT],
+  rate_limit: ['使用量の上限', '待ってからやり直す', ICON_WAIT],
   credit_balance: ['API の残高不足', '入金するか、サブスクに切り替える', ICON_FAILURE],
   step_transition: ['ワークフローの判断で中止', 'レポートを見る', ICON_FAILURE],
   rule_no_match: ['判定できなかった', '判定のログを見る', ICON_FAILURE],
-  timeout: ['時間切れ', 'takt でやり直す', ICON_WAIT],
+  timeout: ['時間切れ', 'やり直す', ICON_WAIT],
   configuration: ['設定のエラー', '設定を直す', ICON_FAILURE],
-  aborted: ['外から止めた', '必要なら takt でやり直す', ICON_PAUSE],
-  interrupted: ['途中で止まった', 'takt でやり直す', ICON_PAUSE],
+  aborted: ['外から止めた', '必要ならやり直す', ICON_PAUSE],
+  interrupted: ['途中で止まった', 'やり直す', ICON_PAUSE],
 };
 const isStopped = (x) => x.group === 'failed' || x.group === 'interrupted';
 const isDone = (x) => isStopped(x) || x.group === 'completed';

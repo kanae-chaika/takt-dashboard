@@ -1056,18 +1056,18 @@ test('失敗の種類は指定順で判定し、一覧に種類・止まった s
   const cases = [
     ['回数上限', { status: 'exceeded', reason: rate }, 'step 数の上限 → 続けるかを決める'],
     ['PR', { status: 'pr_failed', reason: rate }, 'PR の作成に失敗 → push と PR を確かめる'],
-    ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待ってから takt でやり直す'],
-    ['切り替え先なし', { reason: 'Step "plan" hit a rate limit and no fallback provider is configured', failure: { step: 'plan' } }, '使用量の上限（plan） → 待ってから takt でやり直す'],
-    ['小文字', { reason: 'Copilot rate limit exceeded' }, '使用量の上限 → 待ってから takt でやり直す'],
+    ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待ってからやり直す'],
+    ['切り替え先なし', { reason: 'Step "plan" hit a rate limit and no fallback provider is configured', failure: { step: 'plan' } }, '使用量の上限（plan） → 待ってからやり直す'],
+    ['小文字', { reason: 'Copilot rate limit exceeded' }, '使用量の上限 → 待ってからやり直す'],
     ['残高', { reason: transition + ': ' + credit }, 'API の残高不足 → 入金するか、サブスクに切り替える'],
     ['遷移', { reason: 'rule_no_match: ' + transition }, 'ワークフローの判断で中止 → レポートを見る'],
     ['判定', { reason: timeout + ': rule_no_match' }, '判定できなかった → 判定のログを見る'],
-    ['時間', { reason: config + ': ' + timeout }, '時間切れ → takt でやり直す'],
+    ['時間', { reason: config + ': ' + timeout }, '時間切れ → やり直す'],
     ['設定', { reason: signal + ': ' + config }, '設定のエラー → 設定を直す'],
     ['未導入', { reason: 'is not installed: sample CLI', failure: { step: ['plan'] } }, '設定のエラー → 設定を直す'],
-    ['外部通知', { reason: signal }, '外から止めた → 必要なら takt でやり直す'],
-    ['停止状態', { status: 'aborted' }, '外から止めた → 必要なら takt でやり直す'],
-    ['中断状態', { status: 'running', owner_pid: await deadPid() }, '途中で止まった → takt でやり直す', '中断'],
+    ['外部通知', { reason: signal }, '外から止めた → 必要ならやり直す'],
+    ['停止状態', { status: 'aborted' }, '外から止めた → 必要ならやり直す'],
+    ['中断状態', { status: 'running', owner_pid: await deadPid() }, '途中で止まった → やり直す', '中断'],
   ];
   for (const [index, [name, input]] of cases.entries()) {
     const { status = 'failed', owner_pid, ...meta } = input;
@@ -1095,7 +1095,7 @@ test('tasks.yaml の failure 直下の error と step が一覧の失敗理由�
   ].join('\n'));
   await w.start();
   const page = await openList(w);
-  assertFailureReason(rowTitled(page.app, 'direct-failure'), '使用量の上限（plan） → 待ってから takt でやり直す');
+  assertFailureReason(rowTitled(page.app, 'direct-failure'), '使用量の上限（plan） → 待ってからやり直す');
   assertFailureReason(rowTitled(page.app, 'literal-failure'), 'API の残高不足（write_tests） → 入金するか、サブスクに切り替える');
 });
 
@@ -1194,8 +1194,8 @@ test('全体・マネージャー・バラで同じ失敗理由を出し、た�
   const looseRun = w.run(repo, '20261203-000000-loose', { status: 'failed', reason: 'Part timeout after 3000ms' });
   await w.start();
   const page = await openList(w);
-  const currentReason = '使用量の上限（plan） → 待ってから takt でやり直す';
-  const looseReason = '時間切れ → takt でやり直す';
+  const currentReason = '使用量の上限（plan） → 待ってからやり直す';
+  const looseReason = '時間切れ → やり直す';
   assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
   assertFailureReason(rowOfRun(page.app, looseRun), looseReason);
   assert.equal(rowOfRun(page.app, oldRun), null);
@@ -1203,7 +1203,7 @@ test('全体・マネージャー・バラで同じ失敗理由を出し、た�
   assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
   const completed = rowOfRun(page.app, completedRun);
   assert.equal(textOf(completed.querySelector('.badge')), '完了');
-  assert.ok(!has(completed, /使用量の上限|待ってから takt でやり直す|prior/));
+  assert.ok(!has(completed, /使用量の上限|待ってからやり直す|prior/));
   press(page.app, 'ほか 1件を表示');
   await waitFor(() => rowOfRun(page.app, oldRun), 'やり直す前の run の表示');
   assertFailureReason(rowOfRun(page.app, oldRun), '設定のエラー（setup） → 設定を直す');
@@ -2322,7 +2322,7 @@ test('?demo=1 は失敗の種類・止まった step・次の行動を残し、�
     const failures = rows(page.app);
     assert.equal(failures.length, count);
     for (const row of failures) {
-      assertFailureReason(row, '使用量の上限（plan） → 待ってから takt でやり直す');
+      assertFailureReason(row, '使用量の上限（plan） → 待ってからやり直す');
       for (const el of [row, ...row.descendants()]) {
         for (const value of [el.textContent, ...Object.values(el.attrs)]) {
           assert.doesNotMatch(value, /reason-only-(directory|task)/i);
