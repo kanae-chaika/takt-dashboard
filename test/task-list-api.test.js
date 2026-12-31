@@ -25,6 +25,32 @@ const countsOf = (body) => { const tiles = allTiles(body), n = (group) => tiles.
 const labels = (tiles) => tiles.map((x) => x.label);
 const findGoal = (body, goalId) => { const hits = goalsOf(body).filter((g) => g.goalId === goalId); assert.equal(hits.length, 1, 'goalId ' + goalId + ' のゴールが 1つでない'); return hits[0]; };
 
+test('/api/tasks の失敗行には種類と失敗 step だけを足し、現在の run に対応する YAML の理由原文は返さない', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const goal = uuid('1');
+  w.goal(repo, goal);
+  const slug = '20261201-000000-merged';
+  const runDir = w.run(repo, slug, { status: 'completed', currentStep: 'develop' });
+  w.taskBlock(repo, [
+    '  - goal_id: ' + goal, '    name: merged', '    status: failed', '    run_slug: ' + slug,
+    '    failure:', '      step: plan', '      error: >2-',
+    '        Rate limit', '        exceeded for /private/yaml-reason-only',
+  ].join('\n'));
+  await w.start();
+  const { tasks: [tile] } = findGoal(await getTasks(w), goal);
+  const { status, group, label, slug: tileSlug, repo: tileRepo, runDir: tileRunDir,
+    isOldRun, workerName, resumedFrom, createdAt, startTime, updatedAt, step, endTime, ...failure } = tile;
+  assert.deepEqual(
+    [status, group, label, tileSlug, tileRepo, tileRunDir, isOldRun, workerName, resumedFrom, createdAt, startTime, updatedAt, step, endTime],
+    ['failed', 'failed', 'merged', slug, 'alpha', runDir, false, null, null, null, day(1), day(1, '00:10:00'), 'develop', day(1, '00:10:00')],
+  );
+  for (const value of Object.values(tile)) {
+    assert.doesNotMatch(JSON.stringify(value), /rate limit exceeded|yaml-reason-only/i);
+  }
+  assert.deepEqual(failure, { failureKind: 'rate_limit', failureStep: 'plan' });
+});
+
 // ---------- 入れ子 ----------
 
 test('/api/tasks は、マネージャー → ゴール → タスクの入れ子（managers[].goals[].tasks[]）とバラのタスク（loose[]）を JSON で返し、各ゴールに goalId とリポジトリの絶対パス（repoDir）を入れる', async (t) => {

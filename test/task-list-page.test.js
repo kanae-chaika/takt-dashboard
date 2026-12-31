@@ -991,32 +991,220 @@ test('「全体」の下は、見出し「いま実行中」と、全部のマ�
   assert.deepEqual(shown(page.app, '.filters'), []);
 });
 
-test('実行中のタスクが 0件のときは、「全体」に見出し「いま実行中」ごと出さない', async (t) => {
+test('「全体」で実行中と失敗の件数が 0件なら、それぞれの見出しを出さない', async (t) => {
   const w = createWorld(t);
   const m1 = w.repo('m1');
   w.goal(m1, uuid('1'), { objective: 'm1 のゴール' });
   w.pendingTask(m1, { name: 'm1-wait', summary: 'm1 の待機', goal_id: uuid('1') });
-  w.startedTask(m1, { name: 'loose-done', summary: 'バラの完了', runs: [{ slug: '20261201-000000-loose-done' }] });
+  w.startedTask(m1, { name: 'loose-done', summary: 'バラの完了', runs: [
+    { slug: '20261201-000000-loose-failed', status: 'failed' },
+    { slug: '20261202-000000-loose-done', startTime: day(2) },
+  ] });
   await w.start();
   const page = await openList(w);
   assert.deepEqual(sumRows(page).map(([name]) => name), ['m1', LOOSE]);
   assert.equal(byText(page.app, 'いま実行中'), null);
+  assert.ok(!shown(page.app, 'h2').some((h) => textOf(h) === '失敗'));
   assert.deepEqual(rows(page.app), []);
 });
 
 // ---------- タスクの行 ----------
 
-test('行は、状態（待機中・実行中・完了・失敗・中断。pr_failed は値のまま）とタイトルを出す', async (t) => {
+test('行は、待機中・実行中・完了の状態とタイトルを出し、失敗行の状態は「失敗」にそろえる', async (t) => {
   const { w } = await standardWorld(t);
   const page = await openListAt(w, WS);
   const badge = (label) => textOf(rowTitled(page.app, label).querySelector('.badge'));
   assert.deepEqual(Object.fromEntries(['A 待機', 'A 実行', 'A 完了', 'B 失敗'].map((l) => [l, badge(l)])), { 'A 待機': '待機中', 'A 実行': '実行中', 'A 完了': '完了', 'B 失敗': '失敗' });
   await openTab(page, 'gamma');
-  assert.equal(badge('G pr'), 'pr_failed');
+  assert.equal(badge('G pr'), '失敗');
   await openTab(page, LOOSE);
-  assert.equal(badge('バラ 中断'), '中断');
+  assert.equal(badge('バラ 中断'), '失敗');
   // tasks.yaml にエントリが無い run のタイトルは、slug から日時を外したもの
   assert.equal(badge('direct-run'), '失敗');
+});
+
+function assertFailureReason(row, expected) {
+  assert.ok(row, '対象の失敗行がない');
+  const badge = row.querySelector('.badge');
+  assert.equal(textOf(badge), '失敗');
+  assert.ok(badge.classList.contains('b-failed'));
+  const title = row.querySelector('.tt');
+  const sub = row.querySelector('.ts');
+  assert.equal(sub.parentElement, row, '補足は独立した列に置く');
+  const compact = (s) => s.replace(/\s+/g, '');
+  if (!expected) {
+    assert.equal(compact(row.textContent), compact(badge.textContent + title.textContent + sub.textContent));
+    return;
+  }
+  const contents = row.descendants();
+  const reason = contents.find((el) => compact(el.textContent) === compact(expected));
+  assert.ok(reason, '失敗理由「' + expected + '」がない: ' + spacedText(row));
+  assert.ok(contents.indexOf(title) < contents.indexOf(reason) && contents.indexOf(reason) < contents.indexOf(sub));
+  const icon = reason.querySelector('svg');
+  assert.ok(icon, '理由行に印がない');
+  assert.equal(icon.getAttribute('viewbox'), '0 0 16 16');
+  assert.equal(icon.getAttribute('aria-hidden'), 'true');
+}
+
+test('失敗の種類は指定順で判定し、一覧に種類・止まった step・次にすることを出す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const rate = 'Rate limit exceeded', credit = 'Credit balance is too low';
+  const transition = 'Workflow aborted by step transition', timeout = 'Part timeout after 3000ms';
+  const config = 'Configuration error', signal = 'Workflow interrupted by external AbortSignal';
+  const cases = [
+    ['回数上限', { status: 'exceeded', reason: rate }, 'step 数の上限 → 続けるかを決める'],
+    ['PR', { status: 'pr_failed', reason: rate }, 'PR の作成に失敗 → PR を作り直す'],
+    ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待って回し直す'],
+    ['残高', { reason: transition + ': ' + credit }, '残高不足 → 入金か切り替え'],
+    ['遷移', { reason: 'rule_no_match: ' + transition }, 'ワークフローの判断で中止 → レポートを見る'],
+    ['判定', { reason: timeout + ': rule_no_match' }, '判定できなかった → 判定のログを見る'],
+    ['時間', { reason: config + ': ' + timeout }, '時間切れ → 回し直す'],
+    ['設定', { reason: signal + ': ' + config }, '設定のエラー → 設定を直す'],
+    ['未導入', { reason: 'is not installed: sample CLI', failure: { step: ['plan'] } }, '設定のエラー → 設定を直す'],
+    ['外部通知', { reason: signal }, '外から止めた → 必要なら回し直す'],
+    ['停止状態', { status: 'aborted' }, '外から止めた → 必要なら回し直す'],
+    ['中断状態', { status: 'running', owner_pid: await deadPid() }, '中断 → 回し直す'],
+  ];
+  for (const [index, [name, input]] of cases.entries()) {
+    const { status = 'failed', owner_pid, ...meta } = input;
+    w.startedTask(repo, { name: 'task-' + index, summary: name, status, owner_pid, runs: [
+      { slug: '20261201-000000-task-' + index, status: ['aborted', 'running', 'failed'].includes(status) ? status : 'completed',
+        currentStep: 'develop', ...meta },
+    ] });
+  }
+  await w.start();
+  const page = await openList(w);
+  for (const [name, , expected] of cases) assertFailureReason(rowTitled(page.app, name), expected);
+});
+
+test('tasks.yaml の failure 直下の error と step が一覧の失敗理由に出る', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.taskBlock(repo, [
+    '  - failure:', '      step: plan', '      error: "Rate limit exceeded"',
+    '    name: direct-failure', '    status: failed',
+  ].join('\r\n'));
+  w.taskBlock(repo, [
+    '  - name: literal-failure', '    status: failed', '    failure:',
+    "      step: 'write_tests'", '      error: |-2',
+    '        Provider failed.', '        Credit balance is too low',
+  ].join('\n'));
+  await w.start();
+  const page = await openList(w);
+  assertFailureReason(rowTitled(page.app, 'direct-failure'), '使用量の上限（plan） → 待って回し直す');
+  assertFailureReason(rowTitled(page.app, 'literal-failure'), '残高不足（write_tests） → 入金か切り替え');
+});
+
+test('takt が二重引用符で書いた失敗理由の継続行・色コード・改行を一覧で判定する', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  // takt 0.83.0 の yaml 2.9.1 の出力。行末の「\ 」は空白を残し、直後の空行は改行になる。
+  const color = '"\\e[31mclaude\\e[0m is not installed: it\'s \\"missing\\""';
+  const errors = [
+    ['fold', ['"Configuration error: can\'t read', '        \\"/Users/someone/' + 'a'.repeat(54) + '\\',
+      '        ' + 'a'.repeat(66) + '/conf\\', '        ig.yaml\\""'].join('\n')],
+    ['color', color],
+    ['space', '"Rate limit\\ \n\n        exceeded; Configuration error: it\'s \\"missing\\"\\e[0m"'],
+  ];
+  for (const [name, error] of errors) {
+    w.taskBlock(repo, ['  - name: ' + name, '    status: failed', '    failure:', '      error: ' + error].join('\n'));
+  }
+  const runs = [
+    ['quoted', color, '"plan"', 'configuration', 'plan'],
+    ['broken-step', color, '"plan', 'configuration', null],
+    ['broken-error', color.slice(0, -1), '"plan"', undefined, undefined],
+    ['broken-escape', '"Configuration error\\xZZ"', '"plan"', undefined, undefined],
+    ['trailing-text', '"Configuration error" extra', '"plan"', undefined, undefined],
+  ];
+  for (const [name, error, step] of runs) {
+    const slug = '20261201-000000-' + name;
+    w.run(repo, slug, { status: 'failed' });
+    w.taskBlock(repo, ['  - name: ' + name, '    status: failed', '    run_slug: ' + slug,
+      '    failure:', '      step: ' + step, '      error: ' + error].join('\n'));
+  }
+  await w.start();
+  const { loose } = await (await fetch(w.server.base + '/api/tasks')).json();
+  const page = await openList(w);
+  for (const [name] of errors) {
+    const tile = loose.find((x) => x.label === name);
+    assert.equal(tile.runDir, null);
+    assert.equal(tile.failureKind, 'configuration', name);
+    assertFailureReason(rowTitled(page.app, name), '設定のエラー → 設定を直す');
+  }
+  for (const [name, , , kind, step] of runs) {
+    const tile = loose.find((x) => x.label === name);
+    assert.equal(tile.slug, '20261201-000000-' + name);
+    assert.equal(tile.failureKind, kind, name);
+    assert.equal(tile.failureStep, step, name);
+    assertFailureReason(rowTitled(page.app, name), kind ? (step ? '設定のエラー（plan） → 設定を直す' : '設定のエラー → 設定を直す') : null);
+  }
+});
+
+test('未知・欠損・不正な失敗理由や YAML の別の値の本文では、左に「失敗」だけを出す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  w.taskBlock(repo, [
+    '  - name: unknown-yaml', '    status: failed', '    summary: |', '      本文に理由があるタスク',
+    '      error: Rate limit exceeded', '    failure:', '      error: unknown',
+    '      last_message: |', '        error: Rate limit exceeded',
+  ].join('\n'));
+  w.taskBlock(repo, ['  - name: broken-yaml', '    status: failed', '    failure:', '      error: "Rate limit exceeded'].join('\n'));
+  w.taskBlock(repo, ['  - name: array-yaml', '    status: failed', '    failure:', '      error: ["Rate limit exceeded"]'].join('\n'));
+  for (const [name, meta] of [
+    ['unknown-record', { reason: 'rate limited by an unknown provider' }],
+    ['missing-record', {}],
+    ['malformed-record', { reason: ['Rate limit exceeded'], failure: { error: ['Credit balance is too low'], step: ['plan'] } }],
+  ]) w.run(repo, '20261201-000000-' + name, { status: 'failed', ...meta });
+  await w.start();
+  const page = await openList(w);
+  for (const name of ['本文に理由があるタスク error: Rate limit exceeded', 'broken-yaml', 'array-yaml', 'unknown-record', 'missing-record', 'malformed-record']) {
+    assertFailureReason(rowTitled(page.app, name), null);
+  }
+});
+
+test('失敗の種類と長い step は折り返し、矢印と次の行動は一まとまりで送る（app.css）', () => {
+  const rules = cssRules();
+  const body = (selector) => rules.find((rule) => rule.sel === selector)?.body ?? '';
+  assert.match(body('.trow .failure-reason'), /flex-wrap:\s*wrap/);
+  assert.match(body('.trow .failure-reason'), /font-size:\s*12\.5px/);
+  assert.match(body('.trow .failure-reason'), /color:\s*var\(--err\)/);
+  assert.match(body('.trow .failure-reason.retry'), /color:\s*var\(--run\)/);
+  assert.match(body('.trow .failure-kind'), /overflow-wrap:\s*anywhere/);
+  assert.match(body('.trow .failure-action'), /white-space:\s*nowrap/);
+  assert.match(body('.trow .failure-action'), /color:\s*var\(--dim\)/);
+});
+
+test('全体・マネージャー・バラで同じ失敗理由を出し、たたみを開いた前の run は自身の理由を出す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const goal = uuid('1');
+  w.goal(repo, goal);
+  const { runDirs: [oldRun, currentRun] } = w.startedTask(repo, { name: 'retried', goal_id: goal, status: 'failed', runs: [
+    { slug: '20261201-000000-retried', status: 'failed', reason: 'Configuration error', failure: { step: 'setup' } },
+    { slug: '20261202-000000-retried', status: 'failed', reason: 'Rate limit exceeded', failure: { step: 'plan' } },
+  ] });
+  const { runDirs: [completedRun] } = w.startedTask(repo, { name: 'done', goal_id: goal, runs: [
+    { slug: '20261202-000000-done', reason: 'Rate limit exceeded', failure: { step: 'prior' } },
+  ] });
+  const looseRun = w.run(repo, '20261203-000000-loose', { status: 'failed', reason: 'Part timeout after 3000ms' });
+  await w.start();
+  const page = await openList(w);
+  const currentReason = '使用量の上限（plan） → 待って回し直す';
+  const looseReason = '時間切れ → 回し直す';
+  assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
+  assertFailureReason(rowOfRun(page.app, looseRun), looseReason);
+  assert.equal(rowOfRun(page.app, oldRun), null);
+  await openTab(page, 'alpha');
+  assertFailureReason(rowOfRun(page.app, currentRun), currentReason);
+  const completed = rowOfRun(page.app, completedRun);
+  assert.equal(textOf(completed.querySelector('.badge')), '完了');
+  assert.ok(!has(completed, /使用量の上限|待って回し直す|prior/));
+  press(page.app, 'ほか 1件を表示');
+  await waitFor(() => rowOfRun(page.app, oldRun), 'やり直す前の run の表示');
+  assertFailureReason(rowOfRun(page.app, oldRun), '設定のエラー（setup） → 設定を直す');
+  await openTab(page, LOOSE);
+  assertFailureReason(rowOfRun(page.app, looseRun), looseReason);
 });
 
 test('行の補足は、待機中が追加した日時、実行中がいまの step と経過時間、終わったものが開始日時と所要時間。バラの行は先頭にリポジトリ名を付け、マネージャーのタブの行には付けない', async (t) => {
@@ -1374,6 +1562,19 @@ test('タブと「全体」の表の「失敗」は、たたんでいない失�
   assert.ok(all.includes(ALL) && !/実行中|失敗|\d/.test(all), '「全体」のタブの読み上げ: ' + all);
 });
 
+test('「全体」の失敗欄を「いま実行中」の下に置き、表が数えた行だけを並べる', async (t) => {
+  const w = failedCountWorld(t);
+  await w.start();
+  const page = await openList(w);
+  const headings = shown(page.app, 'h2');
+  assert.deepEqual(headings.slice(-2).map(textOf), ['いま実行中', '失敗']);
+  const order = page.app.descendants();
+  const failedRows = rows(page.app).filter((row) => order.indexOf(row) > order.indexOf(headings.at(-1)));
+  const expected = ['O 失敗', 'new-failed'];
+  assert.deepEqual(failedRows.map((row) => labelOf(row, expected)).sort(), [...expected].sort());
+  assert.equal(failedRows.length, sumRows(page).reduce((sum, [, counts]) => sum + counts['失敗'], 0));
+});
+
 test('失敗の件数は、たたみを開いても、絞り込んでも変わらない', async (t) => {
   const w = failedCountWorld(t);
   await w.start();
@@ -1438,10 +1639,12 @@ test('絞り込みを選ぶと、開いているタブの中の、その状態�
   assert.deepEqual(pressedFilters(page), ['失敗']);
   assert.deepEqual(shownLabels(page.app, LABELS), ['direct-run', 'バラ 中断']);
   assert.deepEqual(urlState(page.urls.at(-1)), { path: '/', tab: 'loose', filter: 'failed' });
-  // 「全体」の表と「いま実行中」は、選んだ絞り込みにかかわらず同じ
+  // 「全体」の表と各欄は、選んだ絞り込みにかかわらず同じ
   await openTab(page, ALL);
   assert.deepEqual(sumRows(page), STANDARD_SUM);
-  assert.deepEqual(shownLabels(page.app, LABELS), ['A 実行']);
+  const [running, ...failed] = shownLabels(page.app, LABELS);
+  assert.equal(running, 'A 実行');
+  assert.deepEqual(failed.sort(), ['B 失敗', 'G pr', 'direct-run', 'バラ 中断'].sort());
   await openTab(page, WS);
   filterButton(page, 'すべて').click();
   await waitFor(() => pressedFilters(page).join() === 'すべて', '「すべて」の絞り込み');
@@ -2060,6 +2263,38 @@ async function demoWorld(t) {
   return { w, repoB, secrets: ['secretrepo', 'hiddenrepo', 'kakushi-workspace', 'ヒミツ', 'ナイショ', 'himitsu', 'naisho', '98765', 'secretorg', w.root] };
 }
 const DEMO_REPO_TAB = 2;
+
+test('?demo=1 は失敗の種類・止まった step・次の行動を残し、理由に含まれる実パスと実タスク名を隠す', async (t) => {
+  const w = createWorld(t);
+  const repo = w.repo('alpha');
+  const goal = uuid('1');
+  w.goal(repo, goal);
+  const privatePath = '/private/reason-only-directory';
+  const privateTask = 'reason-only-task';
+  const meta = {
+    status: 'failed',
+    reason: 'Rate limit exceeded: ' + privatePath + '/' + privateTask,
+    failure: { step: 'plan' },
+  };
+  w.startedTask(repo, { name: 'managed', goal_id: goal, status: 'failed', runs: [{ slug: '20261201-000000-managed', ...meta }] });
+  w.run(repo, '20261202-000000-unassigned', meta);
+  await w.start();
+  const page = await openList(w, '?demo=1');
+  for (const [index, count] of [2, 1, 1].entries()) {
+    tabs(page)[index].click();
+    await waitFor(() => tabs(page)[index].getAttribute('aria-selected') === 'true', 'デモのタブの表示');
+    const failures = rows(page.app);
+    assert.equal(failures.length, count);
+    for (const row of failures) {
+      assertFailureReason(row, '使用量の上限（plan） → 待って回し直す');
+      for (const el of [row, ...row.descendants()]) {
+        for (const value of [el.textContent, ...Object.values(el.attrs)]) {
+          assert.doesNotMatch(value, /reason-only-(directory|task)/i);
+        }
+      }
+    }
+  }
+});
 
 test('?demo=1 では、リポジトリ名・タスク名・ゴールの目的・PR の番号・タブの名前・「全体」の表の名前・パスが、どのタブを開いても、文字にも属性（aria-label・title・リンク先など）にも残らない', async (t) => {
   const { w, secrets: SECRETS } = await demoWorld(t);

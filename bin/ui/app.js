@@ -815,7 +815,7 @@ const goalKey = (g) => g.repoDir + '\n' + g.goalId;
 const mgrTab = (m) => m.kind + ':' + m.key;
 const mgrOf = (d, tab) => d.managers.find((m) => mgrTab(m) === tab);
 const FILTERS = [['all', 'すべて'], ['pending', '待機中'], ['running', '実行中'], ['failed', '失敗'], ['completed', '完了']];
-const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗', interrupted: '中断' };
+const TASK_STATUS = { pending: '待機中', running: '実行中', completed: '完了', failed: '失敗' };
 // 「全体」の表の件数の順（実行中 → 失敗 → 待機中 → 完了）。行の並び順は sortTasks
 const GROUP_ORDER = ['running', 'failed', 'pending', 'completed'];
 const GOAL_STATUS = { created: '進行中', awaiting_merge: 'マージ待ち', completed: '完了' };
@@ -834,6 +834,20 @@ const ICON_MGR = iconSvg('<rect x="6" y="1.5" width="4" height="4" rx="1"/><rect
 const ICON_LOOSE = iconSvg('<path stroke-width="2.4" d="M3 3h.01M8 3h.01M13 3h.01M3 8h.01M8 8h.01M13 8h.01M3 13h.01M8 13h.01M13 13h.01"/>');
 // 「完了したゴール」の開閉の矢印。右向きで描き、CSS で、閉じているときは上（開く向き）、開いているときは下に回す
 const ICON_CHEVRON = iconSvg('<path d="M6 3.5L10.5 8L6 12.5"/>');
+const ICON_FAILURE = iconSvg('<path stroke-linejoin="round" d="M8 2 14.5 13.5h-13L8 2ZM8 6v3m0 2v.1"/>');
+const ICON_RETRY = iconSvg('<path stroke-linejoin="round" d="M13.5 6a5.7 5.7 0 1 0 .1 4M13.5 2.5V6H10"/>');
+const TASK_FAILURE = {
+  exceeded: ['step 数の上限', '続けるかを決める', ICON_FAILURE],
+  pr_failed: ['PR の作成に失敗', 'PR を作り直す', ICON_FAILURE],
+  rate_limit: ['使用量の上限', '待って回し直す', ICON_RETRY],
+  credit_balance: ['残高不足', '入金か切り替え', ICON_FAILURE],
+  step_transition: ['ワークフローの判断で中止', 'レポートを見る', ICON_FAILURE],
+  rule_no_match: ['判定できなかった', '判定のログを見る', ICON_FAILURE],
+  timeout: ['時間切れ', '回し直す', ICON_RETRY],
+  configuration: ['設定のエラー', '設定を直す', ICON_FAILURE],
+  aborted: ['外から止めた', '必要なら回し直す', ICON_RETRY],
+  interrupted: ['中断', '回し直す', ICON_RETRY],
+};
 const isDone = (x) => x.group === 'failed' || x.group === 'completed';
 const countOf = (tasks, group) => tasks.filter((x) => x.group === group).length;
 const minutes = (ms) => ms >= 0 ? Math.floor(ms / 60000) + '分' : '';
@@ -923,12 +937,13 @@ function mgrGoals(m, filter){
 // failed は、絞り込みが「すべて」で、どのたたみも閉じているときに見える失敗だけ（たたんだ古い失敗で赤い数を出し続けないため。たたみを開いても、絞り込んでも変えない）。
 // ほかは、たたんだ分も数える。やり直したタスクの前の run は、ゴールの「完了した数 / タスクの数」と同じく、タスクの数に入れない
 function tabSummaries(d){
-  const summary = (tab, name, tasks, failed) => {
+  const summary = (tab, name, tasks, visible) => {
     const current = tasks.filter((x) => !x.isOldRun);
-    return { tab, name, running: countOf(current, 'running'), failed, pending: countOf(current, 'pending'), completed: countOf(current, 'completed') };
+    const failedRows = visible.filter((x) => x.group === 'failed');
+    return { tab, name, running: countOf(current, 'running'), failed: failedRows.length, failedRows, pending: countOf(current, 'pending'), completed: countOf(current, 'completed') };
   };
-  const out = d.managers.map((m) => summary(mgrTab(m), m.name, m.goals.flatMap((g) => g.tasks), mgrGoals(m, 'all').open.reduce((n, g) => n + countOf(goalRows(g.tasks, 'all', false).rows, 'failed'), 0)));
-  if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, countOf(looseRows(d.loose, 'all', false).rows, 'failed')));
+  const out = d.managers.map((m) => summary(mgrTab(m), m.name, m.goals.flatMap((g) => g.tasks), mgrGoals(m, 'all').open.flatMap((g) => goalRows(g.tasks, 'all', false).rows)));
+  if (d.loose.length) out.push(summary('loose', 'バラ', d.loose, looseRows(d.loose, 'all', false).rows));
   return out;
 }
 // タブの中の絞り込みの件数。そのタブの行の数（たたんだ分も含む）。やり直したタスクの前の run は、タブと「全体」の表（tabSummaries）と同じく数えない（行は、たたんだ中から開けるまま）
@@ -965,13 +980,24 @@ function taskSub(x, hasRepo){
   if (x.resumedFrom) parts.push(x.runDir && x.resumedFrom.runDir ? '<a class="from" href="' + escA(runHref(x.resumedFrom.runDir)) + '">' + resumedText(x.resumedFrom) + '</a>' : resumedText(x.resumedFrom));
   return sepsHtml(parts, ' ts');
 }
+function failureReasonHtml(x){
+  if (!Object.hasOwn(TASK_FAILURE, x.failureKind)) return '';
+  const [kind, action, icon] = TASK_FAILURE[x.failureKind];
+  const step = x.failureStep ? '（' + esc(x.failureStep) + '）' : '';
+  const isRetry = icon === ICON_RETRY;
+  return '<span class="failure-reason' + (isRetry ? ' retry' : '') + '"><span class="failure-kind">' + icon + '<span>' + kind + step + '</span></span>'
+    + '<span class="failure-action">→ ' + action + '</span></span>';
+}
 // タスクの 1行。タイトルは切らずに全文を出す。run がまだ無いタスクはリンクにしない。
 // 前の run へのリンクがある行は、<a> の中に <a> を置けないので、行ではなくタイトルを <a> にし、その押せる範囲を CSS（.trow.open .tt::after）で行全体に広げる
 function taskRowHtml(x, hasRepo){
   const label = (x.label || '').trim().split('\n')[0] || slugTitle(x.slug), href = x.runDir ? ' href="' + escA(runHref(x.runDir)) + '"' : '';
   const hasFromLink = Boolean(x.runDir && x.resumedFrom && x.resumedFrom.runDir);
   const title = hasFromLink ? '<a class="tt"' + href + '>' + esc(label) + '</a>' : '<span class="tt">' + esc(label) + '</span>';
-  const body = '<span class="badge b-' + escA(x.status) + '">' + esc(TASK_STATUS[x.status] ?? x.status) + '</span>' + title + taskSub(x, hasRepo);
+  const badge = x.group === 'failed' ? 'failed' : x.status;
+  const reason = x.group === 'failed' ? failureReasonHtml(x) : '';
+  const body = '<span class="badge b-' + badge + '">' + TASK_STATUS[badge] + '</span>'
+    + (reason ? '<span>' + title + reason + '</span>' : title) + taskSub(x, hasRepo);
   if (hasFromLink) return '<div class="trow open">' + body + '</div>';
   return x.runDir ? '<a class="trow"' + href + '>' + body + '</a>' : '<div class="trow">' + body + '</div>';
 }
@@ -1095,8 +1121,10 @@ function allHtml(d, sums){
   const count = (s, group) => '<span class="sv"><span class="sk">' + TASK_STATUS[group] + '</span> <span class="' + (s[group] ? 'n-' + group : 'n-none') + '">' + (s[group] || '–') + '</span></span>';
   const cards = '<div class="sum">' + sums.map((s) => '<button type="button" class="sumc" data-tab="' + listKeys.tab.indexOf(s.tab) + '"><span class="sumn">' + esc(s.name) + '</span> <span class="svs">' + GROUP_ORDER.map((group) => count(s, group)).join(' ') + '</span></button>').join('') + '</div>';
   const running = sortTasks([...d.managers.flatMap((m) => m.goals.flatMap((g) => g.tasks)), ...d.loose].filter((x) => x.group === 'running' && !x.isOldRun));
+  const failed = sortTasks(sums.flatMap((s) => s.failedRows));
+  const section = (heading, rows) => rows.length ? '<h2 class="rh">' + heading + '</h2><div class="trows">' + rows.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '';
   // マネージャーが無く「バラ」だけのときは、見出しと中身が食い違うので出さない
-  return '<div class="all">' + (d.managers.length ? '<h2 class="rh">マネージャー</h2>' : '') + cards + (running.length ? '<h2 class="rh">いま実行中</h2><div class="trows">' + running.map((x) => taskRowHtml(x, true)).join('') + '</div>' : '') + '</div>';
+  return '<div class="all">' + (d.managers.length ? '<h2 class="rh">マネージャー</h2>' : '') + cards + section('いま実行中', running) + section('失敗', failed) + '</div>';
 }
 // マネージャーのタブ。「完了したゴール N件」などは、画面の下に固定した帯にする（ゴールが多いと、画面の外に出て気づけないため）。
 // 押すと、帯が画面の約3分の2の高さまで上がり、その下に終わったゴールが出る。中はその中だけでスクロールする。もう一度押すと閉じる
