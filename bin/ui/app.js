@@ -641,7 +641,7 @@ function statusLabel(s){ return s==='interrupted' ? '中断' : s; }
 // step は出さない（meta.currentStep は最上位の step で、maintenance なら develop のままタスク欄と食い違い、終わった run では最後の step が残るため）
 const RUN_TITLE_MAX = 30;
 function runLabel(r){
-  const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟠 中断 ' : '🔴 ' + r.status + ' '));
+  const mark = r.status==='running' ? '🟢 ' : (r.status==='completed' ? '✅ ' : (r.status==='interrupted' ? '🟣 中断 ' : '🔴 ' + r.status + ' '));
   const title = [...(r.label || slugTitle(r.slug))], at = startAt(r.startTime);
   return mark + (title.length > RUN_TITLE_MAX ? title.slice(0, RUN_TITLE_MAX).join('') + '…' : title.join('')) + (at ? '  (' + at + ')' : '');
 }
