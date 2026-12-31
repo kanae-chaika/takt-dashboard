@@ -304,6 +304,7 @@
      上のタブに重なるので、カーソルは受け止めずに下のタブへ通す（重なったままでもタブを押せるように） */
   .tip { position:fixed; z-index:10; max-width:min(640px, calc(100vw - 16px)); padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--fg); font-size:12px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 2px 8px rgba(0,0,0,.5); pointer-events:none; }
   .tip::after { content:''; position:absolute; left:var(--tip-x, 12px); bottom:-5px; width:8px; height:8px; margin-left:-4px; background:inherit; border:solid var(--line); border-width:0 1px 1px 0; transform:rotate(45deg); }
+  .tip[data-over]::after { display:none; }
   .tip[data-below]::after { bottom:auto; top:-5px; border-width:1px 0 0 1px; }
   .g-paused { background:rgba(139,147,163,.15); color:var(--dim); }
   .g-aborted { background:rgba(229,124,117,.14); color:var(--err); }

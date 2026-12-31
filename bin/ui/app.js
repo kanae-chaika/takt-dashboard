@@ -1019,23 +1019,23 @@ function fitTabNames(){
   }
 }
 // 幅が変わると要素が動き、左のタブの名前を切るかも変わるので、吹き出しを出し直す（位置を合わせ、名前が入るようになったら消す）。描き直し（renderList）と同じく fitTabNames の後に呼ぶ
-const fitList = () => { fitTabNames(); fitGoals(); refreshTip(); };
-window.addEventListener('resize', () => { if (isListPage) fitList(); });
+window.addEventListener('resize', () => { if (isListPage) applyTabW(); });
 // 左のタブの列の幅（列の右端のバー #tabrz をドラッグ。localStorage に保存）。操作は、タイムラインの高さのバー（#tlrz）にそろえる。
 // 幅は :root の --tab-w で渡す（列は 2秒ごとの描き直しで作り直されるので、列の style に書くと消えるため）。720px 以下では、タブが上に移るので使わない（app.css）
-const TAB_W = 216, TAB_W_MIN = 140, TAB_W_MAX = 600;
+// 既定より狭くはしない（縮めない末尾の 8文字が全角のとき、件数に重なるため）
+const TAB_W = 216, TAB_W_MIN = TAB_W, TAB_W_MAX = 600;
 const clampTabW = (w) => Math.min(TAB_W_MAX, Math.max(TAB_W_MIN, w));
 let tabW = TAB_W; try { tabW = clampTabW(Number(localStorage.getItem('tabW')) || TAB_W); } catch {}
-// 画面の幅の半分（app.css の max-width）を超える分は見た目が変わらないので、操作ではそこで止める。保存済みの幅は、画面を広げたときに戻るよう縮めない
+// 画面に出ている幅。画面の幅の半分（app.css の max-width）を超える分は見た目が変わらないので、操作でもそこで止める。保存済みの幅は、画面を広げたときに戻るよう縮めない
 const capTabW = (w) => clampTabW(Math.min(w, Math.floor(window.innerWidth / 2)));
 function applyTabW(){
   document.documentElement.style.setProperty('--tab-w', tabW + 'px');
-  const rz = document.getElementById('tabrz'); if (rz) { rz.setAttribute('aria-valuenow', String(tabW)); rz.setAttribute('aria-valuetext', tabW + 'px'); }
-  fitList();
+  const rz = document.getElementById('tabrz'); if (rz) { const w = capTabW(tabW); rz.setAttribute('aria-valuenow', String(w)); rz.setAttribute('aria-valuetext', w + 'px'); } // 読み上げるのは、保存した幅ではなく画面に出ている幅
+  fitTabNames(); fitGoals(); refreshTip();
 }
 const saveTabW = () => { try { localStorage.setItem('tabW', String(tabW)); } catch {} };
 function resetTabW(){ tabW = TAB_W; applyTabW(); try { localStorage.removeItem('tabW'); } catch {} }
-const tabResizerHtml = () => '<div class="tabrz" id="tabrz" tabindex="0" role="separator" aria-orientation="vertical" aria-label="左のタブの幅" aria-valuemin="' + TAB_W_MIN + '" aria-valuemax="' + TAB_W_MAX + '" aria-valuenow="' + tabW + '" aria-valuetext="' + tabW + 'px" title="ドラッグか ← / → キーで左のタブの幅を変更。ダブルクリックか Enter で既定に戻す"></div>';
+const tabResizerHtml = () => '<div class="tabrz" id="tabrz" tabindex="0" role="separator" aria-orientation="vertical" aria-label="左のタブの幅" aria-valuemin="' + TAB_W_MIN + '" aria-valuemax="' + TAB_W_MAX + '" aria-valuenow="' + capTabW(tabW) + '" aria-valuetext="' + capTabW(tabW) + 'px" title="ドラッグか ← / → キーで左のタブの幅を変更。ダブルクリックか Enter で既定に戻す"></div>';
 function startTabResize(){
   applyTabW();
   document.addEventListener('dblclick', (e) => { if (e.target.id === 'tabrz') resetTabW(); });
@@ -1053,7 +1053,8 @@ function startTabResize(){
     hideTip();
     const x0 = e.clientX, w0 = capTabW(tabW);
     let isMoved = false; // 押しただけでは保存しない（狭い画面で、保存済みの広い幅を縮めないため）
-    const move = (ev) => { if (!isMoved && ev.clientX === x0) return; isMoved = true; tabW = capTabW(Math.round(w0 + ev.clientX - x0)); applyTabW(); };
+    // 別のウィンドウへ移った先でボタンを離すと、mouseup が届かないことがある。戻ったときに押されていなければ、離したものとして終える
+    const move = (ev) => { if (ev.buttons === 0) { up(); return; } if (!isMoved && ev.clientX === x0) return; isMoved = true; tabW = capTabW(Math.round(w0 + ev.clientX - x0)); applyTabW(); };
     const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('tab-resizing'); if (isMoved) saveTabW(); };
     document.body.classList.add('tab-resizing');
     document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
@@ -1281,9 +1282,11 @@ function showTip(el){
   const w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
   // 左端を名前の左端にそろえ、名前の少し上に出す（行の上下には文字の無い余白があるので、gap は三角の高さより小さくても文字にかからない）。右にはみ出すときは左へずらす。上に入らないとき（スクロールで名前が画面の上端に近いとき）は、名前を覆わないよう下に出す
   const left = Math.max(margin, Math.min(r.left, (window.innerWidth || 0) - w - margin)), isBelow = r.top - gap - h < margin;
+  // 下にも入らないほど画面が低いときは、全文を読めることを優先し、名前に重ねて画面の中に収める（三角は指す先が無いので消す。[data-over]）
+  const top = isBelow ? r.bottom + gap : r.top - gap - h, maxTop = (window.innerHeight || 0) - h - margin, isOver = isBelow && top > maxTop;
   tip.style.left = left + 'px';
-  tip.style.top = (isBelow ? r.bottom + gap : r.top - gap - h) + 'px';
-  if (isBelow) tip.setAttribute('data-below', ''); else tip.removeAttribute('data-below');
+  tip.style.top = (isOver ? Math.max(margin, maxTop) : top) + 'px';
+  for (const [name, isOn] of [['data-below', isBelow], ['data-over', isOver]]) if (isOn) tip.setAttribute(name, ''); else tip.removeAttribute(name);
   // 三角は名前の真ん中を指す。ずらしたときも、角の丸みにかからない範囲に収める
   tip.style.setProperty('--tip-x', Math.max(12, Math.min(r.left + r.width / 2 - left, w - 12)) + 'px');
 }
