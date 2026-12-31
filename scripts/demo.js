@@ -65,7 +65,7 @@ function pendingTask(dir, summary, { goalId, createdMin }) {
 }
 // 実行したタスク。worktree に run（meta.json）を置く。fixture を渡すと scripts/demo/runs/<fixture>/ のログとレポートを、開始時刻に合わせてずらして置く。
 // worker は実行したワーカーの名前。failedStartMin を渡すと、その時刻に始まって失敗した run から再開したことにする（同じ worktree に前の run を置く）
-function startedTask(dir, summary, { goalId, status = 'completed', startMin, minutes = 30, step = 'supervise', pr, ownerPid = null, fixture, events, worker = 'builtin', failedStartMin } = {}) {
+function startedTask(dir, summary, { goalId, status = 'completed', startMin, minutes = 30, step = 'supervise', pr, ownerPid = null, fixture, events, worker = 'builtin', failedStartMin, reason } = {}) {
   const slugAt = (min) => new Date(NOW - min * 60000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + name;
   const name = 'task-' + (++slugNo), slug = slugAt(startMin);
   const worktree = path.join(wtDir, name), runDir = path.join(worktree, '.takt', 'runs', slug);
@@ -86,6 +86,7 @@ function startedTask(dir, summary, { goalId, status = 'completed', startMin, min
     writeJson(path.join(worktree, '.takt', 'runs', failedSlug, 'meta.json'), { task: summary, workflow: 'feature', status: 'failed', runSlug: failedSlug, currentStep: 'implement', startTime: ago(failedStartMin), updatedAt: failedAt, endTime: failedAt });
     Object.assign(meta, { source_run_slug: failedSlug, resume_mode: 'requeue' });
   }
+  if (reason) Object.assign(meta, { reason, failure: { step, error: reason } });
   writeJson(path.join(runDir, 'meta.json'), meta);
   const t = { goal_id: goalId, name, status, run_slug: slug, summary, worktree_path: worktree, workflow: 'feature', created_at: ago(startMin + 5), started_at: ago(startMin), completed_at: isRunning ? null : ago(endMin), owner_pid: ownerPid, branch: 'takt/' + name, worker_name: worker,
     pr_url: pr ? 'https://github.com/example/' + path.basename(dir) + '/pull/' + pr : undefined };
@@ -124,6 +125,9 @@ startedTask(shop, 'Issue #42: 一覧を CSV で書き出せるようにする', 
 // 実行中: review の並列の子が execute を始めたところまで（残りは書き足す）
 startedTask(shop, 'Issue #43: 絞り込みの条件を URL に保存する', { goalId: g1, status: 'running', startMin: 23, step: 'review', ownerPid: process.pid, fixture: 'url-filter', events: 26, worker: 'cloud-1', failedStartMin: 50 });
 pendingTask(shop, 'Issue #44: 書き出す列を選べるようにする', { goalId: g1, createdMin: 15 });
+startedTask(shop, 'Issue #45: 商品の並び替えを保存する', { goalId: g1, status: 'failed', startMin: 65, minutes: 12, step: 'plan', reason: 'Rate limit exceeded' });
+// 中断: running のまま、owner_pid のプロセスがもう無い（どの OS でも使われない大きさの番号にする）
+startedTask(shop, 'Issue #47: 送料の計算を直す', { goalId: g1, status: 'running', startMin: 80, step: 'implement', ownerPid: 2 ** 31 - 1 });
 const g2 = goal(api, '注文一覧の API の応答を速くする', { status: 'awaiting_merge', createdMin: 600, pr: 57 });
 startedTask(api, 'Issue #51: 注文一覧のクエリにインデックスを足す', { goalId: g2, startMin: 560, minutes: 38 });
 startedTask(api, 'Issue #52: 注文一覧をページ送りにする', { goalId: g2, startMin: 500, minutes: 52 });
@@ -133,7 +137,7 @@ startedTask(shop, 'Issue #36: 数量を片手で変えられるようにする',
 // マネージャー「docs-site」（ワークスペースに入っていないリポジトリ）
 const g4 = goal(docs, 'README を英語でも読めるようにする', { createdMin: 300 });
 startedTask(docs, 'README.md を英訳する', { goalId: g4, startMin: 280, minutes: 22 });
-startedTask(docs, '英語版のスクリーンショットを撮り直す', { goalId: g4, status: 'failed', startMin: 240, minutes: 9, step: 'implement' });
+startedTask(docs, '英語版のスクリーンショットを撮り直す', { goalId: g4, status: 'failed', startMin: 240, minutes: 9, step: 'implement', reason: 'Part timeout after 540000ms' });
 pendingTask(docs, '英語版へのリンクを README.ja.md に足す', { goalId: g4, createdMin: 200 });
 const g5 = goal(docs, '使い方のページを足す', { status: 'completed', createdMin: 3000 });
 startedTask(docs, '使い方のページを書く', { goalId: g5, startMin: 2900, minutes: 33 });
