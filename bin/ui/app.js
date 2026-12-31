@@ -838,18 +838,18 @@ const ICON_FAILURE = iconSvg('<path stroke-linejoin="round" d="M8 2 14.5 13.5h-1
 // 回る矢印は、押すとやり直せるボタンに見えるので使わない（やり直しは takt で行う）
 const ICON_WAIT = iconSvg('<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/>');
 const ICON_PAUSE = iconSvg('<path stroke-width="2.2" d="M5.2 3.6v8.8M10.8 3.6v8.8"/>');
-// 種類 → [文言, 次にすること, 印, 色の class（無ければ失敗の赤）]
+// 種類 → [文言, 次にすること, 印]
 const TASK_FAILURE = {
   exceeded: ['step 数の上限', '続けるかを決める', ICON_FAILURE],
   pr_failed: ['PR の作成に失敗', 'push と PR を確かめる', ICON_FAILURE],
-  rate_limit: ['使用量の上限', '待ってから takt でやり直す', ICON_WAIT, 'retry'],
+  rate_limit: ['使用量の上限', '待ってから takt でやり直す', ICON_WAIT],
   credit_balance: ['API の残高不足', '入金するか、サブスクに切り替える', ICON_FAILURE],
   step_transition: ['ワークフローの判断で中止', 'レポートを見る', ICON_FAILURE],
   rule_no_match: ['判定できなかった', '判定のログを見る', ICON_FAILURE],
-  timeout: ['時間切れ', 'takt でやり直す', ICON_WAIT, 'retry'],
+  timeout: ['時間切れ', 'takt でやり直す', ICON_WAIT],
   configuration: ['設定のエラー', '設定を直す', ICON_FAILURE],
-  aborted: ['外から止めた', '必要なら takt でやり直す', ICON_PAUSE, 'retry'],
-  interrupted: ['途中で止まった', 'takt でやり直す', ICON_PAUSE, 'interrupted'],
+  aborted: ['外から止めた', '必要なら takt でやり直す', ICON_PAUSE],
+  interrupted: ['途中で止まった', 'takt でやり直す', ICON_PAUSE],
 };
 const isStopped = (x) => x.group === 'failed' || x.group === 'interrupted';
 const isDone = (x) => isStopped(x) || x.group === 'completed';
@@ -986,9 +986,9 @@ function taskSub(x, hasRepo){
 }
 function failureReasonHtml(x){
   if (!Object.hasOwn(TASK_FAILURE, x.failureKind)) return '';
-  const [kind, action, icon, cls] = TASK_FAILURE[x.failureKind];
+  const [kind, action, icon] = TASK_FAILURE[x.failureKind];
   const step = x.failureStep ? '（' + esc(x.failureStep) + '）' : '';
-  return '<span class="failure-reason' + (cls ? ' ' + cls : '') + '"><span class="failure-kind">' + icon + '<span>' + kind + step + '</span></span>'
+  return '<span class="failure-reason' + (x.group === 'interrupted' ? ' interrupted' : '') + '"><span class="failure-kind">' + icon + '<span>' + kind + step + '</span></span>'
     + '<span class="failure-action">→ ' + action + '</span></span>';
 }
 // タスクの 1行。タイトルは切らずに全文を出す。run がまだ無いタスクはリンクにしない。

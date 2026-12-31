@@ -1166,15 +1166,14 @@ test('未知・欠損・不正な失敗理由や YAML の別の値の本文で�
   }
 });
 
-test('失敗の種類・長い step・次の行動は折り返し、色は失敗・待てば済むもの・中断で分ける（app.css）', () => {
+test('失敗の種類・長い step・次の行動は折り返し、色は行の状態に合わせる（失敗は赤、中断は黄。app.css）', () => {
   const rules = cssRules();
   const body = (selector) => rules.find((rule) => rule.sel === selector)?.body ?? '';
   assert.match(body('.trow .failure-reason'), /flex-wrap:\s*wrap/);
   assert.match(body('.trow .failure-reason'), /font-size:\s*12\.5px/);
   assert.match(body('.trow .failure-reason'), /color:\s*var\(--err\)/);
-  assert.match(body('.trow .failure-reason.retry'), /color:\s*var\(--run\)/);
   assert.match(body('.trow .failure-kind'), /overflow-wrap:\s*anywhere/);
-  assert.match(body('.trow .failure-reason.interrupted'), /color:\s*#f0883e/);
+  for (const selector of ['.trow .failure-reason.interrupted', '.trow .b-interrupted', '.sv .n-interrupted']) assert.match(body(selector), /color:\s*var\(--run\)/, selector);
   // 長い案内（残高不足など）が、幅 320px で枠からはみ出さないように
   assert.doesNotMatch(body('.trow .failure-action'), /white-space:\s*nowrap/);
   assert.match(body('.trow .failure-action'), /color:\s*var\(--dim\)/);
