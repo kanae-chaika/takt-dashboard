@@ -1284,7 +1284,8 @@ const tileGroup = (status) => ['pending', 'running', 'completed'].includes(statu
 const TASK_ONLY_FAILURE_STATUSES = new Set(['exceeded', 'pr_failed']);
 // 同じ失敗の理由が複数の記録にあっても、Issue #101 の表の順で種類を決める。
 const TASK_FAILURE_REASONS = [
-  ['rate_limit', /Rate limit exceeded/],
+  // hit a rate limit は、切り替え先の provider が無いときに takt 自身が書く文（takt 0.83.0 の dist/core/workflow/engine/WorkflowRunLoop.js）。provider のエラーの文は大文字・小文字がそろっていない
+  ['rate_limit', /rate limit exceeded|hit a rate limit/i],
   ['credit_balance', /Credit balance is too low/],
   ['step_transition', /Workflow aborted by step transition/],
   ['rule_no_match', /rule_no_match/],

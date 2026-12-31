@@ -1056,6 +1056,8 @@ test('失敗の種類は指定順で判定し、一覧に種類・止まった s
     ['回数上限', { status: 'exceeded', reason: rate }, 'step 数の上限 → 続けるかを決める'],
     ['PR', { status: 'pr_failed', reason: rate }, 'PR の作成に失敗 → PR を作り直す'],
     ['使用量', { status: 'aborted', reason: credit, failure: { error: rate, step: 'plan' } }, '使用量の上限（plan） → 待って回し直す'],
+    ['切り替え先なし', { reason: 'Step "plan" hit a rate limit and no fallback provider is configured', failure: { step: 'plan' } }, '使用量の上限（plan） → 待って回し直す'],
+    ['小文字', { reason: 'Copilot rate limit exceeded' }, '使用量の上限 → 待って回し直す'],
     ['残高', { reason: transition + ': ' + credit }, '残高不足 → 入金か切り替え'],
     ['遷移', { reason: 'rule_no_match: ' + transition }, 'ワークフローの判断で中止 → レポートを見る'],
     ['判定', { reason: timeout + ': rule_no_match' }, '判定できなかった → 判定のログを見る'],
