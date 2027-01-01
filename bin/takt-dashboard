@@ -103,6 +103,13 @@ function instructionTitle(text) {
   const next = lines.find((l) => !isSectionHeading(l));
   return next ? stripHeadingMark(lines[0]) + ' ' + stripHeadingMark(next) : null;
 }
+// リモートのrunのタイトル: meta.taskの先頭行（「Task: <タイトル>」）。取れなければnull（画面ではrunのIDを出す）。
+// instructionTitleを使わないのは、先頭行が節の見出しだけのとき、次の行の「Task directory: …」をつなげてしまうため
+function remoteRunTitle(meta) {
+  if (typeof meta.task !== 'string') return null;
+  const line = meta.task.split(/\r?\n/, 1)[0].replace(/^Task: /, '');
+  return isSectionHeading(line) ? null : stripHeadingMark(line) || null;
+}
 // Web UI（takt ui）から起動した run は <repo>/.takt/runs ではなく、takt の設定ディレクトリの state/projects/<id>/runs に書かれる
 const UI_PROJECTS_DIR = path.join(TAKT_DIR, 'state', 'projects');
 // run ディレクトリ（meta.json のある場所）から run の記録を作る。一覧（findRuns）・?run= で一覧に無い run（zip で持ってきたもの等）・<run_dir> のどれもここを通し、
@@ -121,7 +128,8 @@ function runRecord(dir, taskCache) {
   }
   const root = path.resolve(runDir, '..', '..', '..'); // <root>/.takt/runs/<run>
   if (meta.status === 'running' && isRunInterrupted(root, meta, taskCache)) meta.status = 'interrupted';
-  return { meta, root, runDir };
+  // リモートのrunのタスクはtasks.yamlから無くなることがあるので、タスクが無くても見分けられるよう、タイトルを付ける
+  return { meta, root, runDir, ...(isRemoteRun(meta.runSlug) ? { label: remoteRunTitle(meta) } : {}) };
 }
 // 先頭が区切り文字 2 つのパス（\\host\share・//host/share・\\?\UNC\…・\\.\pipe\…）。Windows ではネットワーク上の場所やデバイスを指す
 const isNetworkPath = (p) => /^[\\/]{2}/.test(p);
@@ -183,9 +191,10 @@ function taskStatus(t) {
 }
 // run の meta.json が running のとき、対応するタスク（taskForRun）が実行中でなければ中断扱い。
 // タスクが見つからない run（worktree 外の直接実行など）は判定できないので running のままにする。
+// ただしリモートのrunは、実行中なら必ずタスクがある（slugが割り当てと同時にタスクに書かれるため）ので、tasks.yamlを読めたのにタスクが無ければ中断と分かる
 function isRunInterrupted(root, meta, cache) {
   const t = taskForRun(root, meta, cache);
-  if (!t) return false;
+  if (!t) return isRemoteRun(meta.runSlug) && cache.get(root).isRead;
   if (taskStatus(t) !== 'running') return true;
   // 同じ worktree で再実行中の場合、古い run は中断。リモートの run の slug は、割り当てと同時にタスクに書かれる（takt 0.83.0 の dist/infra/task/remoteTaskLifecycle.js）ので、run_slug が無いタスクの run も前の run と分かる
   return (Boolean(t.run_slug) || isRemoteRun(meta.runSlug)) && t.run_slug !== meta.runSlug;
@@ -824,7 +833,10 @@ function stepTagsIn(text) {
 // ---------- tasks.yaml（worktree → 本体リポジトリを clone-meta と tasks.yaml の worktree_path で逆引き） ----------
 function tasksYamlFor(root) {
   const direct = path.join(root, '.takt', 'tasks.yaml');
-  if (existsSync(direct)) return { path: direct, text: readFileSync(direct, 'utf8') };
+  if (existsSync(direct)) {
+    // あるのに読めない（読む権限が無いなど）ときは、中身が無いときと同じに扱う。例外のままだと、実行中のrunが一覧から消え、完了したrunの詳細が500になる
+    try { return { path: direct, text: readFileSync(direct, 'utf8') }; } catch { return { path: direct, text: '' }; }
+  }
   for (const repo of repoCandidates()) {
     if (!worktreePathsOf(repo).includes(root)) continue;
     const p = path.join(repo, '.takt', 'tasks.yaml');
@@ -1100,7 +1112,12 @@ function currentRun(sel, runs, taskCache) {
 // 同じ worktree を複数のタスクが使うことがあるので、run_slug の一致を優先する。
 // リモートのタスクには worktree_path が無い。別の run のキューを出さないよう、パスが無い場合は run_slug が一致するもの（リモートの run では、やり直す前の run のタスクも）だけを候補にする。
 function taskForRun(root, meta, cache) {
-  if (!cache.has(root)) { const { path: p, text } = tasksYamlFor(root); cache.set(root, parseTasks(text, p && path.dirname(path.dirname(p)))); }
+  if (!cache.has(root)) {
+    const { path: p, text } = tasksYamlFor(root), all = parseTasks(text, p && path.dirname(path.dirname(p)));
+    // 0件は、タスクが無い（tasks: []）のか、ファイルが無い・読めない・壊れているのかを区別できないので、中身で見分けておく（isRunInterruptedで使う）
+    all.isRead = all.length > 0 || /^tasks:[ \t]*\[[ \t]*\]\s*$/.test(text);
+    cache.set(root, all);
+  }
   const matchesSlug = (t) => t.run_slug && t.run_slug === meta.runSlug;
   const tasks = cache.get(root).filter((t) => t.worktree_path ? t.worktree_path === root : matchesSlug(t));
   const match = tasks.find(matchesSlug);
@@ -1216,7 +1233,7 @@ function state(sel, showAll = false) {
   const manager = owner?.e.t.goal_id ? managerOf(owner.repo.dir, readWorkspaces()) : null;
   return {
     runs, runsTotal: runs.total,
-    active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), stepCount: stepCountOf(events, active.meta), ...progress },
+    active: { meta: active.meta, runDir: active.runDir, root: active.root, reports: tl.unmatched, maxSteps: maxStepsFor(active.meta.workflow, active.root), stepCount: stepCountOf(events, active.meta), ...(isRemoteRun(active.meta.runSlug) ? { label: active.label } : {}), ...progress },
     timeline: tl.rows,
     lastOutput: tl.lastOutput,
     tasksPath: tasks.path ? tildify(tasks.path) : null, // 表示用（画面で HOME を決め打ちせずに済むよう、サーバーの HOME で縮める）
