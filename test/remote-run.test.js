@@ -324,6 +324,20 @@ for (const [condition, retried] of [
   });
 }
 
+test('タスクが tasks.yaml から無くなっても、手元で再開した元のリモートの run は件数に入れない', async (t) => {
+  const world = createWorld(t), repo = world.repo('project'), localSlug = '20261201-000000-local';
+  world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+  world.run(repo, localSlug, { status: 'completed', ...at(2), source_run_slug: REMOTE_A });
+  fs.writeFileSync(tasksYaml(repo), 'tasks: []\n');
+  await world.start();
+
+  const { loose } = await getJson(world, '/api/tasks');
+  assert.deepEqual(rowsOf(loose).map(([slug, status, isOldRun]) => [slug, status, isOldRun]), [
+    [localSlug, 'completed', false],
+    [REMOTE_A, 'interrupted', true],
+  ]);
+});
+
 for (const [condition, other] of [
   ['更新が古くても、実行中の run を開く', { hour: 1, status: 'running' }],
   ['実行中の run が無ければ、最後に更新された run を開く', { hour: 3, status: 'completed' }],
