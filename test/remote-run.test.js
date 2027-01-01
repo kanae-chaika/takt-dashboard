@@ -306,6 +306,24 @@ test('開いている詳細の画面でも、タスクが tasks.yaml から消�
   assert.ok(optionText(page, runDir).includes('中断 ' + ORPHAN_TITLE));
 });
 
+for (const [condition, retried] of [
+  ['source_run_slug がある', { source_run_slug: REMOTE_A }],
+  ['source_run_slug が無く、指示書のディレクトリが同じ', {}],
+]) {
+  test(`タスクが tasks.yaml から無くなっても、止まってやり直したリモートの run は件数に入れない（${condition}）`, async (t) => {
+    const world = createWorld(t), repo = world.repo('project');
+    world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+    world.run(repo, REMOTE_B, { status: 'completed', ...at(2), task: ORPHAN_TASK, ...retried });
+    fs.writeFileSync(tasksYaml(repo), 'tasks: []\n');
+    await world.start();
+
+    assert.deepEqual(rowsOf((await getJson(world, '/api/tasks')).loose), [
+      [REMOTE_A, 'interrupted', true, ORPHAN_TITLE],
+      [REMOTE_B, 'completed', false, ORPHAN_TITLE],
+    ]);
+  });
+}
+
 for (const [condition, other] of [
   ['更新が古くても、実行中の run を開く', { hour: 1, status: 'running' }],
   ['実行中の run が無ければ、最後に更新された run を開く', { hour: 3, status: 'completed' }],

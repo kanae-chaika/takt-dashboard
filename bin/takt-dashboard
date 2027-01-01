@@ -1492,7 +1492,9 @@ function taskList() {
   const worktreeOwner = new Map(repos.flatMap((repo) => worktreePathsOf(repo.dir).map((wt) => [realDir(wt), repo.name])));
   for (const [root, runs] of runsByRoot) {
     const repo = worktreeOwner.get(root) ?? path.basename(root);
-    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: false, workerName: null, resumedFrom: resumedFrom(r) }));
+    // タスクがtasks.yamlから無くなっても、止まってやり直したリモートのrunは件数に入れない（やり直しが済んだ後も、「中断」に数えて「やり直す」と案内しないため）
+    const retriedRunDirs = new Set(runs.filter((r) => isRemoteRun(r.meta.runSlug)).map((r) => resumedFrom(r)?.runDir));
+    for (const r of runs) if (!usedRuns.has(r)) loose.push(runTile(r, { status: runStatus(r), label: r.label ?? null, repo, isOldRun: isRemoteRun(r.meta.runSlug) && r.meta.status === 'interrupted' && retriedRunDirs.has(r.runDir), workerName: null, resumedFrom: resumedFrom(r) }));
   }
   loose.sort(byTileOrder);
 
