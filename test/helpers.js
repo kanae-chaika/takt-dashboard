@@ -14,6 +14,7 @@ export function spawnDashboard({ cwd, home, args = [], env = {}, bin = BIN }) {
   const e = { ...process.env, HOME: home, USERPROFILE: home };
   delete e.TAKT_DASHBOARD_ROOTS;
   delete e.TAKT_DASHBOARD_PORT;
+  delete e.TAKT_DASHBOARD_ALLOW_HOST;
   delete e.TAKT_CONFIG_DIR;
   Object.assign(e, env);
   const proc = spawn(process.execPath, [bin, '--port', '0', ...args], { cwd, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
