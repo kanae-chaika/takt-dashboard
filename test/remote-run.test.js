@@ -345,6 +345,7 @@ for (const [condition, text, remoteStatus] of [
   ['壊れている', '{{{ 壊れた内容\n', 'running'],
   ['字下げされた「tasks: []」があるだけで、タスクを読めない', 'tasks:\n    summary: |\n      tasks: []\n', 'running'],
   ['「tasks: []」の行の後ろに別の内容が続く', 'tasks: []\n{{{ 壊れた内容\n', 'running'],
+  ['項目はあるが、壊れていてタスクとして読めない', 'tasks:\n  - {{{\n', 'running'],
   ['「tasks: []」', 'tasks: []\n', 'interrupted'],
   ['ほかのタスクだけがある', OTHER_TASK, 'interrupted'],
 ]) {
