@@ -584,6 +584,7 @@ function demoize(st){
     // タスクがこの run のものかは、run の名前を仮の値にする前に比べておく（「タスク」の行を出す条件。仮の値にした後は比べられない）
     const isTaskOfRun = isTaskOfThisRun(st.currentTask, st.active.meta);
     st.repo = 'my-repo'; st.active.meta.runSlug = 'sample-task';
+    if (st.active.label) st.active.label = 'サンプルタスク';
     st.repoUrl = st.repoUrl ? DEMO_REPO_URL : null;
     // Issue は件数とリンクの有無を保つ。番号は 123（summary の仮の値と同じ）、2本目から 125, 126, …（PR の仮の番号 124 と重ねない）
     if (st.currentTask) Object.assign(st.currentTask, { summary: 'Issue #123: サンプルタスク', name: 'sample-task', branch: st.currentTask.branch ? 'takt/123-sample-task' : '', issue: 123, raw: '',
@@ -750,7 +751,7 @@ async function tick(){
   document.getElementById('app').innerHTML = `
     <section id="tasksec" class="c2 toprow scroll" style="height:${TL_H}px">
       <h2>タスク</h2>
-      <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : slugTitle(m.runSlug))}</div>
+      <div class="big">${esc(st.currentTask ? (st.currentTask.summary || st.currentTask.name) : (a.label || slugTitle(m.runSlug)))}</div>
       ${resumedRow}
       ${chips}
       <div class="row"><span class="k">run</span><span><span class="badge b-${escA(m.status)}">${esc(statusLabel(m.status))}</span>${finalIdx >= 0 ? ' '+judgeLink(tl[finalIdx], finalIdx) : ''}</span></div>

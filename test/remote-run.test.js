@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
+import { openDetail, openList } from './open-page.js';
 import { createWorld } from './task-list-world.js';
 
 const REMOTE_A = 'remote-00000000-0000-4000-8000-000000000001';
@@ -87,7 +89,7 @@ for (const [condition, localTask] of [
   ['リポジトリ本体に完了済みの別タスクがある場合', { name: 'finished-local', status: 'completed', run_slug: '20261201-000000-local' }],
   ['リポジトリ本体に開始直後の別タスクがある場合', { name: 'starting-local', status: 'running', owner_pid: process.pid }],
 ]) {
-  test(`一致する slug のないリモート run に別タスクを表示せず実行中を保つ（${condition}）`, async (t) => {
+  test(`一致する slug のないリモート run に別タスクを表示せず中断にする（${condition}）`, async (t) => {
     const world = createWorld(t);
     const repo = world.repo('project');
     const runDir = world.run(repo, REMOTE_B, { status: 'running' });
@@ -100,7 +102,7 @@ for (const [condition, localTask] of [
     const run = state.runs.find((r) => r.runDir === runDir);
     assert.deepEqual(
       { task: state.currentTask, label: run?.label, activeStatus: state.active.meta.status, runStatus: run?.status },
-      { task: null, label: null, activeStatus: 'running', runStatus: 'running' },
+      { task: null, label: null, activeStatus: 'interrupted', runStatus: 'interrupted' },
     );
   });
 }
@@ -201,7 +203,7 @@ for (const [condition, task, isRunning] of [
   });
 }
 
-test('source_run_slug が消えていても、指示書のディレクトリが同じリモートの run は同じタスクの前の run になる。別のタスクの run は結びつけない', async (t) => {
+test('source_run_slug が消えていても、指示書のディレクトリが同じリモートの run は同じタスクの前の run になる。別のタスクの run は結びつけず、中断にする', async (t) => {
   const world = createWorld(t);
   const repo = world.repo('project');
   world.run(repo, REMOTE_A, { status: 'running', task: taskText('20261201-000000-retried') });
@@ -214,8 +216,8 @@ test('source_run_slug が消えていても、指示書のディレクトリが�
   assert.deepEqual(rowsOf((await getJson(world, '/api/tasks')).loose), [
     [REMOTE_A, 'interrupted', true, 'やり直したタスク'],
     [REMOTE_B, 'completed', false, 'やり直したタスク'],
-    [REMOTE_C, 'running', false, null],
-    [REMOTE_D, 'running', false, null],
+    [REMOTE_C, 'interrupted', false, 'やり直したタスク'],
+    [REMOTE_D, 'interrupted', false, null],
   ]);
 });
 
@@ -255,4 +257,185 @@ test('ローカルの run は、source_run_slug や指示書のディレクト�
     [slugs[0], 'running', false, null],
     [slugs[1], 'completed', false, 'やり直したタスク'],
   ]);
+});
+
+// ---------- タスクがtasks.yamlから無くなったrun（Issue #106） ----------
+
+const ORPHAN_TITLE = '#11・#16・#14 年間推移試算表の印刷';
+const ORPHAN_TASK = `Task: # ${ORPHAN_TITLE}\nTask directory: 20261231-140714-x\n\nImplement using only the files in the task directory.`;
+const OTHER_TASK = `tasks:\n  - name: other\n    status: completed\n    run_slug: ${REMOTE_D}\n    summary: 別のタスク\n`;
+const tasksYaml = (repo) => path.join(repo, '.takt', 'tasks.yaml');
+const bigText = (page) => page.app.querySelector('#tasksec .big').textContent;
+const optionText = (page, runDir) => page.document.getElementById('runsel').querySelectorAll('option').find((o) => o.getAttribute('value') === runDir)?.textContent;
+const rowTitle = (page) => page.app.querySelector('.trow .tt').textContent;
+
+test('タスクが tasks.yaml に無いリモートの run は、一覧・詳細・プルダウンのどこでも中断になり、meta.task のタイトルが付く', async (t) => {
+  const world = createWorld(t), repo = world.repo('project');
+  const runDir = world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+  fs.writeFileSync(tasksYaml(repo), OTHER_TASK);
+  await world.start();
+
+  const row = (await getJson(world, '/api/tasks')).loose.find((x) => x.runDir === runDir);
+  assert.deepEqual([row.status, row.label], ['interrupted', ORPHAN_TITLE]);
+  const state = await getRunState(world, runDir), run = state.runs.find((r) => r.runDir === runDir);
+  assert.deepEqual([state.active.meta.status, state.active.label], ['interrupted', ORPHAN_TITLE]);
+  assert.deepEqual([run.status, run.label], ['interrupted', ORPHAN_TITLE]);
+  assert.equal(state.currentTask, null);
+
+  assert.equal(rowTitle(await openList(world, '?tab=loose&filter=interrupted')), ORPHAN_TITLE);
+});
+
+test('開いている詳細の画面でも、タスクが tasks.yaml から消えると中断に変わり、経過時間が止まる', async (t) => {
+  const world = createWorld(t), repo = world.repo('project');
+  const runDir = world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+  remoteTask(world, repo, { slug: REMOTE_A, name: 'remote-task', summary: '実行中のリモートタスク', status: 'running' });
+  await world.start();
+
+  const page = await openDetail(world, runDir), section = () => page.app.querySelector('#tasksec').textContent;
+  assert.equal(bigText(page), '実行中のリモートタスク');
+  assert.match(section(), /経過時間/);
+
+  fs.writeFileSync(tasksYaml(repo), OTHER_TASK);
+  await page.document.ctx.tick();
+  assert.equal(bigText(page), ORPHAN_TITLE);
+  assert.ok(page.app.querySelector('#tasksec .badge.b-interrupted'));
+  assert.match(section(), /所要時間/);
+  assert.doesNotMatch(section(), /経過時間/);
+  // 最後の更新までの30分。開いた時刻までの時間にすると、開くたびに増える
+  assert.match(page.document.getElementById('elapsed').textContent, /^30分/);
+  assert.ok(optionText(page, runDir).includes('中断 ' + ORPHAN_TITLE));
+});
+
+for (const [condition, retried] of [
+  ['source_run_slug がある', { source_run_slug: REMOTE_A }],
+  ['source_run_slug が無く、指示書のディレクトリが同じ', {}],
+]) {
+  test(`タスクが tasks.yaml から無くなっても、止まってやり直したリモートの run は件数に入れない（${condition}）`, async (t) => {
+    const world = createWorld(t), repo = world.repo('project');
+    world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+    world.run(repo, REMOTE_B, { status: 'completed', ...at(2), task: ORPHAN_TASK, ...retried });
+    fs.writeFileSync(tasksYaml(repo), 'tasks: []\n');
+    await world.start();
+
+    assert.deepEqual(rowsOf((await getJson(world, '/api/tasks')).loose), [
+      [REMOTE_A, 'interrupted', true, ORPHAN_TITLE],
+      [REMOTE_B, 'completed', false, ORPHAN_TITLE],
+    ]);
+  });
+}
+
+test('タスクが tasks.yaml から無くなっても、手元で再開した元のリモートの run は件数に入れない', async (t) => {
+  const world = createWorld(t), repo = world.repo('project'), localSlug = '20261201-000000-local';
+  world.run(repo, REMOTE_A, { status: 'running', ...at(1), task: ORPHAN_TASK });
+  world.run(repo, localSlug, { status: 'completed', ...at(2), source_run_slug: REMOTE_A });
+  fs.writeFileSync(tasksYaml(repo), 'tasks: []\n');
+  await world.start();
+
+  const { loose } = await getJson(world, '/api/tasks');
+  assert.deepEqual(rowsOf(loose).map(([slug, status, isOldRun]) => [slug, status, isOldRun]), [
+    [localSlug, 'completed', false],
+    [REMOTE_A, 'interrupted', true],
+  ]);
+});
+
+for (const [condition, other] of [
+  ['更新が古くても、実行中の run を開く', { hour: 1, status: 'running' }],
+  ['実行中の run が無ければ、最後に更新された run を開く', { hour: 3, status: 'completed' }],
+]) {
+  test(`run を指定せずに開いたとき、タスクが無いリモートの run を先に選ばない（${condition}）`, async (t) => {
+    const world = createWorld(t), repo = world.repo('project');
+    world.run(repo, REMOTE_A, { status: 'running', ...at(2), task: ORPHAN_TASK });
+    const expected = world.run(repo, REMOTE_B, { status: other.status, ...at(other.hour) });
+    remoteTask(world, repo, { slug: REMOTE_B, name: 'remote-task', summary: 'タスクのある run', status: other.status });
+    await world.start();
+
+    assert.equal((await getJson(world, '/api/state')).active.runDir, expected);
+  });
+}
+
+for (const [condition, text, remoteStatus] of [
+  ['ファイルが無い', null, 'running'],
+  ['空', '', 'running'],
+  ['壊れている', '{{{ 壊れた内容\n', 'running'],
+  ['字下げされた「tasks: []」があるだけで、タスクを読めない', 'tasks:\n    summary: |\n      tasks: []\n', 'running'],
+  ['「tasks: []」の行の後ろに別の内容が続く', 'tasks: []\n{{{ 壊れた内容\n', 'running'],
+  ['項目はあるが、壊れていてタスクとして読めない', 'tasks:\n  - {{{\n', 'running'],
+  ['「tasks: []」', 'tasks: []\n', 'interrupted'],
+  ['「tasks: []」の前後にコメントがある', '# メモ\ntasks: [] # タスクなし\n# 終わり\n', 'interrupted'],
+  ['コメントの付いた「tasks: []」の後ろに別の内容が続く', 'tasks: [] # タスクなし\n{{{ 壊れた内容\n', 'running'],
+  ['「tasks: []」がコメントの中にだけある', '# tasks: []\n', 'running'],
+  ['ほかのタスクだけがある', OTHER_TASK, 'interrupted'],
+]) {
+  test(`tasks.yaml の中身で、リモートの run を${remoteStatus === 'running' ? '実行中のままにする' : '中断にする'}。ローカルの run は実行中のまま（${condition}）`, async (t) => {
+    const world = createWorld(t), repo = world.repo('project'), localSlug = '20261201-000000-local';
+    const remoteRun = world.run(repo, REMOTE_A, { status: 'running' });
+    const localRun = world.run(repo, localSlug, { status: 'running' });
+    if (text !== null) fs.writeFileSync(tasksYaml(repo), text);
+    await world.start();
+
+    const { loose } = await getJson(world, '/api/tasks');
+    for (const [runDir, status] of [[remoteRun, remoteStatus], [localRun, 'running']]) {
+      assert.equal(loose.find((x) => x.runDir === runDir)?.status, status, runDir);
+      assert.equal((await getRunState(world, runDir)).active.meta.status, status, runDir);
+    }
+  });
+}
+
+test('tasks.yaml があるのに読めないときも、実行中の run が一覧に出て、完了した run の詳細が開ける', async (t) => {
+  const world = createWorld(t), repo = world.repo('project');
+  const remoteRun = world.run(repo, REMOTE_A, { status: 'running' });
+  const localRun = world.run(repo, '20261201-000000-local', { status: 'running' });
+  const doneRun = world.run(repo, REMOTE_B, { status: 'completed' });
+  // 読む権限を外す方法は、rootとWindowsでは効かない。同じ名前のディレクトリなら、どの環境でも「あるのに読めない」になる
+  fs.mkdirSync(tasksYaml(repo));
+  await world.start();
+
+  const { loose } = await getJson(world, '/api/tasks');
+  const state = await getRunState(world, doneRun);
+  assert.equal(state.active.meta.status, 'completed');
+  for (const runDir of [remoteRun, localRun]) {
+    assert.equal(loose.find((x) => x.runDir === runDir)?.status, 'running', runDir);
+    assert.equal(state.runs.find((r) => r.runDir === runDir)?.status, 'running', runDir);
+  }
+});
+
+test('完了したリモートの run にも、タスクが無ければ meta.task のタイトルが付く', async (t) => {
+  const world = createWorld(t), repo = world.repo('project');
+  const runDir = world.run(repo, REMOTE_A, { status: 'completed', task: 'Task: 完了したタスク\nTask directory: 20261201-000000-done\n\n本文' });
+  fs.writeFileSync(tasksYaml(repo), OTHER_TASK);
+  await world.start();
+
+  const page = await openDetail(world, runDir);
+  assert.equal(bigText(page), '完了したタスク');
+  assert.ok(optionText(page, runDir).includes('完了したタスク'));
+  assert.equal(rowTitle(await openList(world, '?tab=loose&filter=completed')), '完了したタスク');
+});
+
+for (const [condition, task] of [
+  ['1行目が見出しだけ', 'Task: ## 目的\nTask directory: 20261201-000000-x\n\n本文'],
+  ['文字列でない', { broken: true }],
+  ['無い', undefined],
+]) {
+  test(`meta.task からタイトルを取れないリモートの run は、run の ID を出す（${condition}）`, async (t) => {
+    const world = createWorld(t), repo = world.repo('project');
+    const runDir = world.run(repo, REMOTE_A, { status: 'completed', task });
+    fs.writeFileSync(tasksYaml(repo), OTHER_TASK);
+    await world.start();
+
+    const page = await openDetail(world, runDir);
+    assert.equal(bigText(page), REMOTE_A);
+    assert.ok(optionText(page, runDir).includes(REMOTE_A.slice(0, 30)));
+    assert.equal(rowTitle(await openList(world, '?tab=loose&filter=completed')), REMOTE_A);
+  });
+}
+
+test('?demo=1 では、meta.task から取ったタイトルの代わりに仮の名前を出す', async (t) => {
+  const world = createWorld(t), repo = world.repo('project');
+  const runDir = world.run(repo, REMOTE_A, { status: 'running', task: ORPHAN_TASK });
+  fs.writeFileSync(tasksYaml(repo), OTHER_TASK);
+  await world.start();
+
+  const detail = await openDetail(world, runDir, '&demo=1'), list = await openList(world, '?tab=loose&filter=interrupted&demo=1');
+  for (const text of [bigText(detail), optionText(detail, runDir), rowTitle(list)]) assert.match(text, /サンプルタスク/);
+  for (const html of [detail.app.innerHTML, detail.document.getElementById('runsel').innerHTML, list.app.innerHTML]) assert.ok(!html.includes('年間推移試算表'));
 });
