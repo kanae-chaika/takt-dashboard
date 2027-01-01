@@ -4,6 +4,7 @@
 //   takt-dashboard <run_dir>             run ディレクトリ固定
 //   takt-dashboard --port N              ポート変更
 //   takt-dashboard --roots ~/git,~/work  run を探すディレクトリ（その直下のリポジトリ / worktree も見る）。環境変数 TAKT_DASHBOARD_ROOTS でも可
+//   takt-dashboard --allow-host a.ts.net VPN（Tailscaleなど）の中継で開くホスト名を許可する（, 区切り）。環境変数 TAKT_DASHBOARD_ALLOW_HOST でも可
 // データ元は run ディレクトリの logs/*.jsonl・meta.json・reports/。provider/model が無い並列サブステップは
 // takt の設定ディレクトリ（~/.takt。環境変数 TAKT_CONFIG_DIR があればそこ）の runtime.yaml（無ければ config.yaml）から引く。
 import { createServer } from 'node:http';
@@ -20,7 +21,7 @@ const TAKT_DIR = process.env.TAKT_CONFIG_DIR ? path.resolve(process.env.TAKT_CON
 const args = process.argv.slice(2);
 // ---------- 設定 ----------
 // ダッシュボード自身のデータは ~/.config/takt-dashboard/ に置く（takt 本体の設定ディレクトリ（TAKT_DIR）とは分ける）:
-//   config.yaml        roots / port（任意）
+//   config.yaml        roots / port / allow_host（任意）
 //   routing/<run>.json run ごとの provider 割り当ての控え（自動生成）
 //   takt-logo.svg      ヘッダーのロゴを差し替えたいとき（任意。通常は takt 本体同梱のロゴを使う）
 const CFG_DIR = path.join(HOME, '.config', 'takt-dashboard');
@@ -32,7 +33,7 @@ const tildify = (p) => {
   if (!rel) return '~';
   return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? p : path.join('~', rel);
 };
-// config.yaml は roots（リスト or , 区切り）と port だけの簡単な形式。yaml ライブラリ無しで読む
+// config.yaml は roots・allow_host（リスト or , 区切り）と port だけの簡単な形式。yaml ライブラリ無しで読む
 // yaml の行末コメントを外す（config.yaml / runtime.yaml / workflow yaml の自前パースで共通）。
 // YAML の # は行頭か空白の後にあるものだけがコメントで、引用符の中の #（例: "review#critical"）や空白を挟まない #（例: a#b）は値の一部。
 // 引用符は値の先頭（行頭、「- 」の後、「キー: 」の後、[ { , の後）にあるものだけが引用の開始。平文の値の途中の引用符（例: /tmp/repo '23）は値の一部
@@ -49,21 +50,25 @@ function stripYamlComment(l) {
   }
   return l;
 }
-// roots の区切りは , だけ（--roots / TAKT_DASHBOARD_ROOTS / config.yaml の roots: a, b で共通）。
+// roots と allow_host の区切りは , だけ（コマンドライン / 環境変数 / config.yaml の roots: a, b で共通）。
 // : でも区切ると、Windows のドライブ指定（C:\work）や : を含むディレクトリ名が 2 つに分かれてしまう
-const splitRoots = (spec) => spec.split(',').map((s) => s.trim()).filter(Boolean);
+const splitByComma = (spec) => spec.split(',').map((s) => s.trim()).filter(Boolean);
 function loadConfig() {
-  const cfg = { roots: [], port: null };
+  const cfg = { roots: [], port: null, allowHost: null };
   let text; try { text = readFileSync(path.join(CFG_DIR, 'config.yaml'), 'utf8'); } catch { return cfg; }
-  let inRoots = false;
+  let list = null; // 続く「- 項目」の行を足す先（roots か allow_host の配列）
   for (const raw of text.split('\n')) {
     const line = stripYamlComment(raw).trimEnd();
     if (!line.trim()) continue;
     let m;
-    if ((m = line.match(/^port:\s*(\d+)/))) { cfg.port = Number(m[1]); inRoots = false; continue; }
-    if ((m = line.match(/^roots:\s*(.*)$/))) { inRoots = true; cfg.roots.push(...splitRoots(m[1])); continue; }
-    if (inRoots && (m = line.match(/^\s+-\s*(.+)$/))) { cfg.roots.push(m[1].trim().replace(/^['"]|['"]$/g, '')); continue; }
-    inRoots = false;
+    if ((m = line.match(/^port:\s*(\d+)/))) { cfg.port = Number(m[1]); list = null; continue; }
+    if ((m = line.match(/^roots:\s*(.*)$/))) { list = cfg.roots; list.push(...splitByComma(m[1])); continue; }
+    // 値全体を囲む引用符だけを外す（"a, b" と書いても、, で分ける前の1つの値なので）
+    if ((m = line.match(/^allow_host:\s*(.*)$/))) { list = cfg.allowHost = splitByComma(m[1].replace(/^(["'])(.*)\1$/, '$2')); continue; }
+    // YAMLでは、リストの項目を字下げせずに書いてもよい。字下げなしのときは - の後ろに空白を求め、文書の区切りの --- を項目と読まない
+    // 空の項目（- だけの行や - ""）は足さずに飛ばす。リストの終わりとみなすと、その後ろの項目が黙って無視されるため
+    if (list && (m = line.match(/^(?:\s+-\s*|-(?:\s+|$))(.*)$/))) { const v = m[1].trim().replace(/^['"]|['"]$/g, ''); if (v) list.push(v); continue; }
+    list = null;
   }
   return cfg;
 }
@@ -76,7 +81,15 @@ const FIXED_RUN = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i -
 const FIXED_RUN_DIR = FIXED_RUN ? path.resolve(FIXED_RUN) : null;
 // run を探すディレクトリ。カレントディレクトリと takt の設定ディレクトリ（TAKT_DIR）に加えて、--roots / TAKT_DASHBOARD_ROOTS（, 区切り）/ config.yaml の roots と、その直下のディレクトリ
 const rootsSpec = optVal('--roots') ?? process.env.TAKT_DASHBOARD_ROOTS;
-const EXTRA_ROOTS = (rootsSpec !== undefined ? splitRoots(rootsSpec) : CONFIG.roots.map((s) => s.trim()).filter(Boolean)).map(expandHome);
+const EXTRA_ROOTS = (rootsSpec !== undefined ? splitByComma(rootsSpec) : CONFIG.roots.map((s) => s.trim()).filter(Boolean)).map(expandHome);
+// Hostの検査で、ローカルの名前に加えて許可するホスト名。Hostと完全に一致したときだけ許可するので、* を含む項目（まとめて許可する書き方）や、URL・引用符の付いた項目など、Hostと一致しない書き方は受け付けない。
+// 黙って除くと、403になる理由が分からないので知らせる
+const allowHostSpec = optVal('--allow-host') ?? process.env.TAKT_DASHBOARD_ALLOW_HOST;
+const allowHosts = allowHostSpec !== undefined ? splitByComma(allowHostSpec) : CONFIG.allowHost ?? [];
+const isHostSpec = (h) => /^(?:\[[\da-f:.]+\]|[\w.-]+)(?::\d+)?$/i.test(h); // ホスト名 か ホスト名:ポート
+const ignoredHosts = allowHosts.filter((h) => !isHostSpec(h));
+if (ignoredHosts.length) console.error('takt-dashboard: 許可するホスト名として使えないため、無視します（「ホスト名」か「ホスト名:ポート」で指定します。* は使えません）: ' + ignoredHosts.join(', '));
+const EXTRA_HOSTS = allowHosts.filter(isHostSpec).map((h) => h.toLowerCase());
 
 // ---------- run 探索 ----------
 function listDirs(p) {
@@ -1553,9 +1566,10 @@ if (FIXED_RUN) {
 }
 
 // DNS rebinding 対策: 外部サイトのドメインを 127.0.0.1 に向けられても、Host が許可リストに無ければ応答しない
-// ポート付きの形は listen 後に実際のポートで足す（--port 0 で OS が選んだポートでも合うように）
+// ポート付きの形は listen 後に実際のポートで足す（--port 0 で OS が選んだポートでも合うように）。
+// --allow-host などで指定した名前（EXTRA_HOSTS）には足さない。中継のポートは待ち受けのポートと違い、指定と違うポートのHostは拒否するため
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-const ALLOWED_HOSTS = new Set(LOCAL_HOSTS);
+const ALLOWED_HOSTS = new Set([...LOCAL_HOSTS, ...EXTRA_HOSTS]);
 
 // requireHostHeader: false — 既定（true）だと Host の無い要求は Node がハンドラより前に 400 を返すので、ハンドラで 403 にする
 createServer({ requireHostHeader: false }, (req, res) => {
@@ -1606,7 +1620,7 @@ createServer({ requireHostHeader: false }, (req, res) => {
     res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('internal error');
   }
-}).listen(PORT, '127.0.0.1', function () { // ローカル専用。他のマシンからは繋がらない
+}).listen(PORT, '127.0.0.1', function () { // ローカル専用。他のマシンからは直接繋がらない（許可したホスト名でも、このマシンの中継を通したときだけ）
   const { port } = this.address(); // --port 0 なら OS が選んだポート
   for (const h of LOCAL_HOSTS) ALLOWED_HOSTS.add(h + ':' + port);
   console.log('takt-dashboard: http://localhost:' + port);

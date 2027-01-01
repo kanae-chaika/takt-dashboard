@@ -46,7 +46,7 @@
 - **依存ライブラリなし。** Node.js 標準ライブラリだけで動かす（`package.json` に dependencies を足さない）。yaml（`config.yaml` / `runtime.yaml` / `tasks.yaml`）も自前の簡易パースで読む
 - **ビルドしない。** ブラウザ側は `bin/ui/` の素の HTML / CSS / JS をサーバーが読んで返すだけで、バンドラや変換は入れない
 - **読むだけ。** takt 本体の `~/.takt/` には書き込まない。ダッシュボード自身のデータは `~/.config/takt-dashboard/` に置く
-- **ローカル専用。** `127.0.0.1` にだけ bind する。認証はない
+- **ローカル専用。** `127.0.0.1` にだけ bind する。認証はない。例外は、`--allow-host`・`TAKT_DASHBOARD_ALLOW_HOST`・`config.yaml`の`allow_host`で許可したホスト名の中継（`tailscale serve`など）だけ。このときもbindは`127.0.0.1`のままにし、`Host`が指定と完全に一致した要求にだけ応答する（`*`のような、まとめて許可する書き方は受け付けない）
 - **run 開始時点の設定を使う。** 並列の子の provider / model は run ごとに `routing/<run slug>.json` に保存し、以後 yaml を変えても過去の表示を変えない
 - **`?run=` で指定した run が無いときに別の run へフォールバックしない。** `runNotFound` を返し、URL と表示を食い違わせない
 - ハンドラ内の例外でプロセスを落とさない（500 を返す）

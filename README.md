@@ -121,15 +121,17 @@ If you set takt's `TAKT_CONFIG_DIR` environment variable, the dashboard reads th
 |---|---|
 | `--roots ~/dev,~/projects` | To watch several repositories at once. Give the directory that holds your repositories; the dashboard checks the repositories and worktrees directly under it for `.takt/runs`. Several directories can be given, comma-separated |
 | `--port N` | Port (default 7331) |
+| `--allow-host <hostname>` | Allow a hostname, to open the dashboard from another device such as your phone through a VPN relay. Several hostnames can be given, comma-separated (see "Viewing from your phone") |
 | `<run_dir>` | Pin the run directory to show |
 
-If you do not want to pass options every time, set them with environment variables (`TAKT_DASHBOARD_ROOTS` / `TAKT_DASHBOARD_PORT`) or in the config file. The order of precedence is command line > environment variables > config file > defaults.
+If you do not want to pass options every time, set them with environment variables (`TAKT_DASHBOARD_ROOTS` / `TAKT_DASHBOARD_PORT` / `TAKT_DASHBOARD_ALLOW_HOST`) or in the config file. The order of precedence is command line > environment variables > config file > defaults.
 
 ```yaml
 # ~/.config/takt-dashboard/config.yaml
 roots:
   - ~/dev
 port: 7331
+allow_host: <machine>.<tailnet>.ts.net   # several can be given, comma-separated or as a list like roots
 ```
 
 ## Directories the dashboard uses
@@ -154,6 +156,32 @@ takt-dashboard /path/to/<run>          # show only this run
 - The paths inside `meta.json` are relative, so you can put the directory anywhere.
 - `?run=` does not accept network paths such as `\\host\share\…` or `//host/share/…` (paths that start with two `\` or `/`). They are reported as "指定した run が見つかりません" (the specified run was not found). Copy such a run to a local disk, or pass it as `<run_dir>`. Runs that are already in the list (through `--roots`, for example) open even when their path is a network path.
 - To show the provider / model of parallel children the same way as on the machine that ran it, bring that machine's `~/.config/takt-dashboard/routing/<run>.json` along and put it in the same place. That file holds what that machine resolved from its config (the config as of the run's start when config backups exist, otherwise the config at the time the file was written; "?" where the config does not determine it). Without the file, the values come from your local config. When the run's logs contain usage_events records, those take precedence in both cases.
+
+## Viewing from your phone
+
+You can open the dashboard from your phone while you are out, through a relay on a VPN that connects only your own devices. With [Tailscale](https://tailscale.com/), run these two commands on the machine that runs the dashboard (the first one keeps running, so use another terminal for the second).
+
+```bash
+takt-dashboard --allow-host <machine>.<tailnet>.ts.net
+tailscale serve --bg 7331
+```
+
+Install Tailscale on your phone too, connect it to the same tailnet, and open `https://<machine>.<tailnet>.ts.net`. The machine running the dashboard must stay awake while you are viewing.
+
+To relay on a port other than 443, include the port in the allowed hostname as well.
+
+```bash
+takt-dashboard --allow-host <machine>.<tailnet>.ts.net:8443
+tailscale serve --bg --https=8443 7331
+```
+
+On your phone, open `https://<machine>.<tailnet>.ts.net:8443`, with the port.
+
+- The dashboard responds only when the hostname (and port) you open in the browser exactly matches the one you allowed (case does not matter). Otherwise it shows `forbidden`. Wildcards such as `*` are not accepted.
+- Separate several hostnames with commas. The `TAKT_DASHBOARD_ALLOW_HOST` environment variable and `allow_host` in the config file take the same format.
+- The relay stays on after you stop the dashboard, and even after the machine restarts. When you are done, stop it with `tailscale serve --https=443 off` (`--https=8443` if you relayed on 8443).
+- ⚠️ Do not relay with `tailscale funnel`. The dashboard has no authentication, so anyone on the internet could read your task names and reports.
+- ⚠️ If you share your tailnet with other people, they may be able to see the dashboard too, depending on your access control settings. They can also open runs that are not in the list, by giving the path of the run directory in `?run=`.
 
 ## Showing the right provider / model for past runs
 
@@ -200,7 +228,7 @@ The dashboard is read-only. Creating tasks and actions such as PRs and merges ar
 - The task list classifies failures from `meta.json` and `tasks.yaml` using the messages and statuses documented in Issue #101 from real records and the code of takt **0.83.0**. Rate-limit failures are recognized by the messages `Rate limit exceeded` (from the provider) and `hit a rate limit` (written by takt when there is no provider to fall back to), ignoring case.
 - The worker that ran a task comes from `worker_name` in `.takt/tasks.yaml` (`builtin` is your own machine). This field was checked against the code of takt **0.83.0** and real files. That a task put back to waiting may keep its previous `worker_name` was checked only against the code of takt **0.83.0**, not yet against real files.
 - The previous run of a resumed run comes from `source_run_slug` in the run's `meta.json`. For a remote worker run without it, it is the latest earlier run with the same instruction directory. This was checked against the code of takt **0.83.0** and real files.
-- Local use only (it binds to `localhost` only). There is no authentication.
+- Local use only (it listens on `127.0.0.1` only). The one exception is a relay for a hostname you allowed with `--allow-host` or its equivalents (see "Viewing from your phone"). There is no authentication.
 - The UI is Japanese only. English is planned.
 
 ## Development (not needed for normal use)
