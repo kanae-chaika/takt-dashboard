@@ -200,6 +200,7 @@ for (const [form, config] of [
   ['単引用符', "allow_host: 'a.example, b.example:8443'\n"],
   ['改行が CRLF', 'port: 7331\r\nallow_host: a.example, b.example:8443\r\n'],
   ['リスト', 'roots:\n  - /nonexistent\nallow_host:\n  - a.example # スマホ用\n  - "b.example:8443"\nport: 7331\n'],
+  ['字下げなしのリスト', 'roots:\n- /nonexistent\nallow_host:\n- a.example # スマホ用\n- "b.example:8443"\n---\n'],
 ]) {
   test('許可するホスト名: config.yaml の allow_host でも、カンマ区切りとポート付きで指定できる（' + form + '）', async () => {
     await withServer({ config }, (s) => assertHosts(s, { allowed: ['a.example', 'b.example:8443'], denied: ['b.example'] }));

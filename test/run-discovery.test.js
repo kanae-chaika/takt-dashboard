@@ -130,6 +130,15 @@ test('config.yaml の roots: a, b も --roots と同じ規則で区切る', asyn
   assert.ok(dirs.includes(COLON_RUN), JSON.stringify(dirs));
 });
 
+test('config.yaml の roots は、字下げなしのリストで書いても読む', async () => {
+  const home = path.join(ROOT, 'home-flat-list');
+  fs.mkdirSync(path.join(home, '.config', 'takt-dashboard'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.config', 'takt-dashboard', 'config.yaml'), 'roots:\n- ' + SPLIT_A + '\n- ' + SPLIT_COLON + '\n');
+  const dirs = runDirs(await getState(await start({ cwd: EMPTY, home })));
+  assert.ok(dirs.includes(A_RUN), JSON.stringify(dirs));
+  assert.ok(dirs.includes(COLON_RUN), JSON.stringify(dirs));
+});
+
 test('tasks.yaml の worktree_path に空白を含むパスがあっても、--roots なし・clone-meta なしでその worktree の run を一覧に出し、タスクを対応づける', async () => {
   assert.ok(runDirs(await getState(spaced)).includes(SPACE_RUN), '一覧に出る');
   const body = await getState(spaced, runParam(SPACE_RUN));

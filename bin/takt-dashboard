@@ -65,7 +65,8 @@ function loadConfig() {
     if ((m = line.match(/^roots:\s*(.*)$/))) { list = cfg.roots; list.push(...splitByComma(m[1])); continue; }
     // 値全体を囲む引用符だけを外す（"a, b" と書いても、, で分ける前の1つの値なので）
     if ((m = line.match(/^allow_host:\s*(.*)$/))) { list = cfg.allowHost = splitByComma(m[1].replace(/^(["'])(.*)\1$/, '$2')); continue; }
-    if (list && (m = line.match(/^\s+-\s*(.+)$/))) { list.push(m[1].trim().replace(/^['"]|['"]$/g, '')); continue; }
+    // YAMLでは、リストの項目を字下げせずに書いてもよい。字下げなしのときは - の後ろに空白を求め、文書の区切りの --- を項目と読まない
+    if (list && (m = line.match(/^(?:\s+-\s*|-\s+)(.+)$/))) { list.push(m[1].trim().replace(/^['"]|['"]$/g, '')); continue; }
     list = null;
   }
   return cfg;
