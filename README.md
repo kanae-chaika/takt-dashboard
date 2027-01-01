@@ -175,6 +175,8 @@ takt-dashboard --allow-host <machine>.<tailnet>.ts.net:8443
 tailscale serve --bg --https=8443 7331
 ```
 
+On your phone, open `https://<machine>.<tailnet>.ts.net:8443`, with the port.
+
 - The dashboard responds only when the hostname (and port) you open in the browser exactly matches the one you allowed (case does not matter). Otherwise it shows `forbidden`. Wildcards such as `*` are not accepted.
 - Separate several hostnames with commas. The `TAKT_DASHBOARD_ALLOW_HOST` environment variable and `allow_host` in the config file take the same format.
 - The relay stays on after you stop the dashboard, and even after the machine restarts. When you are done, stop it with `tailscale serve --https=443 off` (`--https=8443` if you relayed on 8443).
