@@ -199,6 +199,7 @@ for (const [form, config] of [
   ['二重引用符と行末コメント', 'allow_host: "a.example, b.example:8443" # スマホ用\n'],
   ['単引用符', "allow_host: 'a.example, b.example:8443'\n"],
   ['改行が CRLF', 'port: 7331\r\nallow_host: a.example, b.example:8443\r\n'],
+  ['リスト', 'roots:\n  - /nonexistent\nallow_host:\n  - a.example # スマホ用\n  - "b.example:8443"\nport: 7331\n'],
 ]) {
   test('許可するホスト名: config.yaml の allow_host でも、カンマ区切りとポート付きで指定できる（' + form + '）', async () => {
     await withServer({ config }, (s) => assertHosts(s, { allowed: ['a.example', 'b.example:8443'], denied: ['b.example'] }));
@@ -230,6 +231,19 @@ test('許可するホスト名: * を含む項目はどの名前も許可せず�
     allowed: ['a.example'],
     denied: ['pc.ts.net', 'ts.net', 'evil.example', 'evil.example:8443', '*', '*.ts.net', '*:8443', null],
   }));
+});
+
+test('許可するホスト名: Host と一致しない書き方の項目は、無視したことを知らせる。正しい項目だけなら何も出さない', async () => {
+  const stderrOf = async (options) => {
+    let server;
+    await withServer(options, async (s) => { server = s; await assertHosts(s, { allowed: ['localhost'], denied: ['pc.tail.example'] }); });
+    return server.out.stderr; // 止めた後に読む（それまでに、出力がすべて届いているため）
+  };
+  for (const spec of ['*.tail.example', 'https://pc.tail.example/', '"pc.tail.example"', '[pc.tail.example']) {
+    const err = await stderrOf({ args: ['--allow-host', spec] });
+    assert.ok(err.includes('無視します') && err.includes(spec), spec + ' → ' + err);
+  }
+  assert.equal(await stderrOf({ args: ['--allow-host', 'a.example,b.example:8443,[fd7a::1]:8443'] }), '');
 });
 
 test('許可するホスト名: 指定しても localhost・127.0.0.1・[::1] は今までどおり開ける', async () => {

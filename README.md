@@ -131,7 +131,7 @@ If you do not want to pass options every time, set them with environment variabl
 roots:
   - ~/dev
 port: 7331
-allow_host: <machine>.<tailnet>.ts.net   # several can be given, comma-separated
+allow_host: <machine>.<tailnet>.ts.net   # several can be given, comma-separated or as a list like roots
 ```
 
 ## Directories the dashboard uses
@@ -177,8 +177,9 @@ tailscale serve --bg --https=8443 7331
 
 - The dashboard responds only when the hostname (and port) you open in the browser exactly matches the one you allowed (case does not matter). Otherwise it shows `forbidden`. Wildcards such as `*` are not accepted.
 - Separate several hostnames with commas. The `TAKT_DASHBOARD_ALLOW_HOST` environment variable and `allow_host` in the config file take the same format.
+- The relay stays on after you stop the dashboard, and even after the machine restarts. When you are done, stop it with `tailscale serve --https=443 off` (`--https=8443` if you relayed on 8443).
 - ⚠️ Do not relay with `tailscale funnel`. The dashboard has no authentication, so anyone on the internet could read your task names and reports.
-- ⚠️ If you share your tailnet with other people, they may be able to see the dashboard too, depending on your access control settings.
+- ⚠️ If you share your tailnet with other people, they may be able to see the dashboard too, depending on your access control settings. They can also open runs that are not in the list, by giving the path of the run directory in `?run=`.
 
 ## Showing the right provider / model for past runs
 

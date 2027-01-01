@@ -33,7 +33,7 @@ const tildify = (p) => {
   if (!rel) return '~';
   return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? p : path.join('~', rel);
 };
-// config.yaml は roots（リスト or , 区切り）・port・allow_host（, 区切り）だけの簡単な形式。yaml ライブラリ無しで読む
+// config.yaml は roots・allow_host（リスト or , 区切り）と port だけの簡単な形式。yaml ライブラリ無しで読む
 // yaml の行末コメントを外す（config.yaml / runtime.yaml / workflow yaml の自前パースで共通）。
 // YAML の # は行頭か空白の後にあるものだけがコメントで、引用符の中の #（例: "review#critical"）や空白を挟まない #（例: a#b）は値の一部。
 // 引用符は値の先頭（行頭、「- 」の後、「キー: 」の後、[ { , の後）にあるものだけが引用の開始。平文の値の途中の引用符（例: /tmp/repo '23）は値の一部
@@ -56,17 +56,17 @@ const splitByComma = (spec) => spec.split(',').map((s) => s.trim()).filter(Boole
 function loadConfig() {
   const cfg = { roots: [], port: null, allowHost: null };
   let text; try { text = readFileSync(path.join(CFG_DIR, 'config.yaml'), 'utf8'); } catch { return cfg; }
-  let inRoots = false;
+  let list = null; // 続く「- 項目」の行を足す先（roots か allow_host の配列）
   for (const raw of text.split('\n')) {
     const line = stripYamlComment(raw).trimEnd();
     if (!line.trim()) continue;
     let m;
-    if ((m = line.match(/^port:\s*(\d+)/))) { cfg.port = Number(m[1]); inRoots = false; continue; }
-    if ((m = line.match(/^roots:\s*(.*)$/))) { inRoots = true; cfg.roots.push(...splitByComma(m[1])); continue; }
+    if ((m = line.match(/^port:\s*(\d+)/))) { cfg.port = Number(m[1]); list = null; continue; }
+    if ((m = line.match(/^roots:\s*(.*)$/))) { list = cfg.roots; list.push(...splitByComma(m[1])); continue; }
     // 値全体を囲む引用符だけを外す（"a, b" と書いても、, で分ける前の1つの値なので）
-    if ((m = line.match(/^allow_host:\s*(.*)$/))) { cfg.allowHost = m[1].replace(/^(["'])(.*)\1$/, '$2'); inRoots = false; continue; }
-    if (inRoots && (m = line.match(/^\s+-\s*(.+)$/))) { cfg.roots.push(m[1].trim().replace(/^['"]|['"]$/g, '')); continue; }
-    inRoots = false;
+    if ((m = line.match(/^allow_host:\s*(.*)$/))) { list = cfg.allowHost = splitByComma(m[1].replace(/^(["'])(.*)\1$/, '$2')); continue; }
+    if (list && (m = line.match(/^\s+-\s*(.+)$/))) { list.push(m[1].trim().replace(/^['"]|['"]$/g, '')); continue; }
+    list = null;
   }
   return cfg;
 }
@@ -80,12 +80,14 @@ const FIXED_RUN_DIR = FIXED_RUN ? path.resolve(FIXED_RUN) : null;
 // run を探すディレクトリ。カレントディレクトリと takt の設定ディレクトリ（TAKT_DIR）に加えて、--roots / TAKT_DASHBOARD_ROOTS（, 区切り）/ config.yaml の roots と、その直下のディレクトリ
 const rootsSpec = optVal('--roots') ?? process.env.TAKT_DASHBOARD_ROOTS;
 const EXTRA_ROOTS = (rootsSpec !== undefined ? splitByComma(rootsSpec) : CONFIG.roots.map((s) => s.trim()).filter(Boolean)).map(expandHome);
-// Hostの検査で、ローカルの名前に加えて許可するホスト名。Hostと完全に一致したときだけ許可するので、* を含む項目（まとめて許可する書き方）は受け付けない。
+// Hostの検査で、ローカルの名前に加えて許可するホスト名。Hostと完全に一致したときだけ許可するので、* を含む項目（まとめて許可する書き方）や、URL・引用符の付いた項目など、Hostと一致しない書き方は受け付けない。
 // 黙って除くと、403になる理由が分からないので知らせる
-const allowHostSpecs = splitByComma(optVal('--allow-host') ?? process.env.TAKT_DASHBOARD_ALLOW_HOST ?? CONFIG.allowHost ?? '');
-const wildcardHosts = allowHostSpecs.filter((h) => h.includes('*'));
-if (wildcardHosts.length) console.error('takt-dashboard: 許可するホスト名に * は使えないため、無視します: ' + wildcardHosts.join(', '));
-const EXTRA_HOSTS = allowHostSpecs.filter((h) => !h.includes('*')).map((h) => h.toLowerCase());
+const allowHostSpec = optVal('--allow-host') ?? process.env.TAKT_DASHBOARD_ALLOW_HOST;
+const allowHosts = allowHostSpec !== undefined ? splitByComma(allowHostSpec) : CONFIG.allowHost ?? [];
+const isHostSpec = (h) => /^(?:\[[\da-f:.]+\]|[\w.-]+)(?::\d+)?$/i.test(h); // ホスト名 か ホスト名:ポート
+const ignoredHosts = allowHosts.filter((h) => !isHostSpec(h));
+if (ignoredHosts.length) console.error('takt-dashboard: 許可するホスト名として使えないため、無視します（「ホスト名」か「ホスト名:ポート」で指定します。* は使えません）: ' + ignoredHosts.join(', '));
+const EXTRA_HOSTS = allowHosts.filter(isHostSpec).map((h) => h.toLowerCase());
 
 // ---------- run 探索 ----------
 function listDirs(p) {
