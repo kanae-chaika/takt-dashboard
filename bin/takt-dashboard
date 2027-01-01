@@ -1116,7 +1116,8 @@ function taskForRun(root, meta, cache) {
     const { path: p, text } = tasksYamlFor(root), all = parseTasks(text, p && path.dirname(path.dirname(p)));
     // 0件は、タスクが無い（tasks: []）のか、ファイルが無い・読めない・壊れているのかを区別できないので、中身で見分けておく（isRunInterruptedで使う）
     // 壊れた行（「- {{{」など）もparseTasksでは1件になるので、taktが必ず書くnameとstatusを読めたものだけを数える
-    all.isRead = all.some((t) => t.name && t.status) || /^tasks:[ \t]*\[[ \t]*\]\s*$/.test(text);
+    // コメントを除いてから「tasks: []」と比べる（手で書き足したコメントがあっても、タスクが無いことは読めているため）
+    all.isRead = all.some((t) => t.name && t.status) || /^tasks:[ \t]+\[\s*\]$/.test(text.replace(/(^|[ \t])#.*$/gm, '').trim());
     cache.set(root, all);
   }
   const matchesSlug = (t) => t.run_slug && t.run_slug === meta.runSlug;

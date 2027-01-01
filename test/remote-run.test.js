@@ -347,6 +347,9 @@ for (const [condition, text, remoteStatus] of [
   ['「tasks: []」の行の後ろに別の内容が続く', 'tasks: []\n{{{ 壊れた内容\n', 'running'],
   ['項目はあるが、壊れていてタスクとして読めない', 'tasks:\n  - {{{\n', 'running'],
   ['「tasks: []」', 'tasks: []\n', 'interrupted'],
+  ['「tasks: []」の前後にコメントがある', '# メモ\ntasks: [] # タスクなし\n# 終わり\n', 'interrupted'],
+  ['コメントの付いた「tasks: []」の後ろに別の内容が続く', 'tasks: [] # タスクなし\n{{{ 壊れた内容\n', 'running'],
+  ['「tasks: []」がコメントの中にだけある', '# tasks: []\n', 'running'],
   ['ほかのタスクだけがある', OTHER_TASK, 'interrupted'],
 ]) {
   test(`tasks.yaml の中身で、リモートの run を${remoteStatus === 'running' ? '実行中のままにする' : '中断にする'}。ローカルの run は実行中のまま（${condition}）`, async (t) => {
